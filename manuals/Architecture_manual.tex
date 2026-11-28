@@ -1555,7 +1555,7 @@ Extiende el \hyperref[adr:0004]{ADR 0004} §3 a los análisis dinámicos. Por de
 
 \textbf{Fecha}: 2026-11-09 \ensuremath{\cdot} \textbf{Estado}: aceptado.
 
-Por decisión del usuario, el modal, el armónico y el espectral que continúan una etapa (\texttt{continue\_from}, \texttt{previous=}, etapas \texttt{stages}) linealizan alrededor de su estado con la rigidez tangente que dan los elementos (P-\ensuremath{\Delta} de los corrotacionales, descarga elástica de la plasticidad, rigidez dañada), sin cambiarlo. La mezcla \texttt{LinearizedStateMixin} lo comparte. Los autovalores negativos dejan de recortarse a cero: \texttt{ModalResult.\allowbreak{}eigenvalues} con signo y \texttt{unstable\_modes}. El \texttt{LinearSolver} como etapa es una perturbación lineal estática que tampoco cambia el estado (\texttt{SolveResult.\allowbreak{}perturbation}): casos superponibles sobre la etapa, con reacciones y fuerzas internas lineales (\texttt{Element.\allowbreak{}internal\_\allowbreak{}forces\_\allowbreak{}from\_\allowbreak{}nodal}).
+Por decisión del usuario, el modal, el armónico y el espectral que continúan una etapa (\texttt{continue\_from}, \texttt{previous=}, etapas \texttt{stages}) linealizan alrededor de su estado con la rigidez tangente que dan los elementos (P-\ensuremath{\Delta} de los corrotacionales, descarga elástica de la plasticidad, rigidez dañada), sin cambiarlo. La mezcla \texttt{LinearizedStateMixin} lo comparte. Los autovalores negativos dejan de recortarse a cero: \texttt{ModalResult.\allowbreak{}eigenvalues} con signo y \texttt{unstable\_modes}. El \texttt{LinearSolver} como etapa es una perturbación lineal estática que tampoco cambia el estado (\texttt{SolveResult.\allowbreak{}perturbation}): casos superponibles sobre la etapa, con reacciones y fuerzas internas lineales (\texttt{Element.\allowbreak{}internal\_\allowbreak{}forces\_\allowbreak{}from\_\allowbreak{}nodal}); en los elementos corrotacionales, la linealización de las del análisis no lineal, con el giro de la cuerda (\texttt{Element.\allowbreak{}internal\_\allowbreak{}forces\_\allowbreak{}axes\_\allowbreak{}rate}, decisión del usuario del 2026-11-28).
 
 \section{ADR 0032 --- Restricciones generadas por geometría y refuerzo embebido}
 \label{adr:0032}
@@ -2505,8 +2505,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Arquitectura}\\[0.5em]
 Sigla del manual: \texttt{FF-MA}\\[0.5em]
-Compilado el 28 de noviembre de 2026, 08:22\\[0.5em]
-Commit Git: \texttt{5f23706}\\[1em]
+Compilado el 28 de noviembre de 2026, 12:07\\[0.5em]
+Commit Git: \texttt{8696c6e}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/architecture/} mediante \texttt{python manuals/build\_architecture\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}

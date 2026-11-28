@@ -2536,6 +2536,7 @@ sismo  = solidum.run(dom, assembler=asm, F_applied=F_s, solver=LinearSolver(asm)
   \item El resultado es el estado de la etapa más el incremento lineal; las reacciones y las fuerzas internas también son lineales, así que los casos se pueden \textbf{superponer}.
   \item No cambia el estado interno de los elementos: lo que sigue continúa \texttt{grav}. El resultado lleva \texttt{perturbation = True} y no se puede usar como \texttt{previous} (es un error).
   \item Con elementos corrotacionales incluye el efecto P-\ensuremath{\Delta}; con materiales que fluyeron, la rigidez de descarga (elástica); con daño, la dañada.
+  \item En los elementos corrotacionales (marco, armaduras y cables), $N$ y $V$ son la linealización de los que daría el análisis no lineal, que los da sobre la cuerda que gira: difieren de él en segundo orden en el incremento. Por eso van en los ejes de la cuerda girada (los de $\mathbf U = \mathbf u_b + \Delta\mathbf U$): para comprobar el equilibrio de un nudo con ellos hay que usar esos ejes, no los del estado base. \texttt{internal\_\allowbreak{}forces\_\allowbreak{}along} da también el diagrama de la perturbación (spec Frame2DEulerCorot §11).
 \end{itemize}
 
 \section{\texttt{IndirectDisplacementSolver} --- control indirecto de desplazamiento}
@@ -4184,8 +4185,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 28 de noviembre de 2026, 08:21\\[0.5em]
-Commit Git: \texttt{5f23706}\\[1em]
+Compilado el 28 de noviembre de 2026, 12:07\\[0.5em]
+Commit Git: \texttt{8696c6e}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
