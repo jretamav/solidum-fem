@@ -39,7 +39,11 @@ import numpy as np
 
 from solidum.logging import get_logger
 from solidum.mesh import free_boundary
-from solidum.user.discontinuities.constants import FREE_EDGE_MIN_APPROACH, TRACKING_MIN_DISTANCE
+from solidum.user.discontinuities.constants import (
+    COS_PSI_ZERO_TOL,
+    FREE_EDGE_MIN_APPROACH,
+    TRACKING_MIN_DISTANCE,
+)
 from solidum.user.discontinuities.registry import CrackTrackerRegistry
 
 _log = get_logger("user.discontinuities")
@@ -78,6 +82,15 @@ def triangle_gradients(X: np.ndarray, conn: np.ndarray):
     return grads, 0.5 * np.abs(two_a)
 
 
+def admissible_cos_psi(cos_psi: float) -> bool:
+    """``True`` si una partición con este ``cos ψ`` puede activarse:
+    ``cos ψ > COS_PSI_ZERO_TOL``. Un ``cos ψ`` de tamaño de redondeo cuenta
+    como cero (spec §3 y §5; decisión del usuario del 2026-11-28): así decide
+    la aritmética exacta y no el signo del redondeo del campo, que depende de
+    la máquina."""
+    return cos_psi > COS_PSI_ZERO_TOL
+
+
 def partition(xs: np.ndarray, th: np.ndarray, normal: np.ndarray, inward: np.ndarray):
     """Partición de un triángulo por el signo de los valores en sus nodos.
 
@@ -112,9 +125,11 @@ def root_partition(xs: np.ndarray, normal: np.ndarray):
     """Partición de la raíz de una grieta (spec §3).
 
     La recta de normal ``normal`` por el centroide aísla un nodo. Si ese nodo
-    da ``cos ψ ≤ 0``, la recta pasa al otro lado del nodo intermedio y aísla
-    el del extremo opuesto: de las dos particiones posibles con esa normal,
-    al menos una tiene ``cos ψ > 0``.
+    da ``cos ψ ≤ 0`` (con el cero de redondeo de :func:`admissible_cos_psi`),
+    la recta pasa al otro lado del nodo intermedio y aísla el del extremo
+    opuesto: de las dos particiones posibles con esa normal, al menos una
+    tiene ``cos ψ > 0``, y si una vale cero la otra no es pequeña salvo en un
+    triángulo degenerado (los tres nodos casi alineados).
 
     Returns
     -------
@@ -133,7 +148,7 @@ def root_partition(xs: np.ndarray, normal: np.ndarray):
     shifted = (i_min, -n) if at_centroid[0] == i_max else (i_max, n)
     for option in (at_centroid, shifted):
         lone, nn = option
-        if nn @ inward[lone] > 0.0:
+        if admissible_cos_psi(float(nn @ inward[lone])):
             if option is at_centroid:
                 return lone, nn, centroid
             s_line = 0.5 * (nn @ xs[lone] + nn @ xs[i_mid])
@@ -662,7 +677,7 @@ class CrackTracking:
             th2 = th.copy()
             th2[j] = -delta if th[j] >= 0.0 else delta
             part = self._partition(p, th2)
-            if part is not None and part[3] > 0.0 and (best is None or part[3] > best[2]):
+            if part is not None and admissible_cos_psi(part[3]) and (best is None or part[3] > best[2]):
                 best = (tri[j], th2[j], part[3])
         return None if best is None else best[:2]
 
@@ -675,7 +690,7 @@ class CrackTracking:
             for p in sorted(self._tips[k]):
                 th = values[self._conn[p]]
                 part = self._partition(p, th)
-                if part is None or part[3] > 0.0:
+                if part is None or admissible_cos_psi(part[3]):
                     continue
                 choice = self._choose_flip(k, p, th, part[0])
                 if choice is not None:
@@ -692,7 +707,7 @@ class CrackTracking:
         if part is None:
             return False
         lone, n, x_m, cos_psi = part
-        if cos_psi <= 0.0:
+        if not admissible_cos_psi(cos_psi):
             choice = self._choose_flip(k, p, th, lone)
             if choice is not None:
                 self._flips[k][choice[0]] = choice[1]

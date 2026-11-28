@@ -51,7 +51,9 @@ from solidum.user.discontinuities import (  # noqa: E402
     PrescribedCrackPath,
 )
 from solidum.user.discontinuities import embedded_cst  # noqa: E402
+from solidum.user.discontinuities.constants import COS_PSI_ZERO_TOL  # noqa: E402
 from solidum.user.discontinuities.crack_tracking import (  # noqa: E402
+    admissible_cos_psi,
     default_tracker,
     partition,
     polyline_signed_distance,
@@ -289,6 +291,83 @@ def test_minimo_delta_al_activar():
     tracker.update(_uniform_field(dom, phi_deg))
     assert dom.elements[2].discontinuity_state is not None
     assert tracker.cracks[0].fixed[4] == pytest.approx(_delta(xs), rel=1e-12)
+
+
+@pytest.mark.parametrize("giro", [-1.0e-15, 0.0, 1.0e-15])
+def test_regla_del_vertice_con_cos_psi_nulo_no_depende_del_redondeo(giro):
+    """acceptance.regla_del_vertice_con_cos_psi_nulo: la normal de Rankine de
+    la punta es paralela al lado a–c, opuesto al nodo aislado b, así que en
+    aritmética exacta cos ψ = 0. Con la normal girada ±1e-15 rad (el redondeo
+    del campo, que depende de la ruta de cálculo de la MKL) la decisión es la
+    misma: actúa la regla del vértice, c pasa al lado de b y la punta se
+    activa con solitario a y cos ψ claramente positivo. Antes del 2026-11-28
+    (``cos ψ > 0``) uno de los dos giros la activaba con solitario b y
+    l_d ≈ 1e-15 (la causa de la falla intermitente de las astillas en el CI)."""
+    tracker, dom, v = _tip(0.3)
+    assert v == pytest.approx(0.15, abs=1e-12)
+    xs = np.array([_A, (2.0, 0.3), _B])
+    phi = np.arctan2(0.3, 1.0) + giro                # normal ∥ lado a–c
+    nrm = np.array([np.cos(phi), np.sin(phi)])
+    assert abs(_expected_partition(xs, np.array([0.45, 0.15, -0.55]), nrm)[3]) < 1e-14
+    q = dom.elements[2]
+
+    def campo(U, intact):
+        sigma = np.where(intact, 10.0 * ST0, -np.inf)
+        return sigma, np.tile(nrm, (len(intact), 1))
+
+    tracker._principal_stresses = campo
+    tracker.update(np.zeros(dom.total_dofs))
+    ds = q.discontinuity_state
+    assert ds is not None and ds.solitary_node == 0          # a, no b
+    assert tracker.cracks[0].fixed[4] < 0.0                  # c, del lado de b
+    lone, _, _, cos_psi = _expected_partition(
+        xs, np.array([0.45, -_delta(xs), -0.55]), nrm)
+    assert lone == 0 and cos_psi > 0.5
+    assert ds.l_d > 0.1                       # h_e = 1: no es un l_d de redondeo
+    assert tracker.unactivated_warnings == 0
+
+
+@pytest.mark.parametrize("giro", [-1.0e-15, 1.0e-15])
+def test_el_cambio_de_lado_no_acepta_un_candidato_con_cos_psi_de_redondeo(giro):
+    """Elección del nodo que cambia de lado (§5), sola: en la punta q = (a, c,
+    b) con solitario b (fijado), el único candidato es c; con la normal
+    paralela al lado c–b, cambiarlo aísla a con cos ψ = 0 exacto (±1e-15 con
+    el giro). No se acepta con ningún giro; con la comparación estricta con 0
+    (antes del 2026-11-28) uno de los dos lo aceptaba. En una punta real ese
+    candidato no llega a evaluarse con la partición original inadmisible (si
+    una de las dos particiones vale cero, la otra es positiva: §3); la prueba
+    fija la comparación del propio método."""
+    tracker, dom, v = _tip(0.3)
+    xs = np.array([_A, (2.0, 0.3), _B])
+    d = xs[1] - xs[2]
+    phi = np.arctan2(d[1], d[0]) + giro              # normal ∥ lado c–b
+    nrm = np.array([np.cos(phi), np.sin(phi)])
+    th = np.array([0.45, v, -0.55])
+    flipped = th.copy()
+    flipped[1] = -_delta(xs)
+    assert abs(_expected_partition(xs, flipped, nrm)[3]) < 1e-14
+    p = tracker._pos[2]
+    tracker._nrank = np.tile(nrm, (len(tracker._els), 1))
+    assert tracker._choose_flip(0, p, th, 2) is None
+
+
+@pytest.mark.parametrize("giro", [-1.0e-15, 1.0e-15])
+def test_activate_rechaza_un_cos_psi_de_redondeo(giro):
+    """Salvaguarda de ``CST_Embedded2D.activate``, sola: el triángulo de la
+    prueba de la raíz con solitario C, cuyo lado opuesto A–B es paralelo a la
+    normal (cos ψ = ±1e-15, l_d ≈ 1e-16): ValueError con los dos giros; con
+    ``l_d > 0`` (antes del 2026-11-28) uno de los dos se activaba. La partición
+    admisible del mismo triángulo (solitario A, normal −n) sí se activa."""
+    coords = np.array([[0.0, 0.0], [0.2, 0.0], [1.0, 1.0]])
+    n = np.array([np.cos(giro), np.sin(giro)])
+    dom = Domain()
+    el = _emb(1, _tri_nodes(dom, coords, 1))
+    dom.add_element(el)
+    with pytest.raises(ValueError, match="cos ψ"):
+        el.activate(n, 2, coords.mean(axis=0))
+    assert el.discontinuity_state is None
+    el.activate(-n, 0, np.array([0.1, 0.0]))
+    assert _cos_psi(el) == pytest.approx(1.0 / np.hypot(1.0, 0.8), abs=1e-12)
 
 
 def _fan():
@@ -818,6 +897,32 @@ class TestGeometria:
                 assert (point - 0.5 * (xs[lone] + xs[mid])) @ nn == pytest.approx(0.0, abs=1e-12)
         assert used_shift > 0          # el caso de la otra partición aparece
 
+    @pytest.mark.parametrize("giro", [-1.0e-15, 0.0, 1.0e-15])
+    def test_particion_de_la_raiz_con_cos_psi_nulo_no_depende_del_redondeo(self, giro):
+        """La recta vertical por el centroide aísla C, cuyo lado opuesto A–B es
+        horizontal: con n = (1, 0) exacto, cos ψ = 0. Con la normal girada
+        ±1e-15 rad la partición es la misma, la del otro lado del nodo
+        intermedio (aísla A, cos ψ = 0.78); antes del 2026-11-28 el giro
+        positivo aislaba C con cos ψ = 1e-15 (l_d ≈ 0)."""
+        xs = np.array([[0.0, 0.0], [0.2, 0.0], [1.0, 1.0]])
+        n = np.array([np.cos(giro), np.sin(giro)])
+        lone, nn, point = root_partition(xs, n)
+        grads, _ = triangle_gradients(xs, np.array([[0, 1, 2]]))
+        inward = grads[0] / np.linalg.norm(grads[0], axis=1, keepdims=True)
+        assert lone == 0
+        assert nn @ inward[lone] == pytest.approx(1.0 / np.hypot(1.0, 0.8), abs=1e-12)
+        side = (xs - point) @ nn
+        assert side[0] > 0.0 and np.all(side[1:] < 0.0)
+
+    def test_cero_de_redondeo_de_cos_psi(self):
+        """``cos ψ`` admisible sólo por encima del cero de redondeo (1e-10)."""
+        assert COS_PSI_ZERO_TOL == 1.0e-10
+        assert not admissible_cos_psi(0.0)
+        assert not admissible_cos_psi(1.0e-15)
+        assert not admissible_cos_psi(COS_PSI_ZERO_TOL)
+        assert not admissible_cos_psi(-0.5)
+        assert admissible_cos_psi(2.0 * COS_PSI_ZERO_TOL)
+
     def test_particion_por_signo(self):
         xs = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
         grads, _ = triangle_gradients(xs, np.array([[0, 1, 2]]))
@@ -895,6 +1000,15 @@ def _work(curve):
     return float(np.sum(0.5 * (F[1:] + F[:-1]) * np.diff(d)))
 
 
+def _cos_psi(el):
+    """cos ψ de un elemento activado: l_d = (A_e/h)·cos ψ, con A_e/h la mitad
+    del lado opuesto al nodo solitario."""
+    ds = el.discontinuity_state
+    xs = el.get_coordinate_matrix(ndim=2)
+    others = [i for i in range(3) if i != ds.solitary_node]
+    return ds.l_d / (0.5 * float(np.linalg.norm(xs[others[1]] - xs[others[0]])))
+
+
 def _weak_plane(x0):
     """σ_t0 mínima en (x0, 0), creciente con |x − x0| y, poco, con y."""
     return lambda c: ST0 * (0.85 + 0.3 * c[1] / W + 3.0 * abs(c[0] - x0) / L)
@@ -928,7 +1042,9 @@ class TestFranjasNoAlineadas:
         main = max(tracker.cracks, key=lambda c: len(c.elements))
         by_id = {e.id: e for e in els}
         l_d = [by_id[i].discontinuity_state.l_d for i in main.elements]
-        assert min(l_d) > 0.0
+        # La regla del vértice: cos ψ por encima del cero de redondeo (con
+        # l_d > 0 bastaba un l_d de redondeo, ~1e-18).
+        assert min(_cos_psi(by_id[i]) for i in main.elements) > COS_PSI_ZERO_TOL
         assert 0.99 <= sum(l_d) / W <= 1.012
         # Energía: G_F·W·t salvo el efecto de las normales de Rankine en Σl_d
         # (hasta ~1 % en mallas Delaunay; spec, Diálogo del 2026-11-10).
@@ -982,7 +1098,9 @@ class TestAstillas:
         assert tracker.unactivated_warnings == 0
         assert tracker.side_conflicts() == []
         assert abs(F[-1]) < 1.0e-3 * F.max()
-        assert all(e.discontinuity_state.l_d > 0.0 for e in els if e.discontinuity_state is not None)
+        # cos ψ por encima del cero de redondeo, no sólo l_d > 0: la secuencia
+        # anterior al 2026-11-28 de s6_x0.0611 pasaba con l_d = 2.3e-18.
+        assert all(_cos_psi(e) > COS_PSI_ZERO_TOL for e in els if e.discontinuity_state is not None)
         assert 0.999 <= _work(curve) / (GF * W * TH) <= 1.012
         _assert_same_sequence(rec.log, _REFERENCE["astillas"][f"{seed}_{xc}"])
 

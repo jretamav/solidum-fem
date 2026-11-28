@@ -23,6 +23,7 @@ from solidum.registry import ElementRegistry, InterfaceMaterialRegistry, Materia
 from solidum.user.discontinuities.constants import LOCAL_JUMP_MAX_ITER, LOCAL_JUMP_RTOL
 from solidum.user.discontinuities.crack_tracking import (
     CrackTracking,
+    admissible_cos_psi,
     default_tracker,
     register_default,
     root_partition,
@@ -202,18 +203,23 @@ class CST_Embedded2D(Element):
         Raises
         ------
         ValueError
-            Si ``cos ψ ≤ 0`` (``l_d ≤ 0``): la regla del vértice lo impide en
-            el seguimiento, así que llegar aquí es un error de quien llama.
+            Si ``cos ψ ≤ 0`` (``l_d ≤ 0``), con el cero de redondeo de
+            ``admissible_cos_psi``: la regla del vértice lo impide en el
+            seguimiento, así que llegar aquí es un error de quien llama.
         """
         coords = self.get_coordinate_matrix(ndim=2)
         n = np.asarray(normal, dtype=np.float64)
         n = n / np.linalg.norm(n)
         tangent = np.array([-n[1], n[0]])
         l_d = _compute_ld(coords, tangent, solitary_node)
-        if not l_d > 0.0:
+        # l_d = (A_e/h)·cos ψ con A_e/h la mitad del lado opuesto al solitario.
+        others = [i for i in range(3) if i != solitary_node]
+        half_opp = 0.5 * float(np.linalg.norm(coords[others[1]] - coords[others[0]]))
+        if not admissible_cos_psi(l_d / half_opp):
             raise ValueError(
-                f"CST_Embedded2D(id={self.id}): partición con cos ψ ≤ 0 (l_d = {l_d:.3e}); "
-                f"la regla del vértice exige que el nodo solitario cambie de lado."
+                f"CST_Embedded2D(id={self.id}): partición con cos ψ = {l_d / half_opp:.3e} ≤ 0 "
+                f"(l_d = {l_d:.3e}); la regla del vértice exige que el nodo solitario "
+                f"cambie de lado."
             )
         # Estado committed = jump cero, cohesivo virgen (se llenará en commit
         # tras la primera convergencia post-activación).
@@ -504,7 +510,9 @@ def _compute_ld(coords: np.ndarray, tangent: np.ndarray, solitary: int) -> float
     hacia él; ``A_e/h`` es la mitad de la longitud de ese lado. Equivale a
     ``(A_e/h)·cos(θ − α)`` con el lado recorrido de modo que su normal derecha
     sea ``n_e``. Hasta el 2026-11-10 se tomaba ``|cos|``; desde entonces la
-    regla del vértice garantiza ``cos ψ > 0`` en todo elemento activado.
+    regla del vértice garantiza ``cos ψ > 0`` en todo elemento activado (desde
+    el 2026-11-28, ``cos ψ > COS_PSI_ZERO_TOL``: el cero de redondeo cuenta
+    como cero).
     """
     coords = np.asarray(coords, dtype=float)[:, :2]
     others = [i for i in range(3) if i != solitary]
