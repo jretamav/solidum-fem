@@ -244,6 +244,26 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         F_local[5]   = F_int[5]
         return _frame2d_forces_from_local(F_local)
 
+    def internal_forces_axes_rate(self, F_e, U_global, dU, equivalent_load=None) -> dict:
+        """Giro de los ejes de la cuerda en :meth:`internal_forces_from_nodal`
+        (spec §11): con ``Δe_x' = (I − e_x'·e_x'ᵀ)·Δd / l`` y ``Δe_y'`` su giro
+        de 90°, las componentes ``Δe·F`` de las fuerzas de extremo; los
+        momentos no dependen de los ejes. En la convención pública,
+        ``ΔN = −Δα·V`` y ``ΔV = Δα·N`` en los dos extremos."""
+        from solidum.math.geometry import chord_direction_rate
+        R, _, l = self.internal_force_axes(U_global)
+        du = self.get_local_displacements(dU)
+        de_x = chord_direction_rate(R[0], l, np.array([du[3] - du[0], du[4] - du[1]]))
+        dR = np.array([de_x, [-de_x[1], de_x[0]]])
+        F = np.asarray(F_e, dtype=float)
+        if equivalent_load is not None:
+            F = F - np.asarray(equivalent_load, dtype=float)
+        F_local = np.zeros(6)
+        F_local[0:2] = dR @ F[0:2]
+        F_local[3:5] = dR @ F[3:5]
+        rate = _frame2d_forces_from_local(F_local).components
+        return {"N": rate["N"], "V": rate["V"]}
+
     def compute_body_load(self, b: np.ndarray) -> np.ndarray:
         """Vector nodal consistente con una fuerza de cuerpo uniforme ``b``,
         evaluado en la configuración de referencia (carga por unidad de
@@ -280,30 +300,36 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         return np.array([[c, s], [-s, c]]), float(self.L0), float(l)
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:
-        """``ΔM_geo(ξ)`` del diagrama de una perturbación lineal (spec §11):
-        alargamiento de los brazos y efecto P-Δ del tramo,
+        """Términos de primer orden del diagrama de una perturbación lineal
+        (spec §11) sobre la estática del tramo de sus fuerzas de extremo, que
+        ya llevan el giro de la cuerda (:meth:`internal_forces_axes_rate`):
 
-            ΔM_geo = Δl·[ξ·V_i,b + L0·∫(ξ−ξ')q̃_y',b] + l_b·Δα·[ξ·N_i,b − L0·∫(ξ−ξ')q̃_x',b],
+            ΔN = −Δα·L0·∫q̃_y',b,    ΔV = −Δα·L0·∫q̃_x',b,
+            ΔM = Δl·[ξ·V_i,b + L0·∫(ξ−ξ')q̃_y',b] − l_b·Δα·L0·∫(ξ−ξ')q̃_x',b,
 
-        con ``Δl = e_x'·Δd``, ``Δα = e_y'·Δd / l_b`` y ``Δd = Δu_j − Δu_i``,
-        todo en los ejes de la cuerda del estado base."""
-        from solidum.core.element_forces import load_moment_integral
+        el giro de los ejes de la carga del estado base y, en M, el
+        alargamiento de los brazos y el P-Δ de esa carga; el P-Δ de las
+        fuerzas de extremo, ``ξ·l_b·Δα·N_i,b``, ya va en ``V_i``. Con
+        ``Δl = e_x'·Δd``, ``Δα = e_y'·Δd / l_b`` y ``Δd = Δu_j − Δu_i``, todo
+        en los ejes de la cuerda del estado base."""
+        from solidum.core.element_forces import load_integral, load_moment_integral
         R, L0, l_b = self.internal_force_axes(U_base)
         du = self.get_local_displacements(dU)
         dd = np.array([du[3] - du[0], du[4] - du[1]])
         dl = float(R[0] @ dd)
         dalpha = float(R[1] @ dd) / l_b
         xi = np.asarray(xi, dtype=np.float64)
-        N_i = float(base_forces.components["N"][0])
         V_i = float(base_forces.components["V"][0])
         if base_samples is None:
-            r_x = r_y = np.zeros_like(xi)
+            Q = r = np.zeros((len(xi), 2))
         else:
-            local = np.asarray(base_samples, dtype=np.float64) @ R.T
-            r = load_moment_integral(self.LINE_LOAD_POINTS, local[:, :2], xi)
-            r_x, r_y = r[:, 0], r[:, 1]
-        dM = dl * (xi * V_i + L0 * r_y) + l_b * dalpha * (xi * N_i - L0 * r_x)
-        return {"M": dM}
+            local = (np.asarray(base_samples, dtype=np.float64) @ R.T)[:, :2]
+            Q = load_integral(self.LINE_LOAD_POINTS, local, xi)
+            r = load_moment_integral(self.LINE_LOAD_POINTS, local, xi)
+        dN = -dalpha * L0 * Q[:, 1]
+        dV = -dalpha * L0 * Q[:, 0]
+        dM = dl * (xi * V_i + L0 * r[:, 1]) - l_b * dalpha * L0 * r[:, 0]
+        return {"N": dN, "V": dV, "M": dM}
 
     def _reference_transform(self) -> np.ndarray:
         """Matriz de transformación 6×6 en la configuración de referencia."""

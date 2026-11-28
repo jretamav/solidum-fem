@@ -201,6 +201,18 @@ def forces_along_batch(kind: ElementKind, ends_i: dict, coeffs: np.ndarray, L0: 
     return out
 
 
+def load_integral(points, samples_local, xi) -> np.ndarray:
+    """``(m, k)``: ``∫₀^ξ q̃(ξ') dξ'`` en las abscisas ``xi`` para cada
+    componente de la carga representada ``q̃`` (las muestras ``(n, k)`` en
+    ``points``), sin el factor ``L0``. Lo usa el giro de los ejes en los
+    diagramas de una perturbación (spec Frame2DEulerCorot §11)."""
+    xi = np.asarray(xi, dtype=np.float64)
+    coeffs = load_polynomials(points, samples_local)                 # (n, k)
+    p = np.arange(coeffs.shape[0], dtype=np.float64)
+    q_basis = xi[:, None] ** (p + 1.0) / (p + 1.0)                  # (m, n)
+    return q_basis @ coeffs
+
+
 def load_moment_integral(points, samples_local, xi) -> np.ndarray:
     """``(m, k)``: ``∫₀^ξ (ξ − ξ')·q̃(ξ') dξ'`` en las abscisas ``xi`` para cada
     componente local de la carga representada ``q̃`` (las muestras ``(n, k)``

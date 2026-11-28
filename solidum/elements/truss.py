@@ -5,6 +5,7 @@ from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.elements._line import LineElementMixin, linear_tangent
+from solidum.elements._corot import CorotAxialMixin
 from solidum.math.geometry import perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
@@ -56,6 +57,24 @@ class _TrussLine(LineElementMixin):
 
     def section_rigidities(self) -> np.ndarray:
         return np.array([linear_tangent(self.material) * self.A])
+
+
+class _CorotTrussLine(CorotAxialMixin):
+    """Lo que comparten las armaduras corrotacionales 2D y 3D en una
+    perturbación lineal: el giro del eje en las fuerzas de extremo
+    (:class:`CorotAxialMixin`) y a lo largo del elemento."""
+
+    def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:
+        """``ΔN(ξ) = −L0·∫₀^ξ q̃_b·Δe``: el giro del eje sobre la carga del
+        estado base (spec Frame2DEulerCorot §11; en 2D, ``−Δα·L0·∫q̃_y',b``).
+        El de las fuerzas de extremo ya va en ``N_i``."""
+        from solidum.core.element_forces import load_integral
+        if base_samples is None:
+            return {}
+        de = self._chord_rate(U_base, dU)
+        q_de = np.asarray(base_samples, dtype=np.float64) @ de
+        Q = load_integral(self.LINE_LOAD_POINTS, q_de[:, None], xi)[:, 0]
+        return {"N": -float(self.L0) * Q}
 
 
 @ElementRegistry.register
@@ -227,7 +246,7 @@ class Truss2D(_TrussLine, Element):
 
 
 @ElementRegistry.register
-class Truss2DCorot(Truss2D):
+class Truss2DCorot(_CorotTrussLine, Truss2D):
     """
     Armadura 2D corotacional (Updated Lagrangian).
 
@@ -450,7 +469,7 @@ class Truss3D(_TrussLine, Element):
 
 
 @ElementRegistry.register
-class Truss3DCorot(Truss3D):
+class Truss3DCorot(_CorotTrussLine, Truss3D):
     """
     Armadura 3D corotacional (Updated Lagrangian).
 

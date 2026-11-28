@@ -262,10 +262,12 @@ class LineElementMixin:
         """Fuerzas internas en ``xi`` del resultado de una perturbación lineal
         (ADR 0031, ADR 0044 §2): la linealización de la estática del tramo
         alrededor del estado base ``U_base``. ``forces``: las fuerzas de
-        extremo de la perturbación (totales, en los ejes del estado base);
+        extremo de la perturbación (totales, linealizadas con el giro de la
+        cuerda, :meth:`~solidum.core.element.Element.internal_forces_axes_rate`);
         ``samples``: la carga total; ``base_forces`` y ``base_samples``: las
-        del estado base; ``dU``: el incremento. Ejes y longitud del estado
-        base, más :meth:`_perturbation_geometric_terms`."""
+        del estado base; ``dU``: el incremento. Estática del tramo con los
+        ejes y la longitud del estado base, más
+        :meth:`_perturbation_geometric_terms`."""
         along = self.internal_forces_along(forces, U_base, xi, samples)
         terms = self._perturbation_geometric_terms(base_forces, U_base, dU, along.xi, base_samples)
         if not terms:
@@ -275,8 +277,8 @@ class LineElementMixin:
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:
         """Términos geométricos de primer orden del diagrama de una
-        perturbación, ``{componente: (m,)}``. Ninguno por omisión: en un
-        elemento geométricamente lineal los ejes no dependen del estado, y la
-        ``N`` de una armadura corrotacional, componente sobre la cuerda del
-        estado base, no lleva término geométrico (spec Frame2DEulerCorot §11)."""
+        perturbación, ``{componente: (m,)}``: el cambio de la cuerda sobre la
+        carga del estado base (spec Frame2DEulerCorot §11). Ninguno por
+        omisión: en un elemento geométricamente lineal los ejes no dependen
+        del estado."""
         return {}

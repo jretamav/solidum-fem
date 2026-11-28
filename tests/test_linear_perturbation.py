@@ -14,6 +14,9 @@ Criterios:
    posterior da lo mismo con o sin las perturbaciones.
 4. Una perturbación no se puede continuar; en el YAML la etapa siguiente
    continúa la anterior.
+5. En los elementos corrotacionales, las fuerzas internas son la
+   linealización de las del análisis no lineal (giro de la cuerda; decisión
+   del usuario del 2026-11-28).
 """
 import logging
 import math
@@ -227,6 +230,103 @@ class TestNoSeContinua(_Quiet):
             without = run([gravity, push])
         self.assertTrue(with_lin["caso_viento"].perturbation)
         np.testing.assert_allclose(with_lin["empuje"].U, without["empuje"].U, rtol=0, atol=1e-12)
+
+
+class TestGiroDeLaCuerda(_Quiet):
+    """Criterio 5 (decisión del usuario del 2026-11-28, spec Frame2DEulerCorot
+    §11): en los elementos corrotacionales, las fuerzas internas de una
+    perturbación son la linealización de las que reporta el análisis no
+    lineal, que las proyecta sobre la cuerda corriente: la proyección con los
+    ejes del estado base más el giro de esos ejes sobre las fuerzas netas del
+    estado base."""
+
+    def _corrotacionales(self):
+        from solidum.elements.cable import Cable2DCorot, Cable3DCorot
+        from solidum.elements.frame import Frame2DEulerCorot
+        from solidum.elements.truss import Truss2DCorot, Truss3DCorot
+        mat = Elastic1D(E=E)
+        X2, X3 = [[0.3, -0.2], [2.9, 1.4]], [[0.3, -0.2, 0.5], [2.9, 1.4, -0.7]]
+        casos = {"Frame2DEulerCorot": (X2, lambda n: Frame2DEulerCorot(1, n, mat, A=0.013, I=2.1e-5)),
+                 "Truss2DCorot": (X2, lambda n: Truss2DCorot(1, n, mat, A=3e-5)),
+                 "Truss3DCorot": (X3, lambda n: Truss3DCorot(1, n, mat, A=3e-5)),
+                 "Cable2DCorot": (X2, lambda n: Cable2DCorot(1, n, mat, A=3e-5)),
+                 "Cable3DCorot": (X3, lambda n: Cable3DCorot(1, n, mat, A=3e-5))}
+        for name, (X, make) in casos.items():
+            dom = Domain()
+            el = make([dom.add_node(k + 1, x) for k, x in enumerate(X)])
+            dom.add_element(el)
+            dom.generate_equation_numbers()
+            yield name, dom, el
+
+    def test_es_la_derivada_de_la_proyeccion_con_las_fuerzas_fijas(self):
+        """``internal_forces_axes_rate`` frente a diferencias centradas de
+        ``internal_forces_from_nodal`` en ``U ± h·ΔU`` con las mismas fuerzas
+        nodales; lo que no devuelve (los momentos) no depende de los ejes."""
+        rng = np.random.default_rng(7)
+        for name, dom, el in self._corrotacionales():
+            with self.subTest(name):
+                n, k = dom.total_dofs, len(el.get_global_dof_indices())
+                U, dU = 0.05 * rng.standard_normal(n), 0.02 * rng.standard_normal(n)
+                F, f_eq = 100.0 * rng.standard_normal(k), 30.0 * rng.standard_normal(k)
+                rate = el.internal_forces_axes_rate(F, U, dU, f_eq)
+                h = 1e-6
+                plus = el.internal_forces_from_nodal(F, U + h * dU, f_eq).components
+                minus = el.internal_forces_from_nodal(F, U - h * dU, f_eq).components
+                for c, value in plus.items():
+                    fd = (value - minus[c]) / (2.0 * h)
+                    got = rate[c] if c in rate else np.zeros(2)
+                    np.testing.assert_allclose(got, fd, rtol=1e-6,
+                                               atol=1e-8 * np.max(np.abs(F)), err_msg=c)
+
+    def test_los_elementos_lineales_no_giran(self):
+        from solidum.elements.truss import Truss2D, Truss3D
+        mat = Elastic1D(E=E)
+        for cls, X, kw in ((Frame2DEuler, [[0.0, 0.0], [3.0, 1.0]], dict(A=0.02, I=3e-4)),
+                           (Truss2D, [[0.0, 0.0], [3.0, 1.0]], dict(A=0.02)),
+                           (Truss3D, [[0.0, 0.0, 0.0], [3.0, 1.0, 2.0]], dict(A=0.02))):
+            with self.subTest(cls.__name__):
+                dom = Domain()
+                el = cls(1, [dom.add_node(k + 1, x) for k, x in enumerate(X)], mat, **kw)
+                dom.add_element(el)
+                dom.generate_equation_numbers()
+                k = len(el.get_global_dof_indices())
+                self.assertIsNone(el.internal_forces_axes_rate(
+                    np.ones(k), np.zeros(dom.total_dofs), np.ones(dom.total_dofs)))
+
+    def test_cable_pesado_n_de_segundo_orden(self):
+        """Cable en V colgado con peso propio, que el cable pasa a los nodos
+        (carga transversal a cada tramo), y una carga lateral de perturbación
+        ``ε·H``: N de la perturbación frente a la del análisis no lineal del
+        elemento en ``u_b + ΔU_ε``, error O(ε²). Con los ejes del estado base
+        era O(ε): ``Δe·F⊥,b`` con ``F⊥,b`` el peso que el tramo pasa al nodo."""
+        from solidum.elements.cable import Cable2DCorot
+        errores = []
+        for eps in (0.4, 0.2, 0.1):
+            dom = Domain()
+            mat = Elastic1D(E=E, density=7.85e5)
+            n = [dom.add_node(k + 1, x) for k, x in enumerate([[0.0, 0.0], [2.0, -1.1], [4.3, 0.0]])]
+            els = [Cable2DCorot(1, [n[0], n[1]], mat, A=1e-4), Cable2DCorot(2, [n[1], n[2]], mat, A=1e-4)]
+            for el in els:
+                dom.add_element(el)
+            for k in (0, 2):
+                n[k].fix_dof("ux", 0.0)
+                n[k].fix_dof("uy", 0.0)
+            dom.generate_equation_numbers()
+            asm = Assembler(dom)
+            F_b = asm.assemble_self_weight(np.array([0.0, -9.81])) + load(dom, [(n[1], "uy", -500.0)])
+            base = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm, num_steps=4),
+                               F_applied=F_b)
+            pert = solidum.run(dom, assembler=asm, solver=LinearSolver(asm),
+                               F_applied=load(dom, [(n[1], "ux", eps * 800.0)]), previous=base)
+            err = 0.0
+            for el in els:
+                N = pert.element_forces[el.id].components["N"]
+                N_nl = el.internal_forces(pert.U, equivalent_load=pert.equivalent_loads.get(el.id))
+                scale = np.max(np.abs(base.element_forces[el.id].components["N"]))
+                err = max(err, np.max(np.abs(N - N_nl.components["N"])) / scale)
+            errores.append(err)
+        orden = np.log2(np.array(errores[:-1]) / np.array(errores[1:]))
+        self.assertTrue(np.all(orden > 1.8), (errores, orden))
 
 
 if __name__ == "__main__":

@@ -136,6 +136,7 @@ sismo  = solidum.run(dom, assembler=asm, F_applied=F_s, solver=LinearSolver(asm)
 - El resultado es el estado de la etapa más el incremento lineal; las reacciones y las fuerzas internas también son lineales, así que los casos se pueden **superponer**.
 - No cambia el estado interno de los elementos: lo que sigue continúa `grav`. El resultado lleva `perturbation = True` y no se puede usar como `previous` (es un error).
 - Con elementos corrotacionales incluye el efecto P-Δ; con materiales que fluyeron, la rigidez de descarga (elástica); con daño, la dañada.
+- En los elementos corrotacionales (marco, armaduras y cables), $N$ y $V$ son la linealización de los que daría el análisis no lineal, que los da sobre la cuerda que gira: difieren de él en segundo orden en el incremento. Por eso van en los ejes de la cuerda girada (los de $\mathbf U = \mathbf u_b + \Delta\mathbf U$): para comprobar el equilibrio de un nudo con ellos hay que usar esos ejes, no los del estado base. `internal_forces_along` da también el diagrama de la perturbación (spec Frame2DEulerCorot §11).
 
 ## `IndirectDisplacementSolver` — control indirecto de desplazamiento
 

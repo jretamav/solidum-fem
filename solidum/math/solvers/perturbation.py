@@ -10,12 +10,15 @@ lineal a las cargas nuevas con la rigidez tangente del estado de la etapa
 
 con los valores impuestos que cambien respecto de la etapa (``Δg``). Las
 reacciones y las fuerzas internas son lineales en ``ΔU``: las del estado base
-más ``K_t·ΔU``. El estado interno de los elementos no cambia, así que varios
+más ``K_t·ΔU`` y, en los elementos corrotacionales, el giro de la cuerda
+(la linealización de lo que reporta el análisis no lineal). El estado interno de los elementos no cambia, así que varios
 casos lineales sobre la misma etapa son superponibles y la etapa siguiente
 continúa la etapa base. Es el caso de carga lineal sobre el estado P-Δ de
 ETABS y SAP2000 y el paso de perturbación lineal de Abaqus.
 """
 from __future__ import annotations
+
+import dataclasses
 
 import numpy as np
 
@@ -72,8 +75,12 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     carried = equivalent_loads_of(F_total)
     eq_loads = {} if carried is None else carried.as_dict()
 
-    # Fuerzas lineales: las del estado base más K_t·ΔU.
+    # Fuerzas lineales: las del estado base más K_t·ΔU. Las fuerzas internas,
+    # la linealización de las del análisis no lineal: proyección con los ejes
+    # de u_b más el giro de esos ejes sobre las fuerzas netas del estado base
+    # (spec Frame2DEulerCorot §11, decisión del usuario del 2026-11-28).
     F_int_lin = F_int_b + K_t @ dU
+    base_eq = getattr(previous, "equivalent_loads", None) or {}
     element_forces = {}
     for elem_id, elem in domain.elements.items():
         if not _defines_from_nodal(elem):
@@ -81,8 +88,13 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         idx = elem.get_global_dof_indices()
         K_e, f_e = _tangent_and_force(elem, u_b[idx])
         ef = elem.internal_forces_from_nodal(f_e + K_e @ dU[idx], u_b, eq_loads.get(elem_id))
-        if ef is not None:
-            element_forces[elem_id] = ef
+        if ef is None:
+            continue
+        rate = elem.internal_forces_axes_rate(f_e, u_b, dU, base_eq.get(elem_id))
+        if rate:
+            ef = dataclasses.replace(ef, components={
+                c: v + rate[c] if c in rate else v for c, v in ef.components.items()})
+        element_forces[elem_id] = ef
 
     return build_solve_result(
         domain, assembler, U, F_total,

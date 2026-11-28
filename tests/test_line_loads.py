@@ -1249,7 +1249,8 @@ class TestArmonicoAvisaDeLasCargasDistribuidas:
 
 # ---------------------------------------------------------------------------
 # Diagramas de una perturbación lineal (ADR 0031, ADR 0044 §2; spec
-# Frame2DEulerCorot §11, decisión del usuario del 2026-11-27, opción (a))
+# Frame2DEulerCorot §11, decisiones del usuario del 2026-11-27, opción (a),
+# y del 2026-11-28, opción B)
 # ---------------------------------------------------------------------------
 
 def _perturbacion(cls_name, X, loads_base, nodal_base, loads_dq, nodal_dq, fixed, scale=1.0,
@@ -1328,9 +1329,10 @@ _XI = np.linspace(0.0, 1.0, 11)
 class TestDiagramaDePerturbacion:
     """El diagrama de una perturbación lineal es la linealización de la
     estática del tramo alrededor del estado base: ejes y longitud de la cuerda
-    del estado base y, en el marco corrotacional, el término geométrico
-    ΔM_geo. Antes usaba los ejes de u_b + ΔU y le faltaba ΔM_geo: no cerraba
-    (M en el extremo j de la columna: −67.82 frente a −65.07, *medido* por el
+    del estado base, fuerzas de extremo con el giro de la cuerda y, en los
+    corrotacionales, el cambio de la cuerda sobre la carga del estado base.
+    Antes usaba los ejes de u_b + ΔU y le faltaba ΔM_geo: no cerraba (M en el
+    extremo j de la columna: −67.82 frente a −65.07, *medido* por el
     teórico)."""
 
     @pytest.mark.parametrize("caso", [_MARCO_L, _MARCO_L_BASE_SIN_LINEA, _ARMADURA_V, _TRIPODE],
@@ -1369,6 +1371,39 @@ class TestDiagramaDePerturbacion:
         orden = np.log2(np.array(errores[:-1]) / np.array(errores[1:]))
         assert np.all(orden > 1.8), (errores, orden)
         assert errores[-1] < 1e-3
+
+    @pytest.mark.parametrize("caso,epsilons", [
+        (_MARCO_L, (0.4, 0.2, 0.1)),
+        (dict(_MARCO_L, A=2.0e-5), (0.1, 0.05, 0.025)),
+        (_ARMADURA_V, (0.4, 0.2, 0.1)),
+        (_TRIPODE, (0.4, 0.2, 0.1))],
+        ids=["marco_rigido", "marco_axialmente_blando", "armadura", "tripode_3d"])
+    def test_n_y_v_son_la_linealizacion_de_los_del_no_lineal(self, caso, epsilons):
+        """Decisión del usuario del 2026-11-28 (opción B): N y V de la
+        perturbación, en los extremos y a lo largo del elemento, frente a los
+        del análisis no lineal del elemento en ``u_b + ΔU_ε`` (cuerda que
+        gira): error O(ε²), relativo al estado base. Con los ejes de la cuerda
+        del estado base era O(ε) (``N_b·Δα`` en V y ``V_b·Δα`` en N): V_i de la
+        columna del marco en L, 22.67 frente a 23.58 (*medido*)."""
+        errores = {}
+        for eps in epsilons:
+            r_b, r, els = _perturbacion(**caso, scale=eps)
+            err = {}
+            for el in els:
+                base = r_b.internal_forces_along(el, _XI).components
+                along = r.internal_forces_along(el, _XI).components
+                ef = el.internal_forces(r.U, equivalent_load=r.equivalent_loads.get(el.id))
+                nl = el.internal_forces_along(ef, r.U, _XI,
+                                              r.line_load_samples[el.id].values).components
+                for c in ("N", "V"):
+                    if c in along:
+                        e = np.max(np.abs(along[c] - nl[c])) / np.max(np.abs(base[c]))
+                        err[c] = max(err.get(c, 0.0), e)
+            for c, e in err.items():
+                errores.setdefault(c, []).append(e)
+        for c, e in errores.items():
+            orden = np.log2(np.array(e[:-1]) / np.array(e[1:]))
+            assert np.all(orden > 1.8), (c, e, orden)
 
     def test_es_lineal_en_el_incremento(self):
         """Superponible (ADR 0031): el incremento del diagrama con ``2·ΔF`` es

@@ -12,6 +12,7 @@ from typing import List
 import numpy as np
 
 from solidum.core.element import Element, validate_lumping_kwarg
+from solidum.elements._corot import CorotAxialMixin
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.math.geometry import perpendicular_projector
@@ -43,7 +44,7 @@ def _unstressed_length(type_name: str, element_id: int, L_geo: float,
 
 
 @ElementRegistry.register
-class Cable2DCorot(Element):
+class Cable2DCorot(CorotAxialMixin, Element):
     """Cable 2D corotacional — tracción unilateral, grandes rotaciones.
 
     Dos nodos articulados en el plano, 2 DOFs por nodo (ux, uy). La
@@ -228,7 +229,7 @@ class Cable2DCorot(Element):
 
 
 @ElementRegistry.register
-class Cable3DCorot(Element):
+class Cable3DCorot(CorotAxialMixin, Element):
     """Cable 3D corotacional — tracción unilateral, grandes rotaciones en el espacio.
 
     Dos nodos articulados, 3 DOFs por nodo (ux, uy, uz). Cinemática

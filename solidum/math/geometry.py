@@ -34,3 +34,17 @@ def perpendicular_projector(unit_vec: np.ndarray) -> np.ndarray:
         Matriz proyectora ``(n, n)``.
     """
     return np.eye(unit_vec.size) - np.outer(unit_vec, unit_vec)
+
+
+def chord_direction_rate(unit_vec: np.ndarray, length: float, dd: np.ndarray) -> np.ndarray:
+    """Derivada direccional del versor de una cuerda ``e = d/|d|`` en la
+    dirección ``Δd`` (el cambio del vector cuerda ``d = x_j − x_i``):
+
+        Δe = (I − e·eᵀ)·Δd / l,
+
+    perpendicular a ``e``. En 2D, ``Δe = Δα·e⊥`` con ``Δα = e⊥·Δd / l`` el
+    giro de la cuerda. Lo usan las fuerzas internas de una perturbación
+    lineal sobre elementos corrotacionales (ADR 0031; spec Frame2DEulerCorot
+    §11)."""
+    e = np.asarray(unit_vec, dtype=np.float64)
+    return perpendicular_projector(e) @ np.asarray(dd, dtype=np.float64) / float(length)

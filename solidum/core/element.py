@@ -638,6 +638,23 @@ class Element(ABC):
         """
         return None
 
+    def internal_forces_axes_rate(self, F_e: np.ndarray, U_global: np.ndarray, dU: np.ndarray,
+                                  equivalent_load: np.ndarray | None = None
+                                  ) -> dict[str, np.ndarray] | None:
+        """Derivada direccional de :meth:`internal_forces_from_nodal` respecto
+        de la configuración, en la dirección ``dU`` y con las fuerzas nodales
+        ``F_e`` fijas: el giro de los ejes en que se proyectan las fuerzas
+        internas, ``{componente: (2,)}`` en la convención pública.
+
+        La perturbación lineal (ADR 0031) la suma con las fuerzas nodales
+        netas del estado base, para que sus fuerzas internas sean la
+        linealización de las que reporta el análisis no lineal (spec
+        Frame2DEulerCorot §11, decisión del usuario del 2026-11-28). ``None``
+        cuando los ejes no dependen de la configuración (elementos
+        geométricamente lineales).
+        """
+        return None
+
     def internal_forces(self, U_global: np.ndarray,
                         equivalent_load: np.ndarray | None = None) -> ElementForces | None:
         """Fuerzas internas en ejes locales — **solo elementos estructurales 1D**.
