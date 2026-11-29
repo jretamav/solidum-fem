@@ -11,6 +11,7 @@ from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.section import Section
 from solidum.elements.frame._section import DEFAULT_N_IP, FrameSectionMixin
+from solidum.math.geometry import chord_stretch
 from solidum.elements.frame._shared import (
     Frame2DLine,
     _frame2d_consistent_body_load,
@@ -90,6 +91,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         c1 = self.nodes[0].coordinates
         c2 = self.nodes[1].coordinates
         dx0, dy0 = c2[0] - c1[0], c2[1] - c1[1]
+        self._dX = (dx0, dy0)
         self.L0 = math.sqrt(dx0**2 + dy0**2)
         if self.L0 == 0.0:
             raise ValueError("La longitud del elemento no puede ser cero.")
@@ -115,22 +117,25 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         return math.atan2(math.sin(angle), math.cos(angle))
 
     def _current_geometry(self, u_e):
-        c1 = self.nodes[0].coordinates
-        c2 = self.nodes[1].coordinates
-        x1 = c1[0] + u_e[0]; y1 = c1[1] + u_e[1]
-        x2 = c2[0] + u_e[3]; y2 = c2[1] + u_e[4]
-        dx, dy = x2 - x1, y2 - y1
-        l = math.sqrt(dx**2 + dy**2)
+        """Longitud, cosenos directores, giro de la cuerda ``α_e ∈ (−π, π]``
+        y alargamiento ``l − L0`` en la configuración corriente, con
+        coordenadas relativas (:func:`~solidum.math.geometry.chord_stretch`).
+
+        El giro es el ángulo de ``dX`` a ``d = dX + du``,
+        ``atan2(dX × du, dX · d)`` (``dX × d = dX × du``), sin restar dos
+        ángulos absolutos: el error de redondeo es del orden de ``ε·|du|/L0``
+        y no de ``ε`` por radián de orientación de la barra."""
+        du_x, du_y = u_e[3] - u_e[0], u_e[4] - u_e[1]
+        (dx, dy), l, elongation = chord_stretch(self._dX, self.L0, (du_x, du_y))
         if l == 0.0:
             raise ValueError("Longitud corriente nula en Frame2DEulerCorot.")
-        alpha = math.atan2(dy, dx)
-        alpha_e = self._unwrap(alpha - self.alpha0)
-        return l, dx / l, dy / l, alpha_e
+        dX, dY = self._dX
+        alpha_e = math.atan2(dX * du_y - dY * du_x, dX * dx + dY * dy)
+        return l, dx / l, dy / l, alpha_e, elongation
 
     def _basic_deformations(self, u_e):
         """Geometría corriente y deformaciones básicas ``v = [Δl, θ̄₁, θ̄₂]``."""
-        l, c, s, alpha_e = self._current_geometry(u_e)
-        u_elong = l - self.L0
+        l, c, s, alpha_e, u_elong = self._current_geometry(u_e)
         theta_bar_1 = self._unwrap(u_e[2] - alpha_e)
         theta_bar_2 = self._unwrap(u_e[5] - alpha_e)
         return l, c, s, u_elong, theta_bar_1, theta_bar_2
@@ -296,7 +301,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
     def internal_force_axes(self, U_global):
         """Ejes de la cuerda corriente y su longitud ``l`` (spec §11): los de
         ``internal_forces_from_nodal``."""
-        l, c, s, _ = self._current_geometry(self.get_local_displacements(U_global))
+        l, c, s, _, _ = self._current_geometry(self.get_local_displacements(U_global))
         return np.array([[c, s], [-s, c]]), float(self.L0), float(l)
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:

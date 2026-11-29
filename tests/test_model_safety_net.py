@@ -400,7 +400,18 @@ class TestNonlinearDiagnosis(unittest.TestCase):
         no rechaza: con barras corrotacionales (sólo aviso en U = 0) y una
         carga que activa el mecanismo, el paso fracasa con un residuo lineal
         grande y la divergencia se clasifica como tangente singular, no como
-        "modo no clasificado". Armadura del ejemplo 11 sin diagonal."""
+        "modo no clasificado". Armadura del ejemplo 11 sin diagonal.
+
+        K(U = 0) es singular exacta y la carga activa el mecanismo: la
+        primera corrección vale 9e12 m y el Newton es caótico. Con las
+        iteraciones y la bisección por omisión puede detenerse o llegar a un
+        equilibrio inestable lejano (primer panel invertido, |U| de 16.7 m,
+        ε ≈ ±17 %), según el redondeo; decisión del usuario del 2026-11-28: se
+        acepta, con el aviso de mecanismo en U = 0 como único mensaje (spec
+        Truss2DCorot, Diálogo). Aquí se limitan el Newton a 5 iteraciones y el
+        paso a Δλ ≥ 0.5: con λ = 1 y 0.5 no converge ni en 20, así que el paso
+        fracasa y se comprueba su diagnóstico (40 de 40 con la carga
+        perturbada 1e-10, LU y PARDISO, según el teórico)."""
         sys.path.insert(0, os.path.dirname(__file__))
         from _armadura_pratt import armadura
         Truss2DCorot = EL("Truss2DCorot")
@@ -408,7 +419,8 @@ class TestNonlinearDiagnosis(unittest.TestCase):
             with self.subTest(backend=la):
                 d, F = armadura(sin_diagonal=True, carga="vertical", elemento=Truss2DCorot)
                 with self.assertRaises(SingularTangentError) as cm:
-                    NonlinearSolver(Assembler(d), num_steps=1, linear_algebra=la).solve(F)
+                    NonlinearSolver(Assembler(d), num_steps=1, max_iter=5, min_delta_lambda=0.5,
+                                    linear_algebra=la).solve(F)
                 self.assertIn("mecanismo", str(cm.exception))
                 self.assertIn("singular", str(cm.exception))
 

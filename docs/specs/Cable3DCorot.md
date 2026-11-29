@@ -175,7 +175,8 @@ references:
 - **Notas de traducción**:
   - La clase duplica la maquinaria corotacional 3D de `Truss3DCorot`. Duplicación deliberada por la misma razón que en 2D: desacoplar la evolución futura de armaduras y cables.
   - El proyector $\mathbf P_3 = \mathbf I_3 - \hat{\mathbf e}\hat{\mathbf e}^\top$ se construye con `solidum.math.geometry.perpendicular_projector(ê)`, helper compartido con `Truss3DCorot` (operación geométrica pura, ortogonal al hecho de que el material sea unilateral o no).
-  - `_current_geometry` tolera nodos con 2 ó 3 coordenadas (completa con $z=0$ si falta), heredando la flexibilidad de `Truss3D` para problemas embebidos.
+  - `_current_geometry` tolera nodos con 2 ó 3 coordenadas (completa con $z=0$ si falta), heredando la flexibilidad de `Truss3D` para problemas embebidos. Devuelve $(l, c_x, c_y, c_z, l - L_0)$.
+  - **Redondeo** (2026-11-28, ADR 0007): cuerda con coordenadas relativas y alargamiento sin cancelación, como en `Cable2DCorot` (`solidum.math.geometry.chord_stretch` y $L_{geo} - L_0$ calculado al construir), con el mismo sesgo constante de ~1 épsilon de máquina en $\varepsilon$ cuando $L_0 \neq L_{geo}$. Pruebas: [tests/test_corot_roundoff.py](../../tests/test_corot_roundoff.py).
   - En estado destensado, $\mathbf K_M = \mathbf 0$ y $\mathbf K_G = \mathbf 0$ simultáneamente; el elemento aporta literalmente ceros al ensamblaje.
   - El test del criterio 1 compara directamente contra `Truss3DCorot` con material `Elastic1D`: si ambos producen $\mathbf K$ y $\mathbf F_{\text{int}}$ iguales a tolerancia, la cinemática del cable y de la barra son consistentes entre sí en el régimen tensado.
 

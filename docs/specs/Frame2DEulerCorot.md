@@ -176,8 +176,8 @@ acceptance:
     tol_rel: 1.0e-4
 
   - name: invariancia bajo rotación rígida
-    setup: "viga inicialmente horizontal, rotada rígidamente 45° (ambos nodos)"
-    expect: "F_int = 0, σ = 0 (ningún esfuerzo interno bajo rotación rígida pura)"
+    setup: "viga inicialmente horizontal, rotada rígidamente: giro exacto en coma flotante (triángulo 3-4-5) y 45° (entrada redondeada)"
+    expect: "F_int = 0, σ = 0 (ningún esfuerzo interno bajo rotación rígida pura); con 45° la entrada (cos 45° − 1, sin 45°) no es un giro exacto y quedan en su redondeo: |σ| ≤ 2ε·E, |F_int| ≤ 2ε·(EA + 12EI/L²)"
     tol_abs: 1.0e-10
 
   - name: coherencia tangente/fuerza interna (chequeo por diferencias finitas)
@@ -225,7 +225,7 @@ references:
 ## Implementación
 
 - **Archivo**: [solidum/elements/frame/euler_corot.py](../../solidum/elements/frame/euler_corot.py) — convive con `Frame2DEuler` y `Frame2DTimoshenko` en el paquete `solidum/elements/frame/`, sin heredar de ninguno. Comparte con ellos los helpers libres de [_shared.py](../../solidum/elements/frame/_shared.py) (carga de cuerpo, masa consistente, traducción a `ElementForces`), pero no `build_geometry_2d`: reconstruye `T` desde `alpha0` por su lógica corotacional propia.
-- **Clase**: `Frame2DEulerCorot(FrameSectionMixin, Element)`. Métodos internos `_current_geometry` (longitud, cosenos, ángulo corriente y rigid-body $\alpha_e$), `_unwrap` (reducción a $(-\pi, \pi]$), `_basic_deformations` y `_basic_response` (fuerzas básicas y $\mathbf K_{ll}$ por el camino con material o por la sección). La constitutiva común de los marcos vive en `FrameSectionMixin` ([solidum/elements/frame/_section.py](../../solidum/elements/frame/_section.py), ADR 0021). `REFERENCE_KWARGS = {"material": MaterialRegistry, "section": SectionRegistry}`.
+- **Clase**: `Frame2DEulerCorot(FrameSectionMixin, Element)`. Métodos internos `_current_geometry` (longitud, cosenos, giro de la cuerda $\alpha_e$ y alargamiento), `_unwrap` (reducción a $(-\pi, \pi]$), `_basic_deformations` y `_basic_response` (fuerzas básicas y $\mathbf K_{ll}$ por el camino con material o por la sección). La constitutiva común de los marcos vive en `FrameSectionMixin` ([solidum/elements/frame/_section.py](../../solidum/elements/frame/_section.py), ADR 0021). `REFERENCE_KWARGS = {"material": MaterialRegistry, "section": SectionRegistry}`.
 - **Tests**: [tests/test_frame.py](../../tests/test_frame.py) · `TestFrame2DEulerCorotAcceptance` — 4 criterios + registro:
   - `test_acceptance_limite_lineal_coincide_con_frame2deuler`
   - `test_acceptance_invariancia_rotacion_rigida`
@@ -241,6 +241,7 @@ references:
   - **Signo de la contribución de momentos en $\mathbf K_\sigma$**: tras derivar $\partial(\mathbf z/l)/\partial\mathbf u_e$ analíticamente se obtiene $-(1/l^2)(\mathbf r\mathbf z^\top + \mathbf z\mathbf r^\top)$. El signo es **negativo** — un error común es ponerlo positivo. El test de diferencias finitas lo cazó en la primera implementación.
   - `compute_internal_forces` proyecta $\mathbf F_{\text{int}}$ al sistema local corriente para reportar axial/cortante separados, utilizando la submatriz $2\times 2$ de rotación del eje corriente.
   - `_unwrap` lleva los ángulos al intervalo $(-\pi, \pi]$; la formulación es válida mientras la rotación acumulada por paso sea menor que $\pi$.
+  - **Redondeo** (2026-11-28, ADR 0007): la cuerda se forma con coordenadas relativas, $\mathbf d = \Delta\mathbf X + \Delta\mathbf u$; el alargamiento, sin cancelación, $l - L_0 = \Delta\mathbf u\cdot(2\,\Delta\mathbf X + \Delta\mathbf u)/(l + L_0)$ (`solidum.math.geometry.chord_stretch`); y el giro de la cuerda $\alpha_e$ de §1, como el ángulo de $\Delta\mathbf X$ a $\mathbf d$, $\alpha_e = \operatorname{atan2}(\Delta\mathbf X\times\Delta\mathbf u,\ \Delta\mathbf X\cdot\mathbf d)$ (porque $\Delta\mathbf X\times\mathbf d = \Delta\mathbf X\times\Delta\mathbf u$), ya en $(-\pi, \pi]$. Es el mismo ángulo que $\alpha - \alpha_0$ sin restar dos orientaciones absolutas. El error de redondeo de $\Delta l$ y de $\alpha_e$ es del orden del épsilon de máquina por $|\varepsilon| + |\Delta\mathbf u|/L_0$ y no crece con las coordenadas. Antes crecía con $|\mathbf X|/L_0$: un marco con cargas reales a $10^5$–$10^6$ m del origen (coordenadas UTM) no convergía. `_current_geometry` devuelve $(l, c, s, \alpha_e, l - L_0)$. Pruebas: [tests/test_corot_roundoff.py](../../tests/test_corot_roundoff.py).
   - Camino con sección: $\mathbf B_g$ (2×3) del sistema básico se precalcula al construir (`_build_basic_B`); `_basic_response` devuelve $[N, M_1, M_2]$ y $\mathbf K_{ll}$ integrados, y el resto de `compute_element_state` (matriz $\mathbf B$ 3×6, $\mathbf K_\sigma$) no distingue el camino. `internal_forces` y `compute_internal_forces` evalúan sobre una instantánea del trial y la restauran; el diccionario legado añade `section_deformations` y `section_forces` `(n_ip, 2)`. Masa y peso propio en la configuración de referencia con $\rho A$ de la sección.
   - Masa (§10): las mismas funciones de `_shared.py` que `Frame2DEuler` (`_frame2d_consistent_mass_local`, `_frame2d_lumped_mass_local`) con la densidad lineal de `_linear_density` y la $\mathbf T$ de referencia reconstruida desde `alpha0`.
 

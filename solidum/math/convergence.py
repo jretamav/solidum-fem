@@ -336,9 +336,11 @@ def roundoff_vector(*terms, T=None) -> np.ndarray | None:
     componente del residuo (fuerza o momento), así que la escala es tan
     invariante ante las unidades como el propio residuo, giros incluidos.
 
-    Vale para elementos de cinemática lineal, donde la deformación sale de
-    ``U``. Los corotacionales forman ``X + u`` y su error escala con las
-    coordenadas, que esta escala no cubre (limitación anotada en el ADR).
+    Vale para los elementos de cinemática lineal, donde la deformación sale
+    de ``U``, y para los corrotacionales, que forman su cuerda con
+    coordenadas relativas y el alargamiento sin cancelación
+    (:func:`~solidum.math.geometry.chord_stretch`): su error de redondeo
+    también escala con ``U`` y no con las coordenadas (ADR 0007, 2026-11-28).
 
     Devuelve ``None`` si todos los vectores son nulos. Un producto ``|A|·|x|``
     por término, sin copiar la matriz (núcleo de Numba sobre CSR).

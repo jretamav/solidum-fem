@@ -137,6 +137,7 @@ references:
   - La clave respecto a 2D es el proyector $\mathbf P_3 = \mathbf I - \hat{\mathbf e}\hat{\mathbf e}^\top$ (3×3, rango 2): el plano perpendicular al eje es bidimensional. $\mathbf K_G$ resulta entonces de rango 2, no rango 1.
   - El proyector se construye con `solidum.math.geometry.perpendicular_projector(ê)`, helper compartido con `Cable3DCorot` (operación geométrica pura, no específica de armaduras ni de cables).
   - La longitud corriente $l$ y los cosenos $c_x, c_y, c_z$ se recalculan en cada evaluación (Updated Lagrangian); no se cachean entre llamadas del solver.
+  - **Redondeo** (2026-11-28, ADR 0007): como en `Truss2DCorot`, la cuerda se forma con coordenadas relativas, $\mathbf d = \Delta\mathbf X + \Delta\mathbf u$, y el alargamiento sin cancelación, $l - L_0 = \Delta\mathbf u\cdot(2\,\Delta\mathbf X + \Delta\mathbf u)/(l + L_0)$ (`solidum.math.geometry.chord_stretch`): la misma $\varepsilon$ de §2 con un error de redondeo que no crece con las coordenadas. $\Delta\mathbf X$ se guarda al construir (con $z = 0$ en los nodos 2D). `_current_geometry` devuelve $(l, c_x, c_y, c_z, l - L_0)$. Pruebas: [tests/test_corot_roundoff.py](../../tests/test_corot_roundoff.py).
   - Autovalores de $\mathbf K_G$ sobre modos transversos (rotación de la barra alrededor de su centro): $2N/l$ sobre el vector sin normalizar — igual que en 2D, el factor 2 viene de que el vector de 6 componentes tiene norma $\sqrt 2$. Sobre el versor el autovalor es $N/l$.
 
 ---

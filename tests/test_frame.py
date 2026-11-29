@@ -203,20 +203,36 @@ class TestFrame2DEulerCorotAcceptance(unittest.TestCase):
         self.assertAlmostEqual(v_corot / v_linear, 1.0, delta=1e-3)
 
     def test_acceptance_invariancia_rotacion_rigida(self):
-        """Criterio 2: rotación rígida 45° ⇒ σ = 0, F_int = 0."""
-        elem = self._build_standalone([0.0, 0.0], [1.0, 0.0])
-        # Rotamos rígidamente: nodo 1 en origen, nodo 2 en (cos45°, sin45°)
-        # Y las rotaciones nodales deben ser el mismo ángulo α_e = 45°
-        theta = math.pi / 4
-        c, s = math.cos(theta), math.sin(theta)
-        u_e = np.array([
-            0.0, 0.0, theta,           # nodo 1: no se mueve, gira 45°
-            c - 1.0, s, theta,         # nodo 2: se mueve al nuevo punto, gira 45°
-        ])
-        K, F_int = elem.compute_element_state(u_e)
-        self.assertAlmostEqual(elem.state.stresses_trial[0], 0.0, places=10)
-        self.assertTrue(np.allclose(F_int, 0.0, atol=1e-10),
-                        f"F_int no nulo bajo rotación rígida: {F_int}")
+        """Criterio 2: rotación rígida ⇒ σ = 0, F_int = 0.
+
+        Con un giro exacto en coma flotante (triángulo 3-4-5: el nodo 2 pasa
+        de (5, 0) a (3, 4)), σ y F_int son cero exactos. Con 45° la entrada
+        ``(cos 45° − 1, sin 45°)`` no es un giro rígido exacto (su deformación
+        verdadera es de 1e-16): σ y F_int quedan en el redondeo de esa
+        entrada, ``≲ ε·E`` y ``≲ ε·(EA + 12·EI/L²)``."""
+        E, A, I = 210e9, 1e-3, 1e-6
+        eps = float(np.finfo(float).eps)
+        with self.subTest(giro="3-4-5, exacto"):
+            elem = self._build_standalone([0.0, 0.0], [5.0, 0.0], E=E, A=A, I=I)
+            theta = math.atan2(4.0, 3.0)
+            _, F_int = elem.compute_element_state(np.array([0.0, 0.0, theta, -2.0, 4.0, theta]))
+            self.assertEqual(elem.state.stresses_trial[0], 0.0)
+            self.assertTrue(np.allclose(F_int, 0.0, atol=1e-10),
+                            f"F_int no nulo bajo rotación rígida: {F_int}")
+        with self.subTest(giro="45°, entrada redondeada"):
+            elem = self._build_standalone([0.0, 0.0], [1.0, 0.0], E=E, A=A, I=I)
+            # Nodo 1 en el origen, nodo 2 en (cos45°, sin45°); las rotaciones
+            # nodales, el mismo ángulo α_e = 45°.
+            theta = math.pi / 4
+            c, s = math.cos(theta), math.sin(theta)
+            u_e = np.array([
+                0.0, 0.0, theta,           # nodo 1: no se mueve, gira 45°
+                c - 1.0, s, theta,         # nodo 2: se mueve al nuevo punto, gira 45°
+            ])
+            _, F_int = elem.compute_element_state(u_e)
+            self.assertLessEqual(abs(elem.state.stresses_trial[0]), 2.0 * eps * E)
+            self.assertLessEqual(np.max(np.abs(F_int)), 2.0 * eps * (E * A + 12.0 * E * I),
+                                 f"F_int no nulo bajo rotación rígida: {F_int}")
 
     def test_acceptance_coherencia_tangente_fuerza_interna(self):
         """Criterio 3: K_T analítica coincide con la derivada numérica de F_int."""

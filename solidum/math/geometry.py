@@ -6,7 +6,49 @@ módulos.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
+
+
+def chord_stretch(dX, length: float, du):
+    """Cuerda corriente de un elemento de dos nodos, su longitud y su
+    alargamiento, formados con coordenadas relativas.
+
+    Con ``dX = X_j − X_i`` la cuerda de referencia (``length = |dX|``) y
+    ``du = u_j − u_i``:
+
+        d = dX + du,    l = |d|,    l − L = du·(2·dX + du) / (l + L),
+
+    la identidad ``l − L = (l² − L²)/(l + L)``, sin restar dos números casi
+    iguales. Formar ``x = X + u`` en cada nodo y restar ``l − L`` deja en el
+    alargamiento un error de redondeo del orden de ``ε·|X|`` (las
+    coordenadas) y, aun en el origen, de ``ε·L``: una fuerza axial espuria
+    de ``ε·EA·|X|/L`` que el piso de redondeo del criterio de convergencia
+    no cubre (ADR 0007). Así el error es del orden de ``ε·|du|``.
+
+    Parameters
+    ----------
+    dX : sequence of float
+        Cuerda de referencia (2 ó 3 componentes).
+    length : float
+        ``|dX|``, la longitud de referencia que el elemento guarda.
+    du : sequence of float
+        Desplazamiento relativo de los extremos, mismas componentes.
+
+    Returns
+    -------
+    d : tuple of float
+        Cuerda corriente ``dX + du``.
+    l : float
+        Longitud corriente ``|d|``.
+    elongation : float
+        ``l − length``.
+    """
+    d = tuple(a + b for a, b in zip(dX, du))
+    l = math.sqrt(sum(c * c for c in d))
+    elongation = sum(b * (a + a + b) for a, b in zip(dX, du)) / (l + length)
+    return d, l, elongation
 
 
 def perpendicular_projector(unit_vec: np.ndarray) -> np.ndarray:

@@ -6,7 +6,7 @@ from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.elements._line import LineElementMixin, linear_tangent
 from solidum.elements._corot import CorotAxialMixin
-from solidum.math.geometry import perpendicular_projector
+from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
 from solidum.results import ElementForces
@@ -260,26 +260,30 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
 
     GEOMETRICALLY_NONLINEAR = True
 
+    def __init__(self, element_id: int, nodes: List[Node], material: Material,
+                 A: float):
+        super().__init__(element_id, nodes, material, A)
+        c1, c2 = self.nodes[0].coordinates, self.nodes[1].coordinates
+        self._dX = (c2[0] - c1[0], c2[1] - c1[1])
+
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
-        _, c_t, s_t = self._current_geometry(u_e)
+        _, c_t, s_t, _ = self._current_geometry(u_e)
         return np.array([c_t, s_t])
 
     def _current_geometry(self, u_e: np.ndarray):
-        """Posiciones, longitud y cosenos directores en la configuración corriente."""
-        x1 = self.nodes[0].coordinates[0] + u_e[0]
-        y1 = self.nodes[0].coordinates[1] + u_e[1]
-        x2 = self.nodes[1].coordinates[0] + u_e[2]
-        y2 = self.nodes[1].coordinates[1] + u_e[3]
-        dx, dy = x2 - x1, y2 - y1
-        l = math.sqrt(dx**2 + dy**2)
+        """Longitud, cosenos directores y alargamiento ``l − L0`` en la
+        configuración corriente, con coordenadas relativas
+        (:func:`~solidum.math.geometry.chord_stretch`)."""
+        (dx, dy), l, elongation = chord_stretch(
+            self._dX, self.L0, (u_e[2] - u_e[0], u_e[3] - u_e[1]))
         if l == 0.0:
             raise ValueError("Longitud corriente nula en Truss2DCorot.")
-        return l, dx / l, dy / l
+        return l, dx / l, dy / l, elongation
 
     def compute_element_state(self, u_e: np.ndarray):
-        l, c_t, s_t = self._current_geometry(u_e)
+        l, c_t, s_t, elongation = self._current_geometry(u_e)
 
-        epsilon = (l - self.L0) / self.L0
+        epsilon = elongation / self.L0
         sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
@@ -296,8 +300,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        l, _, _ = self._current_geometry(u_e)
-        epsilon = (l - self.L0) / self.L0
+        epsilon = self._current_geometry(u_e)[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
@@ -485,28 +488,31 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
 
     GEOMETRICALLY_NONLINEAR = True
 
+    def __init__(self, element_id: int, nodes: List[Node], material: Material, A: float):
+        super().__init__(element_id, nodes, material, A)
+        c1, c2 = self.nodes[0].coordinates, self.nodes[1].coordinates
+        z1 = c1[2] if len(c1) > 2 else 0.0
+        z2 = c2[2] if len(c2) > 2 else 0.0
+        self._dX = (c2[0] - c1[0], c2[1] - c1[1], z2 - z1)
+
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
-        _, cx, cy, cz = self._current_geometry(u_e)
+        _, cx, cy, cz, _ = self._current_geometry(u_e)
         return np.array([cx, cy, cz])
 
     def _current_geometry(self, u_e: np.ndarray):
-        """Longitud y cosenos directores en configuración corriente."""
-        c1 = self.nodes[0].coordinates
-        c2 = self.nodes[1].coordinates
-        z1 = c1[2] if len(c1) > 2 else 0.0
-        z2 = c2[2] if len(c2) > 2 else 0.0
-        x1 = c1[0] + u_e[0]; y1 = c1[1] + u_e[1]; zn1 = z1 + u_e[2]
-        x2 = c2[0] + u_e[3]; y2 = c2[1] + u_e[4]; zn2 = z2 + u_e[5]
-        dx, dy, dz = x2 - x1, y2 - y1, zn2 - zn1
-        l = math.sqrt(dx**2 + dy**2 + dz**2)
+        """Longitud, cosenos directores y alargamiento ``l − L0`` en la
+        configuración corriente, con coordenadas relativas
+        (:func:`~solidum.math.geometry.chord_stretch`)."""
+        (dx, dy, dz), l, elongation = chord_stretch(
+            self._dX, self.L0, (u_e[3] - u_e[0], u_e[4] - u_e[1], u_e[5] - u_e[2]))
         if l == 0.0:
             raise ValueError("Longitud corriente nula en Truss3DCorot.")
-        return l, dx / l, dy / l, dz / l
+        return l, dx / l, dy / l, dz / l, elongation
 
     def compute_element_state(self, u_e: np.ndarray):
-        l, cx, cy, cz = self._current_geometry(u_e)
+        l, cx, cy, cz, elongation = self._current_geometry(u_e)
 
-        epsilon = (l - self.L0) / self.L0
+        epsilon = elongation / self.L0
         sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
@@ -529,8 +535,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        l, _, _, _ = self._current_geometry(u_e)
-        epsilon = (l - self.L0) / self.L0
+        epsilon = self._current_geometry(u_e)[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}

@@ -15,7 +15,7 @@ from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.elements._corot import CorotAxialMixin
 from solidum.core.material import Material
 from solidum.core.node import Node
-from solidum.math.geometry import perpendicular_projector
+from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
 from solidum.results import ElementForces
@@ -90,25 +90,27 @@ class Cable2DCorot(CorotAxialMixin, Element):
         coords1 = self.nodes[0].coordinates
         coords2 = self.nodes[1].coordinates
         dx0, dy0 = coords2[0] - coords1[0], coords2[1] - coords1[1]
-        self.L0 = _unstressed_length(
-            "Cable2DCorot", element_id, math.sqrt(dx0**2 + dy0**2), L0)
+        self._dX = (dx0, dy0)
+        self._L_geo = math.sqrt(dx0**2 + dy0**2)
+        self.L0 = _unstressed_length("Cable2DCorot", element_id, self._L_geo, L0)
+        # ``L_geo − L0``: el alargamiento inicial del cable pretensado (cero
+        # exacto si L0 es la geométrica).
+        self._initial_elongation = self._L_geo - self.L0
 
     def _current_geometry(self, u_e: np.ndarray):
-        """Longitud y cosenos directores en configuración corriente."""
-        x1 = self.nodes[0].coordinates[0] + u_e[0]
-        y1 = self.nodes[0].coordinates[1] + u_e[1]
-        x2 = self.nodes[1].coordinates[0] + u_e[2]
-        y2 = self.nodes[1].coordinates[1] + u_e[3]
-        dx, dy = x2 - x1, y2 - y1
-        l = math.sqrt(dx**2 + dy**2)
+        """Longitud, cosenos directores y alargamiento ``l − L0`` en la
+        configuración corriente, con coordenadas relativas
+        (:func:`~solidum.math.geometry.chord_stretch`)."""
+        (dx, dy), l, elongation = chord_stretch(
+            self._dX, self._L_geo, (u_e[2] - u_e[0], u_e[3] - u_e[1]))
         if l == 0.0:
             raise ValueError("Longitud corriente nula en Cable2DCorot.")
-        return l, dx / l, dy / l
+        return l, dx / l, dy / l, elongation + self._initial_elongation
 
     def compute_element_state(self, u_e: np.ndarray):
-        l, c_t, s_t = self._current_geometry(u_e)
+        l, c_t, s_t, elongation = self._current_geometry(u_e)
 
-        epsilon = (l - self.L0) / self.L0
+        epsilon = elongation / self.L0
         sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
@@ -125,15 +127,14 @@ class Cable2DCorot(CorotAxialMixin, Element):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        l, _, _ = self._current_geometry(u_e)
-        epsilon = (l - self.L0) / self.L0
+        epsilon = self._current_geometry(u_e)[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""
-        _, c_t, s_t = self._current_geometry(u_e)
+        _, c_t, s_t, _ = self._current_geometry(u_e)
         return np.array([c_t, s_t])
 
     def internal_forces(self, U_global: np.ndarray,
@@ -275,27 +276,26 @@ class Cable3DCorot(CorotAxialMixin, Element):
         z1_0 = c1[2] if len(c1) > 2 else 0.0
         z2_0 = c2[2] if len(c2) > 2 else 0.0
         dx0, dy0, dz0 = c2[0] - c1[0], c2[1] - c1[1], z2_0 - z1_0
-        self.L0 = _unstressed_length(
-            "Cable3DCorot", element_id, math.sqrt(dx0**2 + dy0**2 + dz0**2), L0)
+        self._dX = (dx0, dy0, dz0)
+        self._L_geo = math.sqrt(dx0**2 + dy0**2 + dz0**2)
+        self.L0 = _unstressed_length("Cable3DCorot", element_id, self._L_geo, L0)
+        # ``L_geo − L0``: el alargamiento inicial (ver Cable2DCorot).
+        self._initial_elongation = self._L_geo - self.L0
 
     def _current_geometry(self, u_e: np.ndarray):
-        """Longitud y cosenos directores en configuración corriente."""
-        c1 = self.nodes[0].coordinates
-        c2 = self.nodes[1].coordinates
-        z1 = c1[2] if len(c1) > 2 else 0.0
-        z2 = c2[2] if len(c2) > 2 else 0.0
-        x1 = c1[0] + u_e[0]; y1 = c1[1] + u_e[1]; zn1 = z1 + u_e[2]
-        x2 = c2[0] + u_e[3]; y2 = c2[1] + u_e[4]; zn2 = z2 + u_e[5]
-        dx, dy, dz = x2 - x1, y2 - y1, zn2 - zn1
-        l = math.sqrt(dx**2 + dy**2 + dz**2)
+        """Longitud, cosenos directores y alargamiento ``l − L0`` en la
+        configuración corriente, con coordenadas relativas
+        (:func:`~solidum.math.geometry.chord_stretch`)."""
+        (dx, dy, dz), l, elongation = chord_stretch(
+            self._dX, self._L_geo, (u_e[3] - u_e[0], u_e[4] - u_e[1], u_e[5] - u_e[2]))
         if l == 0.0:
             raise ValueError("Longitud corriente nula en Cable3DCorot.")
-        return l, dx / l, dy / l, dz / l
+        return l, dx / l, dy / l, dz / l, elongation + self._initial_elongation
 
     def compute_element_state(self, u_e: np.ndarray):
-        l, cx, cy, cz = self._current_geometry(u_e)
+        l, cx, cy, cz, elongation = self._current_geometry(u_e)
 
-        epsilon = (l - self.L0) / self.L0
+        epsilon = elongation / self.L0
         sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
@@ -318,15 +318,14 @@ class Cable3DCorot(CorotAxialMixin, Element):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        l, _, _, _ = self._current_geometry(u_e)
-        epsilon = (l - self.L0) / self.L0
+        epsilon = self._current_geometry(u_e)[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""
-        _, cx, cy, cz = self._current_geometry(u_e)
+        _, cx, cy, cz, _ = self._current_geometry(u_e)
         return np.array([cx, cy, cz])
 
     def internal_forces(self, U_global: np.ndarray,
