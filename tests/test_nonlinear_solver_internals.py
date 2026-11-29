@@ -56,6 +56,9 @@ class _ResidualRecorder:
         self._inner = inner
         self.residuals: list[float] = []
         self.deltas: list[float] = []
+        # Piso de redondeo del criterio en cada iteración (ADR 0007): debajo,
+        # el residuo es ruido de la aritmética, no información de la tangente.
+        self.floors: list[float] = []
 
     @property
     def is_calibrated(self):
@@ -79,6 +82,7 @@ class _ResidualRecorder:
                                      roundoff_anchor=roundoff_anchor)
         self.residuals.append(float(residual_norm))
         self.deltas.append(float(delta_u_norm))
+        self.floors.append(float(state.floor_force))
         return state
 
 
@@ -195,11 +199,18 @@ class TestNewtonQuadraticConvergence(unittest.TestCase):
 
         # Debe ser monótonamente decreciente desde alguna iteración en
         # adelante (después de la iteración elástica inicial podría no
-        # serlo perfectamente, pero el régimen asintótico sí lo es).
-        last_three = residuals[-3:]
+        # serlo perfectamente, pero el régimen asintótico sí lo es), por
+        # encima del piso de redondeo del criterio: debajo, el residuo es
+        # ruido. En el CI con CHOLMOD (2026-11-28) los dos últimos fueron
+        # 3.55e-15 y 7.1e-15, una y dos unidades de redondeo de la carga de
+        # 20 N, con el piso en 3.5e-14 (*medido*); en local, 3.55e-15 y 0.
+        above = [r for r, f in zip(recorder.residuals, recorder.floors) if r > f]
+        last_three = above[-3:]
+        self.assertEqual(len(last_three), 3,
+            f"Menos de 3 residuos sobre el piso de redondeo: {above}.")
         self.assertTrue(
             last_three[1] < last_three[0] and last_three[2] < last_three[1],
-            f"Los 3 últimos residuos no son decrecientes: {last_three}.",
+            f"Los 3 últimos residuos sobre el piso no son decrecientes: {last_three}.",
         )
 
         # Test cuadrático: al menos UNA transición consecutiva en las
