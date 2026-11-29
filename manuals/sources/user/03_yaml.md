@@ -972,7 +972,7 @@ Todas admiten `file` (`.png` por omisión, `.pdf` o `.svg`) y `title`. Detalles:
 - type: diagram
   var: M
   reference:
-    - {file: momentos_analiticos.csv, label: "Estática"}             # columnas element, s, M
+    - {file: momentos_analiticos.csv, label: "Estática"}   # element, s, M
     - {file: otro_programa.csv, value: Mz, position: xi, scale: [1, 1000], style: markers}
     - {points: [[2, 0.0, -48750.0], [2, 2.5, 11628.1]], label: "Tres momentos"}
 ```
