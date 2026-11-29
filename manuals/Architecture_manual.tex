@@ -1613,7 +1613,7 @@ La historia de la salida (\hyperref[adr:0036]{ADR 0036}) registra energías y ma
 
 \textbf{Fecha}: 2026-11-11 \ensuremath{\cdot} \textbf{Estado}: aceptado.
 
-\texttt{output.plots} declara figuras ---la malla con apoyos, desplazamientos impuestos y cargas; la deformada en varios instantes coloreada por un campo; curvas de la historia, también de otros modelos--- que \texttt{solidum.post} dibuja con los archivos que escribe Solidum (el \texttt{.pvd} como índice factor \ensuremath{\to} VTK, \texttt{\_final.vtu} y la historia), no con el estado en memoria: salen al terminar \texttt{python -m solidum} o, sin volver a calcular, con \texttt{python -m solidum.\allowbreak{}post}. Colores de la guía de visualización (paleta categórica en orden fijo; rampa de un tono para campos positivos y divergente centrada en cero para campos con signo). Un fallo al dibujar no invalida el análisis. Mallas 2D. Se descartaron dibujar desde la memoria (obliga a recalcular), delegar en ParaView (el usuario no lo maneja) y dibujar en cada paso. \textbf{Ampliación del 2026-11-25}: \texttt{curve} superpone curvas o bandas externas (\texttt{reference}, de un CSV o en línea) en tinta neutra, debajo de las de Solidum, y admite límites y escala logarítmica de los ejes; las celdas sin el campo se dibujan en gris.
+\texttt{output.plots} declara figuras ---la malla con apoyos, desplazamientos impuestos y cargas; la deformada en varios instantes coloreada por un campo; curvas de la historia, también de otros modelos--- que \texttt{solidum.post} dibuja con los archivos que escribe Solidum (el \texttt{.pvd} como índice factor \ensuremath{\to} VTK, \texttt{\_final.vtu} y la historia), no con el estado en memoria: salen al terminar \texttt{python -m solidum} o, sin volver a calcular, con \texttt{python -m solidum.\allowbreak{}post}. Colores de la guía de visualización (paleta categórica en orden fijo; rampa de un tono para campos positivos y divergente centrada en cero para campos con signo). Un fallo al dibujar no invalida el análisis. Mallas 2D. Se descartaron dibujar desde la memoria (obliga a recalcular), delegar en ParaView (el usuario no lo maneja) y dibujar en cada paso. \textbf{Ampliación del 2026-11-25}: \texttt{curve} superpone curvas o bandas externas (\texttt{reference}, de un CSV o en línea) en tinta neutra, debajo de las de Solidum, y admite límites y escala logarítmica de los ejes; las celdas sin el campo se dibujan en gris. \textbf{Ampliación del 2026-11-28 (barras y marcos)}: con una figura \texttt{mesh}, la salida escribe \texttt{\textless{}nombre\textgreater{}\_\allowbreak{}cargas.\allowbreak{}csv} con las cargas nominales (las nodales, descontadas las equivalentes de las cargas a lo largo de los elementos, y la carga por unidad de longitud en estaciones de cada barra o marco), y la figura dibuja la carga repartida con su valor y rotula «fuerzas nodales» sólo lo que queda en los nodos; se eligió un CSV y no un campo del VTK porque la carga varía a lo largo del elemento. La deformada colorea los segmentos por el campo y dibuja su configuración inicial; \texttt{diagram} admite \texttt{reference} (valores externos a lo largo de los elementos, con la escala y la dirección del diagrama) y sus rótulos salen hacia afuera, sin cruzar las barras.
 
 \section{ADR 0040 --- Rendimiento de los pasos incrementales}
 \label{adr:0040}
@@ -2096,7 +2096,7 @@ Medio. El bloque toca el \texttt{Domain} (nodos duplicados), la clasificación q
 
 \section{Fase 19 --- Cargas de línea y diagramas de fuerzas internas}
 
-\textbf{Estado}: implementado (\hyperref[adr:0044]{ADR 0044}, 27 de noviembre de 2026); validación pendiente.
+\textbf{Estado}: implementado (\hyperref[adr:0044]{ADR 0044}, 27 de noviembre de 2026) y validado como usuario en 2D, 3D y con el marco corrotacional (27 y 28 de noviembre).
 
 \begin{itemize}
   \item \textbf{Carga por unidad de longitud} en barras y marcos (\texttt{line\_loads}: ejes globales, locales o proyectada), repartida con las funciones de forma de cada elemento.
@@ -2104,6 +2104,7 @@ Medio. El bloque toca el \texttt{Domain} (nodos duplicados), la clasificación q
   \item \textbf{Capacidades declaradas} en \texttt{LineElementMixin} en vez de sondeos, y los ejes de las fuerzas internas en un solo lugar (\texttt{internal\_\allowbreak{}force\_\allowbreak{}axes}).
   \item \textbf{Salida}: una sola fuente de fuerzas por instante (VTK, historia, diagramas), historia con \texttt{at}, archivo de diagramas con los ceros del cortante y figura \texttt{diagram}.
   \item \textbf{Cargas de las etapas resueltas al leer}, con el prefijo de su etapa en los mensajes.
+  \item \textbf{Figuras de barras y marcos} (28 de noviembre, \hyperref[adr:0039]{ADR 0039} §8--§11, huecos de los reportes de validación): archivo de cargas para la figura de la malla, deformada de los segmentos coloreada y con su configuración inicial, referencia externa en el diagrama y rótulos que no cruzan las barras.
 \end{itemize}
 
 \begin{infobox}{Riesgo de arquitectura}
@@ -2115,6 +2116,7 @@ Medio. El bloque toca el álgebra de las cargas (\hyperref[adr:0027]{ADR 0027}),
 \begin{itemize}
   \item \textbf{La salida tenía dos números falsos sin aviso} que el plan daba por resueltos: el VTK de los marcos con carga distribuida (fuerzas nodales $K\,u$ en vez de fuerzas internas) y la historia de un transitorio sin etapas (el escritor recibía sólo las cargas nodales y no sabía que había carga distribuida). Los midió el arquitecto al revisar el plan, antes de programar.
   \item \textbf{Una revisión del diff encontró tres más en el código nuevo}: una carga que perdía sus equivalentes con \texttt{np.asarray} daba un diagrama sin la carga; el VTK de una etapa estática seguida de un dinámico seguía sin descontarla; la caché de la fusión no soltaba sus entradas. Cada uno quedó con una prueba que falla con el error (comprobado con mutaciones).
+  \item \textbf{Un archivo que la salida escribe sólo a petición puede quedar de otra corrida}: el archivo de cargas sólo se reescribe con la figura \texttt{mesh}, así que la figura lo descarta si es anterior al VTK final. La misma revisión encontró que una etapa final en el tiempo dejaba el archivo vacío (no recibe su carga) y que una referencia sin filas rompía el diagrama; las tres, con su prueba.
 \end{itemize}
 
 \section{Mantenimiento de este capítulo}
@@ -2505,8 +2507,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Arquitectura}\\[0.5em]
 Sigla del manual: \texttt{FF-MA}\\[0.5em]
-Compilado el 28 de noviembre de 2026, 19:05\\[0.5em]
-Commit Git: \texttt{75fe008}\\[1em]
+Compilado el 28 de noviembre de 2026, 20:19\\[0.5em]
+Commit Git: \texttt{15cd7e6}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/architecture/} mediante \texttt{python manuals/build\_architecture\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
