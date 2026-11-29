@@ -94,6 +94,17 @@ INTERFACE_COMPONENTS = all_component_names()
 
 #: Estaciones uniformes por elemento del archivo de diagramas, por omisión.
 DIAGRAM_STATIONS = 11
+#: Campos que escribe la salida de texto (``text_export``).
+TEXT_NODAL_FIELDS = ("Displacements", "External_Forces")
+TEXT_ELEMENT_FIELDS = ("Von_Mises", "Internal_State")
+#: Estaciones uniformes por elemento de la carga de línea en el archivo de
+#: cargas que dibuja la figura 'mesh' (ADR 0039 §8).
+LOAD_STATIONS = 11
+#: Una fuerza nodal del archivo de cargas que, al descontar las equivalentes de
+#: las cargas de línea, queda por debajo de esta fracción de la suma de los
+#: valores absolutos que se restaron es residuo de redondeo de la resta, no una
+#: carga: ``(a + b) − b`` deja hasta unos ε·|b| por término.
+_LOAD_CANCEL_RTOL = 1e-10
 #: Orden de las columnas de fuerzas internas en el archivo de diagramas.
 _DIAGRAM_COMPONENTS = ("N", "V", "M", "Vy", "Vz", "T", "My", "Mz")
 
@@ -120,6 +131,33 @@ def _validate_diagrams(spec) -> list[str]:
     return errors
 
 
+def _validate_text_export(spec: dict) -> list[str]:
+    """``output.text_export``: los campos de ``nodal_results`` y
+    ``element_results`` son los que escribe la salida de texto (antes, un
+    nombre desconocido se ignoraba en silencio)."""
+    errors = []
+    hints = {"nodal_results": " Las reacciones se registran en la historia (columnas "
+                              "'reaction').",
+             "element_results": " Los demás campos van al VTK (results.element_results); "
+                                "las fuerzas internas de barras y marcos, a la historia o "
+                                "al archivo de diagramas."}
+    for key, known in (("nodal_results", TEXT_NODAL_FIELDS),
+                       ("element_results", TEXT_ELEMENT_FIELDS)):
+        names = spec.get(key)
+        if names is None:
+            continue
+        if not (isinstance(names, list) and names and all(isinstance(v, str) for v in names)):
+            # Vacía no: la salida de texto la leería como «todos los campos».
+            errors.append(f"output.text_export.{key}: se esperaba una lista no vacía de nombres "
+                          f"de campos, de {list(known)} (sin la clave, se escriben todos).")
+            continue
+        unknown = [v for v in names if v not in known]
+        if unknown:
+            errors.append(f"output.text_export.{key}: campos no admitidos {unknown}; la salida "
+                          f"de texto escribe {list(known)}.{hints[key]}")
+    return errors
+
+
 def validate_output_block(output) -> list[str]:
     """Errores de forma de ``output.results.frequency`` y ``output.history``."""
     errors = []
@@ -136,6 +174,8 @@ def validate_output_block(output) -> list[str]:
                 errors.append(f"output.results.{key}: se esperaba una lista de nombres de campos.")
     if isinstance(res, dict) and "diagrams" in res:
         errors.extend(_validate_diagrams(res["diagrams"]))
+    if isinstance(output.get("text_export"), dict):
+        errors.extend(_validate_text_export(output["text_export"]))
     if isinstance(res, dict) and "frequency" in res:
         freq = res["frequency"]
         if isinstance(freq, str):
@@ -333,6 +373,9 @@ class OutputWriter:
         self.F_const = np.zeros(domain.total_dofs)
         self._eq_const = None
         self._eq_ref = self.equivalent_loads
+        # Cargas nominales del archivo de cargas (ADR 0039 §8): las de la
+        # última etapa estática (una etapa en el tiempo no recibe su carga).
+        self._nominal = (self.F_const, self.F_ext, None, self._eq_ref)
         self.static = bool(static)
         self.staged = bool(staged)
         self.stage = None
@@ -390,6 +433,9 @@ class OutputWriter:
         self.text_cfg = cfg.get("text_export") or {}
         self.export_text = bool(self.text_cfg.get("export", False))
         self.plots = cfg.get("plots") or []
+        # Archivo de cargas del modelo, el que dibuja la figura 'mesh' (ADR 0039 §8).
+        self._loads_file = any(isinstance(p, dict) and p.get("type") == "mesh"
+                               for p in self.plots)
         self.history_file = (cfg.get("history") or {}).get("file")
         self.n_steps = 0
         self.last = None
@@ -424,6 +470,8 @@ class OutputWriter:
         self._eq_ref = equivalent_loads_of(F_reference)
         self._samples_const = None if self._eq_const is None else self._eq_const.samples
         self._samples_ref = None if self._eq_ref is None else self._eq_ref.samples
+        if F_reference is not None:
+            self._nominal = (self.F_const, self.F_ext, self._eq_const, self._eq_ref)
         # Una etapa estática recibe su carga de referencia; una en el tiempo, no.
         self._stage_static = F_reference is not None
 
@@ -525,6 +573,69 @@ class OutputWriter:
             w.writerow(["element", "s", "xi", "x", "y", "z", *present])
             w.writerows(rows)
         self.diagram_files.append((factor, name))
+
+    def _write_loads(self) -> None:
+        """Archivo de cargas del modelo, ``<nombre>_cargas.csv`` (ADR 0039 §8):
+        las nominales (factor 1; con etapas, las de la última etapa estática:
+        la constante de las anteriores más la suya), las que dibuja la figura
+        ``mesh``.
+
+        - Filas ``node``: la fuerza y el momento aplicados en cada nodo
+          (``Fx, Fy, Fz``, ``Mx, My, Mz``) descontadas las equivalentes de las
+          cargas a lo largo de los elementos de línea: las cargas puntuales y
+          las fuerzas nodales de las tracciones y de la fuerza de cuerpo de los
+          sólidos.
+        - Filas ``line``: la carga por unidad de longitud del elemento en ejes
+          globales (``qx, qy, qz``) en ``LOAD_STATIONS`` estaciones uniformes,
+          ``xi`` desde el nodo i y ``x, y, z`` sobre la geometría de
+          referencia: cargas de línea, peso propio y fuerza de cuerpo de barras
+          y marcos.
+
+        Un análisis en el tiempo recibe sólo las cargas nodales: no tiene filas
+        ``line``."""
+        from solidum.core.load_vector import LineLoadSamples
+        F_c, F_r, eq_c, eq_r = self._nominal
+
+        def per_element(eid, channel):
+            parts = [part for eq in (eq_c, eq_r) if eq is not None
+                     and (part := channel(eq, eid)) is not None]
+            return sum(np.asarray(p, dtype=float) for p in parts) if parts else None
+
+        F = np.asarray(F_c, dtype=float) + np.asarray(F_r, dtype=float)
+        removed = np.zeros_like(F)
+        xi = np.linspace(0.0, 1.0, LOAD_STATIONS)
+        line_rows = []
+        for el in self.domain.elements.values():
+            samples = per_element(el.id, lambda eq, e: eq.samples_of(e))
+            if samples is None:
+                continue
+            f_eq = per_element(el.id, lambda eq, e: eq.get(e))
+            if f_eq is not None:
+                idx = np.asarray(el.get_global_dof_indices(), dtype=int)
+                F[idx] -= f_eq
+                removed[idx] += np.abs(f_eq)
+            q = LineLoadSamples(el.LINE_LOAD_POINTS, samples).at(xi)
+            if not np.any(q):
+                continue
+            X = np.array([pad3(nd.coordinates) for nd in el.nodes[:2]])
+            for x, qk in zip(xi, q):
+                p = X[0] + x * (X[1] - X[0])
+                line_rows.append(["line", el.id, f"{x:.10g}", *(f"{v:.10g}" for v in p),
+                                  *([""] * 6), *(f"{v + 0.0:.10g}" for v in pad3(qk))])
+        F[np.abs(F) <= _LOAD_CANCEL_RTOL * removed] = 0.0
+        node_rows = []
+        for node in self.domain.nodes.values():
+            comps = [F[node.dofs[d]] if d in node.dofs else 0.0
+                     for d in ("ux", "uy", "uz", "rx", "ry", "rz")]
+            if any(comps):
+                node_rows.append(["node", node.id, "", *(f"{v:.10g}" for v in pad3(node.coordinates)),
+                                  *(f"{v + 0.0:.10g}" for v in comps), "", "", ""])
+        with open(self.base + "_cargas.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["kind", "id", "xi", "x", "y", "z", "Fx", "Fy", "Fz", "Mx", "My", "Mz",
+                        "qx", "qy", "qz"])
+            w.writerows(node_rows)
+            w.writerows(line_rows)
 
     def _vtk_forces(self, U, factor):
         """Fuerzas de extremo del VTK: las del instante con su carga
@@ -863,6 +974,8 @@ class OutputWriter:
                 w = csv.writer(f)
                 w.writerow(["factor", "file"])
                 w.writerows((f"{fac:.10g}", name) for fac, name in self.diagram_files)
+        if self._loads_file:
+            self._write_loads()
         if self.export_text:
             self._write_text()
         _log.info(f"Resultados escritos en {self.base_dir} ({self.base_name}*)")

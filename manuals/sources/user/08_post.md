@@ -47,13 +47,22 @@ output:
     diagrams: {stations: 11, at: [final]}    # o diagrams: true
 ```
 
-- `<nombre>_diagramas_final.csv` (y `<nombre>_diagramas_NNNN.csv` por cada factor de `at`): una fila por estación de cada elemento con `element`, `s` (distancia desde el nodo i), `xi` (fracción de la longitud), `x`, `y`, `z` (posición sobre la geometría sin deformar) y las fuerzas internas (`N`, `V`, `M` en 2D; `N`, `Vy`, `Vz`, `T`, `My`, `Mz` en 3D; vacías donde no aplican).
+- `<nombre>_diagramas_final.csv` (y `<nombre>_diagramas_NNNN.csv` por cada factor de `at`): una fila por estación de cada elemento con `element`, `s` (distancia desde el nodo i a lo largo del elemento; en los corrotacionales, sobre la cuerda deformada), `xi` (fracción de la longitud: la coordenada material, la misma en la configuración inicial y en la deformada), `x`, `y`, `z` (posición sobre la geometría sin deformar) y las fuerzas internas (`N`, `V`, `M` en 2D; `N`, `Vy`, `Vz`, `T`, `My`, `Mz` en 3D; vacías donde no aplican).
 - Estaciones: `stations` uniformes por elemento (11 por omisión) más los puntos donde se anula cada cortante dentro del elemento, donde el flector es extremo: el máximo del claro sale exacto aunque no caiga en una estación.
 - Se calculan por equilibrio del tramo, a partir de las fuerzas de extremo y de la carga a lo largo del elemento: son exactas con cualquier material una vez convergido el paso, también dentro de un elemento cargado (la interpolación del elemento, lineal en el flector, no ve la carga).
 - Sólo en análisis estáticos (con etapas, si ninguna es en el tiempo): en un dinámico faltarían la inercia y el amortiguamiento repartidos sobre el elemento. No en las armaduras cuadráticas.
 - En los elementos corotacionales, el equilibrio se plantea sobre la cuerda deformada: no incluye el momento de la fuerza axial por la separación entre el eje deformado y la cuerda, que se recupera con varios elementos por barra.
 
 Desde Python, `resultado.internal_forces_along(elemento, xi)` da lo mismo en los puntos `xi` (fracción de la longitud desde el nodo i): un `ElementForcesAlong` con `xi`, `s` y `components`.
+
+## Archivo de cargas
+
+Cuando el YAML pide una figura `mesh`, Solidum escribe `<nombre>_cargas.csv` con las cargas nominales del modelo (factor 1; con etapas, las de la última etapa estática, que incluyen las de las anteriores), las que dibuja la figura. Una fila por dato, con `kind`, `id`, `xi`, `x`, `y`, `z`, `Fx`, `Fy`, `Fz`, `Mx`, `My`, `Mz`, `qx`, `qy`, `qz`:
+
+- `kind: node`: la fuerza y el momento en el nodo `id` (`Fx`, `Fy`, `Fz`, `Mx`, `My`, `Mz`), sin las fuerzas nodales equivalentes de las cargas a lo largo de las barras y los marcos: las cargas puntuales y, en los sólidos, las fuerzas nodales de las tracciones y de la fuerza de cuerpo.
+- `kind: line`: la carga por unidad de longitud del elemento `id` en ejes globales (`qx`, `qy`, `qz`), en 11 estaciones uniformes (`xi` desde el nodo i; `x`, `y`, `z` sobre la geometría sin deformar): cargas de línea, peso propio y fuerza de cuerpo de barras y marcos. Una carga proyectada aparece por unidad de longitud del elemento.
+
+Un análisis en el tiempo no tiene filas `line`: recibe sólo las cargas nodales. La figura no usa un archivo de cargas anterior al VTK final (lo dejó otra corrida): dibuja entonces la fuerza nodal del VTK y lo avisa.
 
 ## Valores en los puntos de integración
 
@@ -84,6 +93,8 @@ output:
     nodal_results: ["Displacements", "External_Forces"]
     element_results: ["Von_Mises", "Internal_State"]
 ```
+
+Escribe los desplazamientos y las fuerzas nodales en x e y, y por elemento el esfuerzo de von Mises y la variable interna principal. Esos son los únicos campos que admiten `nodal_results` y `element_results`: otro nombre es un error que los lista (las reacciones se registran en la historia, columnas `reaction`; las fuerzas internas de barras y marcos, en la historia, el VTK o el archivo de diagramas).
 
 ## Workflow ParaView
 

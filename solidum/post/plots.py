@@ -8,7 +8,9 @@ volver a calcular, con ``python -m solidum.post modelo.yaml``.
 ``output.plots`` es una lista de figuras:
 
 - ``{type: mesh}``: la malla sin deformar, con los nodos con grados de
-  libertad restringidos y las cargas nodales;
+  libertad restringidos, las fuerzas nodales y las cargas a lo largo de las
+  barras y los marcos (del archivo de cargas que escribe la salida, ADR 0039
+  §8);
 - ``{type: deformed, at: [f1, ...], field: Internal_State, scale: auto}``:
   la deformada en los instantes escritos más cercanos a cada factor de carga
   (``final`` para el último), coloreada por un campo del VTK (por celda, o
@@ -21,7 +23,9 @@ volver a calcular, con ``python -m solidum.post modelo.yaml``.
   (``xscale``, ``yscale``);
 - ``{type: diagram, var: M | V | N, at: [final]}``: el diagrama de una fuerza
   interna de barras y marcos 2D (ADR 0044 §5), del archivo de diagramas; el
-  flector del lado de la fibra en tracción.
+  flector del lado de la fibra en tracción; ``reference`` superpone valores
+  externos a lo largo de los elementos (una solución cerrada) en tinta
+  neutra, con la misma escala.
 
 Mallas 2D (sólidos planos y elementos de línea en el plano); las 3D, todavía
 no. Colores (guía de visualización del proyecto): curvas con la paleta
@@ -44,7 +48,7 @@ PLOT_TYPES = ("mesh", "deformed", "curve", "diagram")
 #: Fuerzas internas que dibuja la figura 'diagram' (ADR 0044 §5).
 _DIAGRAM_VARS = ("N", "V", "M")
 _KEYS = {
-    "diagram": {"type", "file", "title", "zoom", "at", "var", "scale"},
+    "diagram": {"type", "file", "title", "zoom", "at", "var", "scale", "reference"},
     "mesh": {"type", "file", "title", "zoom", "markers"},
     "deformed": {"type", "file", "title", "zoom", "at", "field", "field_label", "scale", "limits",
                  "edges", "label_column", "show_undeformed"},
@@ -52,6 +56,9 @@ _KEYS = {
               "reference", "xlim", "ylim", "xscale", "yscale"},
 }
 _REFERENCE_KEYS = {"file", "points", "x", "y", "label", "style", "scale"}
+#: Referencia de un diagrama: valores a lo largo de los elementos.
+_DIAGRAM_REFERENCE_KEYS = {"file", "points", "value", "position", "label", "style", "scale"}
+_POSITIONS = ("s", "xi")
 _AXIS_SCALES = ("linear", "log")
 _FORMATS = (".png", ".pdf", ".svg")
 
@@ -141,6 +148,8 @@ def validate_plots_block(plots) -> list[str]:
             if not (sc == "auto" or (_is_number(sc) and sc > 0)):
                 errors.append(f"{ctx}.scale: se esperaba 'auto' o un número > 0 (longitud del "
                               "dibujo por unidad de la fuerza interna).")
+            if "reference" in p:
+                errors.extend(_validate_diagram_references(p["reference"], f"{ctx}.reference"))
         if kind == "curve":
             if not isinstance(p.get("x"), str):
                 errors.append(f"{ctx}.x: falta la columna del eje x.")
@@ -207,6 +216,48 @@ def _validate_references(refs, ctx: str) -> list[str]:
             errors.append(f"{c}.style: se esperaba 'line' o 'markers'.")
         if "scale" in r and not _numbers(r["scale"], 2):
             errors.append(f"{c}.scale: se esperaba [factor x, factor y].")
+        if "label" in r and not isinstance(r["label"], str):
+            errors.append(f"{c}.label: se esperaba un texto.")
+    return errors
+
+
+def _validate_diagram_references(refs, ctx: str) -> list[str]:
+    """Errores de forma de ``reference`` de un diagrama: valores a lo largo de
+    los elementos (una solución cerrada, otro programa) que se dibujan con la
+    misma escala y del mismo lado que el diagrama."""
+    if not isinstance(refs, list) or not refs:
+        return [f"{ctx}: se esperaba una lista de referencias ({{file: ...}} o {{points: ...}})."]
+    errors = []
+    for i, r in enumerate(refs):
+        c = f"{ctx}[{i}]"
+        if not isinstance(r, dict):
+            errors.append(f"{c}: se esperaba un diccionario con 'file' o 'points'.")
+            continue
+        extra = set(r) - _DIAGRAM_REFERENCE_KEYS
+        if extra:
+            errors.append(f"{c}: claves no admitidas {sorted(extra)}; se admiten "
+                          f"{sorted(_DIAGRAM_REFERENCE_KEYS)}.")
+        if ("file" in r) == ("points" in r):
+            errors.append(f"{c}: declare 'file' (un CSV con las columnas element, s o xi, y el "
+                          "valor) o 'points', uno de los dos.")
+        if "file" in r and (not isinstance(r["file"], str) or not r["file"]):
+            errors.append(f"{c}.file: se esperaba la ruta de un CSV.")
+        if "points" in r:
+            pts = r["points"]
+            if not (isinstance(pts, list) and pts and all(
+                    _numbers(q, 3) and float(q[0]).is_integer() for q in pts)):
+                errors.append(f"{c}.points: se esperaba una lista de [elemento, posición, valor].")
+            if "value" in r:
+                errors.append(f"{c}: 'value' (la columna del valor) sólo con 'file'.")
+        if "value" in r and not isinstance(r["value"], str):
+            errors.append(f"{c}.value: se esperaba el nombre de la columna del valor.")
+        if "position" in r and r["position"] not in _POSITIONS:
+            errors.append(f"{c}.position: se esperaba 's' (distancia desde el nodo i, como en "
+                          "el archivo de diagramas) o 'xi' (fracción de la longitud).")
+        if "style" in r and r["style"] not in ("line", "markers"):
+            errors.append(f"{c}.style: se esperaba 'line' o 'markers'.")
+        if "scale" in r and not _numbers(r["scale"], 2):
+            errors.append(f"{c}.scale: se esperaba [factor de la posición, factor del valor].")
         if "label" in r and not isinstance(r["label"], str):
             errors.append(f"{c}.label: se esperaba un texto.")
     return errors
@@ -367,6 +418,140 @@ def _output_path(files: ResultFiles, spec: dict, index: int) -> Path:
     return p if p.is_absolute() else files.base_dir / p
 
 
+def _read_loads(files: ResultFiles):
+    """Cargas del archivo ``<nombre>_cargas.csv`` (ADR 0039 §8): ``(nodos,
+    líneas)`` con ``nodos = (posiciones (n, 2), fuerzas (n, 2))`` y ``líneas =
+    {elemento: (ξ (m,), posiciones (m, 2), carga (m, 2))}`` en sus estaciones,
+    o ``None`` si el archivo no existe (resultados escritos antes) o es
+    anterior al VTK final: lo escribió otra corrida (la salida sólo lo
+    reescribe cuando el YAML pide una figura ``mesh``) y sus cargas pueden no
+    ser las de los resultados."""
+    path = files.base_dir / f"{files.base_name}_cargas.csv"
+    if not path.is_file():
+        return None
+    final = files.final()
+    if final.is_file() and path.stat().st_mtime < final.stat().st_mtime:
+        _log.warning(f"{path.name} es anterior a {final.name} (de otra corrida): la figura "
+                     "'mesh' dibuja la fuerza nodal del VTK. Resuelva de nuevo el modelo con la "
+                     "figura 'mesh' para dibujar las cargas de línea.")
+        return None
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    nodal = [r for r in rows if r["kind"] == "node"]
+    P = np.array([[float(r["x"]), float(r["y"])] for r in nodal]).reshape(-1, 2)
+    F = np.array([[float(r["Fx"]), float(r["Fy"])] for r in nodal]).reshape(-1, 2)
+    lines: dict = {}
+    for r in rows:
+        if r["kind"] == "line":
+            lines.setdefault(int(r["id"]), []).append(
+                (float(r["xi"]), float(r["x"]), float(r["y"]), float(r["qx"]), float(r["qy"])))
+    out = {}
+    for eid, items in lines.items():
+        a = np.array(sorted(items))
+        out[eid] = (a[:, 0], a[:, 1:3], a[:, 3:5])
+    return (P, F), out
+
+
+def _draw_line_loads(ax, loads: dict, size: float, color: str):
+    """Cargas a lo largo de los elementos de línea: flechas que llegan al
+    elemento desde el lado de donde viene la carga y la envolvente por sus
+    colas. La mayor carga mide el 7 % del tamaño del modelo. Devuelve los
+    puntos dibujados (para el encuadre) y los rótulos del valor máximo de
+    cada elemento, ``(valor, punto, dirección hacia afuera)``, que se ponen
+    con :func:`_place_labels` una vez fijado el encuadre."""
+    qmax = max((float(np.max(np.linalg.norm(q, axis=1))) for _, _, q in loads.values()),
+               default=0.0)
+    if qmax <= 0.0:
+        return np.zeros((0, 2)), []
+    length = 0.07 * size / qmax
+    drawn, tails_all, heads_all = [], [], []
+    labels = []
+    for xs, P, q in loads.values():
+        mag = np.linalg.norm(q, axis=1)
+        if not np.any(mag > 1e-12 * qmax):
+            continue
+        env = P - length * q
+        ax.plot(env[:, 0], env[:, 1], color=color, lw=0.9, zorder=3.5)
+        drawn.append(env)
+        L_e = float(np.linalg.norm(P[-1] - P[0]))
+        n = max(2, int(round(L_e / (size / 24.0))) + 1)
+        s = np.linspace(0.0, 1.0, n)
+        Pk = np.column_stack([np.interp(s, xs, P[:, c]) for c in range(2)])
+        qk = np.column_stack([np.interp(s, xs, q[:, c]) for c in range(2)])
+        keep = np.linalg.norm(qk, axis=1) > 1e-12 * qmax
+        tails_all.append(Pk[keep] - length * qk[keep])
+        heads_all.append(Pk[keep])
+        # El rótulo, en la estación de la carga máxima más cercana al centro
+        # (la carga uniforme se rotula a la mitad del elemento, lejos de los
+        # nudos).
+        top = np.where(mag >= (1.0 - 1e-9) * mag.max())[0]
+        k = int(top[np.argmin(np.abs(xs[top] - 0.5))])
+        labels.append((float(mag[k]), env[k], -q[k] / mag[k]))
+    if tails_all:
+        T, H = np.vstack(tails_all), np.vstack(heads_all)
+        d = H - T
+        ax.quiver(T[:, 0], T[:, 1], d[:, 0], d[:, 1], angles="xy", scale_units="xy", scale=1.0,
+                  color=color, width=0.0025, headwidth=4.5, headlength=5.0, zorder=3.5)
+    return (np.vstack(drawn) if drawn else np.zeros((0, 2))), labels
+
+
+def _place_labels(ax, labels, size: float) -> None:
+    """Rótulos ``(valor, punto, dirección hacia afuera)`` de mayor a menor:
+    el texto sale del punto hacia afuera (no cruza el elemento); se omite un
+    rótulo que tocaría a otro ya puesto o que repite el mismo texto a menos
+    del 30 % del tamaño del modelo."""
+    if not labels:
+        return
+    ax.apply_aspect()             # encuadre definitivo antes de medir los textos
+    renderer = ax.figure.canvas.get_renderer()
+    boxes, placed = [], []
+    for v, q, o in sorted(labels, key=lambda e: -e[0]):
+        text = _fmt(v)
+        if any(t == text and np.linalg.norm(q - p) < 0.3 * size for t, p in placed):
+            continue
+        ann = _outward_annotation(ax, text, q, o, fontsize=7)
+        box = ann.get_window_extent(renderer)
+        if any(box.overlaps(b) for b in boxes):
+            ann.remove()
+            continue
+        boxes.append(box)
+        placed.append((text, q))
+
+
+def _include_texts(ax, zoom) -> None:
+    """Amplía el encuadre para que quepan los rótulos (sin ``zoom``, que lo
+    fija el usuario): un rótulo que sale hacia afuera de un elemento del
+    borde quedaría fuera de los ejes, encima de sus números."""
+    if zoom or not ax.texts:
+        return
+    renderer = ax.figure.canvas.get_renderer()
+    for _ in range(2):    # al ampliar cambia la escala; dos pasadas bastan
+        ax.apply_aspect()
+        inv = ax.transData.inverted()
+        corners = np.vstack([inv.transform(t.get_window_extent(renderer).get_points())
+                             for t in ax.texts])
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        lo, hi = corners.min(axis=0), corners.max(axis=0)
+        if lo[0] >= x0 and hi[0] <= x1 and lo[1] >= y0 and hi[1] <= y1:
+            return
+        pad = 0.01 * max(x1 - x0, y1 - y0)
+        ax.set_xlim(min(x0, lo[0] - pad), max(x1, hi[0] + pad))
+        ax.set_ylim(min(y0, lo[1] - pad), max(y1, hi[1] + pad))
+
+
+def _outward_annotation(ax, text: str, point, outward, fontsize=7):
+    """Rótulo en ``point`` que se extiende en la dirección ``outward`` (en
+    datos; los ejes tienen la misma escala en x y en y): así no cruza el
+    elemento del que sale."""
+    o = np.asarray(outward, dtype=float)
+    n = float(np.linalg.norm(o))
+    o = o / n if n > 0.0 else np.array([0.0, 1.0])
+    ha = "left" if o[0] > 0.38 else ("right" if o[0] < -0.38 else "center")
+    va = "bottom" if o[1] > 0.38 else ("top" if o[1] < -0.38 else "center")
+    return ax.annotate(text, point, fontsize=fontsize, color=_INK, ha=ha, va=va,
+                       xytext=(3.0 * o[0], 3.0 * o[1]), textcoords="offset points")
+
+
 def plot_mesh(files: ResultFiles, spec: dict, out: Path) -> Path:
     plt = _pyplot()
     from matplotlib.collections import LineCollection, PolyCollection
@@ -380,6 +565,7 @@ def plot_mesh(files: ResultFiles, spec: dict, out: Path) -> Path:
                                          linewidths=0.3))
     if segs:
         ax.add_collection(LineCollection(segs, colors=_SERIES[0], linewidths=1.5))
+    extent = [pts]
     if spec.get("markers", True):
         handles = []
         sup = np.asarray(final.point_data.get("Supports", np.zeros((len(pts), 3))),
@@ -397,19 +583,38 @@ def plot_mesh(files: ResultFiles, spec: dict, out: Path) -> Path:
             handles.append(ax.scatter(pts[moved, 0], pts[moved, 1], marker="v", s=40,
                                       color=_SERIES[1], zorder=3,
                                       label="desplazamiento impuesto"))
-        F = np.asarray(m.point_data.get("External_Forces", np.zeros((len(pts), 3))), dtype=float)[:, :2]
+        size = float(np.max(pts.max(axis=0) - pts.min(axis=0))) or 1.0
+        loads = _read_loads(files)
+        if loads is None:
+            # Resultados escritos sin el archivo de cargas: la fuerza nodal
+            # aplicada del VTK, que incluye las equivalentes de las cargas
+            # repartidas.
+            P = pts
+            F = np.asarray(m.point_data.get("External_Forces", np.zeros((len(pts), 3))),
+                           dtype=float)[:, :2]
+            lines = {}
+        else:
+            (P, F), lines = loads
         loaded = np.where(np.linalg.norm(F, axis=1) > 0.0)[0]
         if loaded.size:
-            size = float(np.max(pts.max(axis=0) - pts.min(axis=0)))
             d = F[loaded] / np.max(np.linalg.norm(F[loaded], axis=1)) * 0.06 * size
-            ax.quiver(pts[loaded, 0] - d[:, 0], pts[loaded, 1] - d[:, 1], d[:, 0], d[:, 1],
+            ax.quiver(P[loaded, 0] - d[:, 0], P[loaded, 1] - d[:, 1], d[:, 0], d[:, 1],
                       angles="xy", scale_units="xy", scale=1.0, color=_SERIES[1], width=0.004,
                       zorder=4)
-            handles.append(plt.Line2D([], [], color=_SERIES[1], lw=2, label="cargas nodales"))
+            extent.append(P[loaded] - d)
+            handles.append(plt.Line2D([], [], color=_SERIES[1], lw=2, label="fuerzas nodales"))
+        drawn, labels = _draw_line_loads(ax, lines, size, _SERIES[2])
+        if len(drawn):
+            extent.append(drawn)
+            handles.append(plt.Line2D([], [], color=_SERIES[2], lw=1.2, label="cargas de línea"))
         if handles:
             fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.0),
                        ncol=len(handles), frameon=False)
-    _frame(ax, pts, spec.get("zoom"))
+    else:
+        labels, size = [], 1.0
+    _frame(ax, np.vstack(extent), spec.get("zoom"))
+    _place_labels(ax, labels, size)
+    _include_texts(ax, spec.get("zoom"))
     ax.set_xlabel("x")
     ax.set_ylabel("y")
     n_el = sum(len(b.data) for b in m.cells if b.type in _OUTLINE or b.type in _LINES)
@@ -479,10 +684,18 @@ def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
     mappable = None
     for ax, (req, fac, path), m, g, k in zip(axes[:, 0], chosen, meshes, geo, range(len(chosen))):
         pts, polys, poly_src, segs, seg_src = g
+        frame_pts = pts
         if spec.get("show_undeformed", False):
             und = _polygons(m)
-            ax.add_collection(PolyCollection(und[1], facecolors="none", edgecolors=_GRID,
-                                             linewidths=0.4))
+            if und[1]:
+                ax.add_collection(PolyCollection(und[1], facecolors="none", edgecolors=_GRID,
+                                                 linewidths=0.4))
+            if und[3]:
+                # Barras y marcos: la configuración inicial en tinta neutra
+                # discontinua (una línea gris claro no se ve sobre el blanco).
+                ax.add_collection(LineCollection(und[3], colors=_INK_2, linewidths=0.8,
+                                                 linestyles="--"))
+            frame_pts = np.vstack([pts, und[0]])
         if polys:
             pc = PolyCollection(polys, edgecolors=_EDGE if edges else "face",
                                 linewidths=0.2 if edges else 0.0)
@@ -495,14 +708,22 @@ def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
                 pc.set_facecolor("#e3eefb")
             ax.add_collection(pc)
         if segs:
-            lc = LineCollection(segs, linewidths=1.5, colors=_SERIES[0])
+            if values is not None:
+                # Borde oscuro debajo, como el de los polígonos: los valores
+                # bajos de la rampa son casi blancos y no se verían.
+                ax.add_collection(LineCollection(segs, colors=_EDGE, linewidths=3.0))
+            # Sin color fijo cuando se colorea por el campo: un color dado al
+            # crear la colección no se sustituye por el del mapa.
+            lc = LineCollection(segs, linewidths=2.0 if values is not None else 1.5)
             if values is not None:
                 lc.set_array(values[k][len(polys):])
                 lc.set_cmap(cmap)
                 lc.set_norm(norm)
                 mappable = mappable or lc
+            else:
+                lc.set_color(_SERIES[0])
             ax.add_collection(lc)
-        _frame(ax, pts, zoom)
+        _frame(ax, frame_pts, zoom)
         if req == "final":
             label = "final"
         else:
@@ -707,6 +928,73 @@ def _drawing_normal(t: np.ndarray, var: str) -> np.ndarray:
     return -y if flip else y
 
 
+def _diagram_reference_data(files: ResultFiles, ref: dict, index: int, var: str) -> dict:
+    """Datos de una referencia de ``diagram``: ``{items, position, label,
+    style}`` con ``items = {elemento: (posiciones, valores)}`` ordenados a lo
+    largo del elemento y ya escalados con ``scale: [factor de la posición,
+    factor del valor]``. Una fila con una celda vacía es un hueco."""
+    sp, sv = ref.get("scale", [1.0, 1.0])
+    position = ref.get("position", "s")
+    if "points" in ref:
+        data = np.asarray(ref["points"], dtype=float)
+        el, pos, val = data[:, 0], data[:, 1], data[:, 2]
+        default = f"referencia {index + 1}"
+    else:
+        path = Path(ref["file"])
+        if not path.is_absolute():
+            path = files.base_dir / path
+        table = _read_csv_columns(path)
+        col = ref.get("value", var)
+        wanted = ["element", position, col]
+        missing = [c for c in wanted if c not in table]
+        if missing:
+            raise ValueError(f"{path.name}: no tiene las columnas {missing} ({sorted(table)}); "
+                             f"una referencia de diagrama lleva 'element', la posición "
+                             f"('{position}') y el valor ('{col}').")
+        el, pos, val = table["element"], table[position], table[col]
+        default = path.stem
+    ok = np.isfinite(el) & np.isfinite(pos) & np.isfinite(val)
+    if not np.any(ok):
+        raise ValueError(f"Referencia {ref.get('label', default)!r}: ninguna fila con elemento, "
+                         "posición y valor.")
+    el, pos, val = el[ok], pos[ok], val[ok]
+    if np.any(el != np.round(el)):
+        raise ValueError(f"Referencia {ref.get('label', default)!r}: la columna 'element' debe "
+                         "tener números de elemento enteros.")
+    items = {}
+    for e in np.unique(el):
+        sel = el == e
+        order = np.argsort(pos[sel], kind="stable")
+        items[int(e)] = (sp * pos[sel][order], sv * val[sel][order])
+    return {"items": items, "position": position, "label": ref.get("label", default),
+            "style": ref.get("style", "line")}
+
+
+def _diagram_reference_curves(ref: dict, d: dict, var: str, scale: float) -> list[np.ndarray]:
+    """Puntos dibujados ``(m, 2)`` de cada elemento de una referencia de
+    diagrama: la posición a lo largo del elemento se lleva a la geometría con
+    las estaciones del archivo de diagramas (``s`` o ``xi`` frente a ``x``,
+    ``y``) y el valor, con la escala y la dirección del diagrama."""
+    curves = []
+    for eid, (pos, val) in ref["items"].items():
+        sel = d["element"] == eid
+        if not np.any(sel):
+            raise ValueError(f"Referencia {ref['label']!r}: el elemento {eid} no está en el archivo "
+                             "de diagramas.")
+        key = d[ref["position"]][sel]
+        x, y = d["x"][sel], d["y"][sel]
+        span = float(key[-1] - key[0])
+        tol = 1e-9 * max(abs(span), 1.0)
+        if np.any(pos < key[0] - tol) or np.any(pos > key[-1] + tol):
+            raise ValueError(f"Referencia {ref['label']!r}, elemento {eid}: posiciones fuera del "
+                             f"elemento ({ref['position']} entre {key[0]:.6g} y {key[-1]:.6g}).")
+        P = np.column_stack([np.interp(pos, key, x), np.interp(pos, key, y)])
+        t = np.array([x[-1] - x[0], y[-1] - y[0]])
+        t = t / np.linalg.norm(t)
+        curves.append(P + scale * val[:, None] * _drawing_normal(t, var)[None, :])
+    return curves
+
+
 def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
     """Diagrama de una fuerza interna sobre la estructura sin deformar (ADR
     0044 §5): un panel por instante, cada elemento con su diagrama
@@ -728,6 +1016,8 @@ def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
                for _, d in panels)
     sc = spec.get("scale", "auto")
     scale = (0.12 * size / peak if peak > 0 else 0.0) if sc == "auto" else float(sc)
+    refs = [_diagram_reference_data(files, r, i, var)
+            for i, r in enumerate(spec.get("reference") or [])]
     width, height = _panel_size(pts, spec.get("zoom"), len(panels))
     fig, axes = plt.subplots(len(panels), 1, figsize=(width, height), squeeze=False)
     for ax, (label, d) in zip(axes[:, 0], panels):
@@ -742,7 +1032,8 @@ def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
                 continue
             t = P[-1] - P[0]
             t = t / np.linalg.norm(t)
-            Q = P + scale * v[:, None] * _drawing_normal(t, var)[None, :]
+            normal = _drawing_normal(t, var)
+            Q = P + scale * v[:, None] * normal[None, :]
             fills.append(np.vstack([P, Q[::-1]]))
             drawn.append(Q)
             # Candidatos a rótulo: los extremos del elemento y sus extremos
@@ -758,37 +1049,68 @@ def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
                 m for m in range(1, len(v) - 1)
                 if (v[m] - v[m - 1]) * (v[m] - v[m + 1]) > 0.0
                 and max(abs(v[m] - v[m - 1]), abs(v[m] - v[m + 1])) > tol]
-            extremes.extend((v[m], Q[m]) for m in keep)
+            # Hacia afuera: del eje al diagrama, para que el rótulo no cruce la
+            # barra; en los extremos, además hacia el interior del elemento,
+            # para que no cruce la barra que llega al mismo nudo.
+            inward = {0: t, len(v) - 1: -t}
+            extremes.extend((v[m], Q[m], np.sign(v[m]) * normal + inward.get(m, 0.0 * t))
+                            for m in keep)
         ax.add_collection(PolyCollection(fills, facecolors=_BLUE_RAMP[2], edgecolors=_SERIES[0],
                                          linewidths=0.8, alpha=0.85))
         ax.add_collection(LineCollection(segs, colors=_INK, linewidths=1.6))
+        handles = []
+        for k, r in enumerate(refs):
+            for curve in _diagram_reference_curves(r, d, var, scale):
+                drawn.append(curve)
+                if r["style"] == "markers":
+                    line, = ax.plot(curve[:, 0], curve[:, 1], ls="none",
+                                    marker=_REF_MARKERS[k % len(_REF_MARKERS)], ms=3.5,
+                                    mfc="none", mew=0.9, color=_INK_2, zorder=3)
+                else:
+                    line, = ax.plot(curve[:, 0], curve[:, 1],
+                                    ls=_REF_LINESTYLES[k % len(_REF_LINESTYLES)], lw=1.1,
+                                    color=_INK_2, zorder=3)
+            line.set_label(r["label"])
+            handles.append(line)
         _frame(ax, np.vstack(drawn), spec.get("zoom"))
+        if handles and ax is axes[0, 0]:
+            import matplotlib.patches as mpatches
+            solid = mpatches.Patch(facecolor=_BLUE_RAMP[2], edgecolor=_SERIES[0], label="Solidum")
+            fig.legend(handles=[solid, *handles], loc="upper center", bbox_to_anchor=(0.5, 0.0),
+                       ncol=len(handles) + 1, frameon=False)
         # Rótulos: el valor en los extremos de cada elemento y en sus extremos
         # interiores, de mayor a menor, sin encimarse (un rótulo que tocaría a
         # uno ya puesto se omite: una vez por lugar, como un diagrama a mano);
         # con muchos elementos, sólo los tres mayores en lugares distintos. El
         # flector, sin signo (el lado del dibujo es la fibra en tracción y su
-        # signo depende de la numeración); N y V, con su signo.
+        # signo depende de la numeración); N y V, con su signo. Cada rótulo
+        # sale del diagrama hacia afuera: no cruza la barra. El mismo valor en
+        # el mismo punto (el de dos elementos colineales en su nudo común) se
+        # rotula una vez.
         ax.apply_aspect()
         renderer = fig.canvas.get_renderer()
         many = len(extremes) > 60
         order = np.argsort([-abs(e[0]) for e in extremes], kind="stable")
-        placed, boxes = [], []
+        placed, boxes, texts = [], [], []
         for k in order:
-            v, q = extremes[k]
+            v, q, o = extremes[k]
             if abs(v) <= 1e-9 * peak or (many and len(placed) == 3):
                 continue
             if many and any(np.linalg.norm(q - p) < 0.08 * size for p in placed):
                 continue
-            ann = ax.annotate(_fmt(abs(v) if var == "M" else v), q, fontsize=7 if not many else 8,
-                              color=_INK, ha="center", va="bottom", xytext=(0, 2),
-                              textcoords="offset points")
+            text = _fmt(abs(v) if var == "M" else v)
+            if any(t == text and np.linalg.norm(q - p) <= 1e-6 * size
+                   for t, p in zip(texts, placed)):
+                continue
+            ann = _outward_annotation(ax, text, q, o, fontsize=7 if not many else 8)
             box = ann.get_window_extent(renderer)
             if any(box.overlaps(b) for b in boxes):
                 ann.remove()
                 continue
             placed.append(q)
+            texts.append(text)
             boxes.append(box)
+        _include_texts(ax, spec.get("zoom"))
         ax.set_xlabel("x")
         ax.set_ylabel("y")
         side = " (del lado de la fibra en tracción)" if var == "M" else ""

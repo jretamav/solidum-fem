@@ -378,13 +378,14 @@ Medio. El bloque toca el `Domain` (nodos duplicados), la clasificación que usan
 
 ## Fase 19 — Cargas de línea y diagramas de fuerzas internas
 
-**Estado**: implementado (ADR 0044, 27 de noviembre de 2026); validación pendiente.
+**Estado**: implementado (ADR 0044, 27 de noviembre de 2026) y validado como usuario en 2D, 3D y con el marco corrotacional (27 y 28 de noviembre).
 
 - **Carga por unidad de longitud** en barras y marcos (`line_loads`: ejes globales, locales o proyectada), repartida con las funciones de forma de cada elemento.
 - **Fuerzas internas a lo largo del elemento** por estática del tramo, con las fuerzas de extremo ya calculadas y la carga que viaja con la carga (segundo canal de `EquivalentLoads`), sin reevaluar el elemento: exactas con cualquier material en los análisis estáticos.
 - **Capacidades declaradas** en `LineElementMixin` en vez de sondeos, y los ejes de las fuerzas internas en un solo lugar (`internal_force_axes`).
 - **Salida**: una sola fuente de fuerzas por instante (VTK, historia, diagramas), historia con `at`, archivo de diagramas con los ceros del cortante y figura `diagram`.
 - **Cargas de las etapas resueltas al leer**, con el prefijo de su etapa en los mensajes.
+- **Figuras de barras y marcos** (28 de noviembre, ADR 0039 §8–§11, huecos de los reportes de validación): archivo de cargas para la figura de la malla, deformada de los segmentos coloreada y con su configuración inicial, referencia externa en el diagrama y rótulos que no cruzan las barras.
 
 ```callout Riesgo de arquitectura
 Medio. El bloque toca el álgebra de las cargas (ADR 0027), el ensamblador, el lector y el escritor. Sin cargas de línea los resultados son los de antes, salvo el VTK de los marcos con carga distribuida, que estaba mal. Lo cubren un barrido sobre todas las clases de línea (vector ↔ muestras, cierre en los extremos, derivadas) y 30 mutaciones.
@@ -394,6 +395,7 @@ Medio. El bloque toca el álgebra de las cargas (ADR 0027), el ensamblador, el l
 
 - **La salida tenía dos números falsos sin aviso** que el plan daba por resueltos: el VTK de los marcos con carga distribuida (fuerzas nodales $K\,u$ en vez de fuerzas internas) y la historia de un transitorio sin etapas (el escritor recibía sólo las cargas nodales y no sabía que había carga distribuida). Los midió el arquitecto al revisar el plan, antes de programar.
 - **Una revisión del diff encontró tres más en el código nuevo**: una carga que perdía sus equivalentes con `np.asarray` daba un diagrama sin la carga; el VTK de una etapa estática seguida de un dinámico seguía sin descontarla; la caché de la fusión no soltaba sus entradas. Cada uno quedó con una prueba que falla con el error (comprobado con mutaciones).
+- **Un archivo que la salida escribe sólo a petición puede quedar de otra corrida**: el archivo de cargas sólo se reescribe con la figura `mesh`, así que la figura lo descarta si es anterior al VTK final. La misma revisión encontró que una etapa final en el tiempo dejaba el archivo vacío (no recibe su carga) y que una referencia sin filas rompía el diagrama; las tres, con su prueba.
 
 ## Mantenimiento de este capítulo
 
