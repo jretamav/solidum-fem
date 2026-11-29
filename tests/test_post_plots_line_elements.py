@@ -391,6 +391,48 @@ class TestDiagrama:
             assert len(ax.texts) >= 4
             assert _labels_cross_bars(fig, ax, d) == [], var
 
+    def test_sin_rotulos_encimados_aunque_el_encuadre_cambie_despues(self, tmp_path,
+                                                                      monkeypatch):
+        """Los rótulos se colocan sin encimarse con una escala y el encuadre
+        se amplía después para que quepan: la escala baja y dos vecinos
+        pueden juntarse (CI de Linux con Python 3.10, 2026-11-28: «10500» y
+        «750.0» en la viga continua). Aquí el encuadre se amplía al triple
+        después de colocarlos, como lo haría otra métrica de las fuentes:
+        al final no queda ningún par encimado."""
+        import solidum.post.plots as P
+        from solidum.post import ResultFiles
+        original = P._include_texts
+
+        def ampliar(ax, zoom):
+            original(ax, zoom)
+            for get, put in ((ax.get_xlim, ax.set_xlim), (ax.get_ylim, ax.set_ylim)):
+                a, b = get()
+                c, h = 0.5 * (a + b), 1.5 * (b - a)
+                put(c - h, c + h)
+        monkeypatch.setattr(P, "_include_texts", ampliar)
+        # Viga continua de 5 + 7 m con nudos cada metro y 10 kN/m: muchos
+        # rótulos vecinos.
+        nodes = "\n".join(f"  - {{id: {x + 1}, coords: [{float(x)}, 0.0]}}" for x in range(13))
+        els = "\n".join(f"  - {{id: {x + 1}, type: Frame2DEuler, material: 1, nodes: "
+                        f"[{x + 1}, {x + 2}], A: 0.013, I: 2.1e-4}}" for x in range(12))
+        text = (f"nodes:\n{nodes}\nmaterials:\n  - {{id: 1, type: Elastic1D, E: 2.1e8}}\n"
+                f"elements:\n{els}\nboundary_conditions_by_node:\n"
+                "  - {node_id: 1, ux: 0.0, uy: 0.0}\n  - {node_id: 6, uy: 0.0}\n"
+                "  - {node_id: 13, uy: 0.0}\nline_loads:\n"
+                f"  - {{elements: {{ids: {list(range(1, 13))}}}, q: [0.0, -10.0e3]}}\n"
+                "solver:\n  type: LinearSolver\noutput:\n  results: {diagrams: true}\n")
+        p = write(tmp_path, text)
+        load_yaml(p).solve(write_output=True)
+        for var in ("M", "V"):
+            fig, ax = figure_of(P.plot_diagram, ResultFiles.of_yaml(p),
+                                {"type": "diagram", "var": var}, tmp_path / f"{var}.png")
+            renderer = fig.canvas.get_renderer()
+            boxes = [(t.get_text(), t.get_window_extent(renderer)) for t in ax.texts]
+            assert len(boxes) >= 3, var
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    assert not boxes[i][1].overlaps(boxes[j][1]), (var, boxes[i][0], boxes[j][0])
+
     def test_mismo_valor_en_el_mismo_punto_se_rotula_una_vez(self, tmp_path):
         """El flector del nudo 3, común a las dos vigas colineales, es el
         mismo punto del dibujo: un solo rótulo."""

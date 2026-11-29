@@ -539,6 +539,29 @@ def _include_texts(ax, zoom) -> None:
         ax.set_ylim(min(y0, lo[1] - pad), max(y1, hi[1] + pad))
 
 
+def _fit_texts(ax, zoom) -> None:
+    """Encuadre definitivo de los rótulos: :func:`_include_texts` y, como
+    ampliar el encuadre achica la escala y acerca rótulos vecinos (que se
+    colocaron sin encimarse con la escala anterior), una última pasada quita
+    los que hayan quedado encimados, conservando los primeros, que son los de
+    mayor valor. Medido: en el flector de la viga continua de doce elementos,
+    «10500» y «750.0» pasaban de 0.96 a 0.21 píxeles de separación y en el CI
+    de Linux se encimaban (2026-11-28). Quitar un rótulo no cambia el
+    encuadre."""
+    _include_texts(ax, zoom)
+    if not ax.texts:
+        return
+    ax.apply_aspect()
+    renderer = ax.figure.canvas.get_renderer()
+    kept = []
+    for t in list(ax.texts):
+        box = t.get_window_extent(renderer)
+        if any(box.overlaps(b) for b in kept):
+            t.remove()
+            continue
+        kept.append(box)
+
+
 def _outward_annotation(ax, text: str, point, outward, fontsize=7):
     """Rótulo en ``point`` que se extiende en la dirección ``outward`` (en
     datos; los ejes tienen la misma escala en x y en y): así no cruza el
@@ -614,7 +637,7 @@ def plot_mesh(files: ResultFiles, spec: dict, out: Path) -> Path:
         labels, size = [], 1.0
     _frame(ax, np.vstack(extent), spec.get("zoom"))
     _place_labels(ax, labels, size)
-    _include_texts(ax, spec.get("zoom"))
+    _fit_texts(ax, spec.get("zoom"))
     ax.set_xlabel("x")
     ax.set_ylabel("y")
     n_el = sum(len(b.data) for b in m.cells if b.type in _OUTLINE or b.type in _LINES)
@@ -1110,7 +1133,7 @@ def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
             placed.append(q)
             texts.append(text)
             boxes.append(box)
-        _include_texts(ax, spec.get("zoom"))
+        _fit_texts(ax, spec.get("zoom"))
         ax.set_xlabel("x")
         ax.set_ylabel("y")
         side = " (del lado de la fibra en tracción)" if var == "M" else ""
