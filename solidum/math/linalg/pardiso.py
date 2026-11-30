@@ -72,17 +72,20 @@ singular y la red de seguridad por un modelo mal planteado.
 
 Notas sobre el tipo de matriz
 -----------------------------
-Se usa ``mtype = 11`` (real no simétrica), que recibe la matriz **completa**
-en CSR. No se usa ``mtype = -2`` (real simétrica indefinida) aunque las
-matrices de Solidum suelen ser simétricas: ese tipo espera **sólo el
-triángulo superior**, y pasarle la matriz completa produce una violación de
-acceso en la MKL, no una excepción de Python. Aprovechar la simetría —y con
-ella el conteo de inercia de la deuda #7— exige construir el triángulo
-superior y validarlo aparte; queda fuera del alcance de este backend.
+El Newton usa ``mtype = 11`` (real no simétrica), que recibe la matriz
+**completa** en CSR, así que :attr:`PardisoFactorized.n_negative_eigenvalues`
+es ``None``: con ese tipo la MKL no reporta inercia (``iparm(22)`` queda en
+cero para cualquier matriz, y leerlo sería *peor* que no exponerlo).
 
-Por tanto :attr:`PardisoFactorized.n_negative_pivots` es ``None``: con
-``mtype = 11`` la MKL no reporta inercia (``iparm[22]`` queda en cero para
-cualquier matriz, así que leerlo sería *peor* que no exponerlo).
+La inercia de una tangente simétrica (ADR 0045) la cuenta
+:class:`PardisoLDLT` con ``mtype = -2`` (real simétrica indefinida,
+Bunch-Kaufman con pivotes 1×1 y 2×2) en **un handle propio**: el del Newton
+guarda una sola factorización, y compartirlo invalidaría su factor retenido
+(ADR 0040). Ese tipo espera **sólo el triángulo superior, con la diagonal
+completa**: con la matriz completa la MKL produce una violación de acceso,
+no una excepción de Python, y con una entrada diagonal ausente devuelve el
+error −2 (medido). Por eso :func:`upper_triangle_with_diagonal` construye y
+valida el triángulo con ceros explícitos donde falte la diagonal.
 
 Pivotes pequeños (ADR 0019, ampliación del 2026-10-20)
 ------------------------------------------------------
@@ -114,6 +117,8 @@ from solidum.math.linalg.base import out_of_memory_error
 
 # Real no simétrica, matriz completa en CSR (ver la nota del módulo).
 _MTYPE = 11
+# Real simétrica indefinida, triángulo superior (inercia, ADR 0045).
+_MTYPE_SYMMETRIC_INDEFINITE = -2
 _PT_C, _PT_NP = ((ctypes.c_int64, np.int64) if ctypes.sizeof(ctypes.c_void_p) == 8
                  else (ctypes.c_int32, np.int32))
 _I32P = ctypes.POINTER(ctypes.c_int32)
@@ -175,13 +180,27 @@ class PardisoError(RuntimeError):
         super().__init__(f"la MKL Pardiso devolvió el error {self.value} en la fase {self.phase}")
 
 
+_libmkl = None
+
+
+def _mkl_library():
+    """La biblioteca ``mkl_rt``, localizada una sola vez por proceso:
+    ``pypardiso`` recorre el disco para encontrarla (~2,5 s). La comparten el
+    handle del Newton y el de la inercia (ADR 0045)."""
+    global _libmkl
+    if _libmkl is None:
+        _libmkl = _PyPardisoSolver().libmkl
+    return _libmkl
+
+
 class _MklPardiso:
     """La función ``pardiso`` de la MKL con su handle (``pt``) y sus
-    parámetros (``iparm``). Uno por proceso: crear uno localiza la
-    biblioteca, lo que cuesta ~2,5 s (``pypardiso`` recorre el disco)."""
+    parámetros (``iparm``) para un tipo de matriz ``mtype``. Hay uno por
+    proceso para cada uso: el de :class:`PardisoSolver` (``mtype = 11``) y el
+    de :class:`PardisoLDLT` (``mtype = -2``)."""
 
-    def __init__(self) -> None:
-        lib = _PyPardisoSolver().libmkl
+    def __init__(self, mtype: int = _MTYPE) -> None:
+        lib = _mkl_library()
         try:
             fn = lib.pardiso
         except AttributeError as exc:  # pragma: no cover - depende de la MKL instalada
@@ -195,7 +214,7 @@ class _MklPardiso:
         fn.restype = None
         self._fn = fn
         self.libmkl = lib
-        self.mtype = _MTYPE
+        self.mtype = int(mtype)
         self.pt = np.zeros(64, dtype=_PT_NP)
         self.iparm = np.zeros(64, dtype=np.int32)
         self._perm = np.zeros(0, dtype=np.int32)
@@ -271,10 +290,10 @@ class PardisoFactorized:
     entre pasos.
 
     La MKL no reporta inercia con el tipo de matriz que usa este backend,
-    así que ``n_negative_pivots`` es ``None`` (ver nota del módulo).
+    así que ``n_negative_eigenvalues`` es ``None`` (ver nota del módulo).
     """
 
-    n_negative_pivots: int | None = None
+    n_negative_eigenvalues: int | None = None
 
     def __init__(self, K: sp.csr_matrix, ia: np.ndarray, ja: np.ndarray, token: int,
                  analysis_id: int, n_small_pivots: int | None, n_perturbed_pivots: int = 0):
@@ -346,7 +365,7 @@ class _EmptyFactorized:
     Sin incógnitas no hay pivotes, ni pequeños (``n_small_pivots = 0``).
     """
 
-    n_negative_pivots: int | None = 0
+    n_negative_eigenvalues: int | None = 0
     n_small_pivots: int = 0
     is_current: bool = True
 
@@ -533,3 +552,137 @@ class PardisoSolver:
         factor._token = cls._token
         factor._analysis_id = cls._new_analysis_id()
         factor._n_small_pivots = cls._small_pivots(handle, n)
+
+
+# ---------------------------------------------------------------------------
+# Inercia de una matriz simétrica (ADR 0045)
+# ---------------------------------------------------------------------------
+
+def upper_triangle_with_diagonal(K: sp.spmatrix) -> sp.csr_matrix:
+    """Triángulo superior de ``K`` en CSR de ``float64``, con índices ordenados
+    y **todas** las entradas diagonales presentes (ceros explícitos donde
+    falten), como lo exige la MKL con ``mtype = -2`` (ver la nota del
+    módulo). Lanza ``RuntimeError`` si ``K`` no es cuadrada."""
+    if K.shape[0] != K.shape[1]:
+        raise RuntimeError(f"PardisoLDLT: la matriz debe ser cuadrada (forma {K.shape}).")
+    n = K.shape[0]
+    C = sp.triu(K, format="coo")
+    idx = np.arange(n)
+    U = sp.csr_matrix(
+        (np.concatenate([np.asarray(C.data, dtype=np.float64), np.zeros(n)]),
+         (np.concatenate([C.row, idx]), np.concatenate([C.col, idx]))),
+        shape=(n, n))
+    U.sum_duplicates()
+    U.sort_indices()
+    # Toda fila empieza por su diagonal (índices ordenados, triángulo superior).
+    if n and not np.array_equal(U.indices[U.indptr[:-1]], idx):  # pragma: no cover
+        raise RuntimeError("PardisoLDLT: falta una entrada diagonal del triángulo superior.")
+    return U
+
+
+class PardisoLDLTFactorized:
+    """Factorización ``L·D·Lᵀ`` de :class:`PardisoLDLT`, viva en el handle de
+    la inercia hasta :meth:`release` o hasta la siguiente factorización.
+
+    ``n_positive``, ``n_negative``: inercia que reporta la MKL (``iparm(22)``
+    e ``iparm(23)``); ``n_perturbed``: pivotes perturbados (``iparm(14)``);
+    ``n_small_ratio``: pivotes con ``|d_i|/|K_ii| < SUSPECT_PIVOT_RTOL`` y
+    diagonal no nula (``pardiso_getdiag``). Con un pivote 2×2 la MKL devuelve
+    como «pivote» la diagonal del bloque, y un bloque ``[[0, 1], [1, 0]]``
+    daría cociente nulo sin ser singular (medido): por eso las diagonales
+    nulas no cuentan aquí, y un pivote realmente casi nulo sobre ellas lo
+    delata la perturbación."""
+
+    def __init__(self, U, ia, ja, token, n_positive, n_negative, n_perturbed, n_small_ratio):
+        self._U, self._ia, self._ja = U, ia, ja
+        self._token = token
+        self.n_positive = int(n_positive)
+        self.n_negative = int(n_negative)
+        self.n_perturbed = int(n_perturbed)
+        self.n_small_ratio = int(n_small_ratio)
+
+    @property
+    def is_current(self) -> bool:
+        return self._token == PardisoLDLT._token
+
+    def solve(self, b: np.ndarray) -> np.ndarray:
+        if not self.is_current:
+            raise RuntimeError(
+                "PardisoLDLT: la factorización ya no está en el handle de la inercia.")
+        try:
+            return PardisoLDLT._handle().call(33, self._U.data, self._ia, self._ja, b)
+        except PardisoError as exc:
+            PardisoLDLT._token += 1
+            raise RuntimeError(f"PardisoLDLT: la resolución falló ({exc}).") from exc
+
+    def release(self) -> None:
+        """Suelta la memoria de la factorización (fase −1)."""
+        if self.is_current:
+            PardisoLDLT._token += 1
+            try:
+                PardisoLDLT._handle().call(-1, self._U.data, self._ia, self._ja)
+            except PardisoError:  # pragma: no cover - la liberación no falla en la MKL
+                pass
+
+
+class PardisoLDLT:
+    """Factorización simétrica indefinida de la MKL (``mtype = -2``) para la
+    inercia de una tangente (ADR 0045), en un handle propio, distinto del de
+    :class:`PardisoSolver` (ver la nota del módulo). Una factorización viva a
+    la vez; quien la pide la suelta con ``release`` al terminar."""
+
+    _shared: _MklPardiso | None = None
+    _token: int = 0
+
+    @classmethod
+    def _handle(cls) -> _MklPardiso:
+        if cls._shared is None:
+            cls._shared = _MklPardiso(mtype=_MTYPE_SYMMETRIC_INDEFINITE)
+        return cls._shared
+
+    @classmethod
+    def _discard_handle(cls, U, ia, ja) -> None:
+        """Suelta la memoria del handle tras un error y lo olvida."""
+        handle, cls._shared = cls._shared, None
+        cls._token += 1
+        if handle is not None:
+            try:
+                handle.call(-1, U.data, ia, ja)
+            except PardisoError:  # pragma: no cover
+                pass
+
+    @classmethod
+    def factorize(cls, K: sp.spmatrix) -> PardisoLDLTFactorized:
+        U = upper_triangle_with_diagonal(K)
+        n = U.shape[0]
+        handle = cls._handle()
+        ia = U.indptr.astype(np.int32) + 1
+        ja = U.indices.astype(np.int32) + 1
+        cls._token += 1
+        try:
+            handle.call(12, U.data, ia, ja)
+        except MemoryError:
+            cls._discard_handle(U, ia, ja)
+            raise out_of_memory_error(n, "Pardiso, inercia") from None
+        except PardisoError as exc:
+            # Tras un error el handle queda en un estado indefinido: se suelta
+            # y la próxima factorización crea otro. El código −2 de la MKL
+            # («memoria insuficiente») sale también con matrices que no puede
+            # factorizar (medido: diagonal nula con emparejamiento), así que no
+            # se toma por falta de memoria.
+            cls._discard_handle(U, ia, ja)
+            raise RuntimeError(f"PardisoLDLT: la factorización falló ({exc}).") from exc
+        n_small = 0
+        if handle.getdiag is not None:
+            df, da = np.zeros(n), np.zeros(n)
+            mnum, err = ctypes.c_int32(1), ctypes.c_int32(0)
+            handle.getdiag(handle.pt.ctypes.data_as(ctypes.c_void_p),
+                           df.ctypes.data_as(ctypes.c_void_p),
+                           da.ctypes.data_as(ctypes.c_void_p),
+                           ctypes.byref(mnum), ctypes.byref(err))
+            if err.value == 0:
+                nonzero = da != 0.0
+                ratios = np.abs(df[nonzero]) / np.abs(da[nonzero])
+                n_small = int(np.sum(ratios < SUSPECT_PIVOT_RTOL))
+        return PardisoLDLTFactorized(U, ia, ja, cls._token, handle.get_iparm(22),
+                                     handle.get_iparm(23), handle.get_iparm(14), n_small)

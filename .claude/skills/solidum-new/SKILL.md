@@ -54,7 +54,7 @@ Si faltan `kind` o `Name`, dedúcelos de la petición o de la spec; pregunta só
    - **element**: grados de libertad por nodo · número de nodos · dimensión de la deformación · regla de integración · parámetros geométricos (`A`, `I`, `thickness`…).
    - **solver**: algoritmo (lineal, Newton, control de carga o de desplazamiento, longitud de arco, dinámico…) · parámetros con significado físico y sus valores por omisión (tolerancias, incrementos).
 
-   Los atributos declarativos los deduce la IA de esos datos, sin preguntarlos: `STRAIN_DIM`, `DOF_NAMES`, `N_INTEGRATION_POINTS`, `GEOMETRICALLY_NONLINEAR` (elementos: `True` sólo si la cinemática es corrotacional o de grandes desplazamientos; la red de seguridad del ADR 0019 lo usa y el barrido de contrato lo contrasta con la rigidez tras un giro rígido), `PRIMARY_STATE_VAR` y `STATE_SCHEMA` (`{nombre: forma}` de las variables internas, `{}` sin historia — obligatorio, ADR 0014). Lo mismo con el carácter del elemento: si la formulación guarda historia fuera de los puntos de Gauss (un salto, una grieta, un contacto) es un **elemento con estado propio**, y si activa algo entre pasos toma **decisiones discretas** (ver Convenciones).
+   Los atributos declarativos los deduce la IA de esos datos, sin preguntarlos: `STRAIN_DIM`, `DOF_NAMES`, `N_INTEGRATION_POINTS`, `GEOMETRICALLY_NONLINEAR` (elementos: `True` sólo si la cinemática es corrotacional o de grandes desplazamientos; la red de seguridad del ADR 0019 lo usa y el barrido de contrato lo contrasta con la rigidez tras un giro rígido), `PRIMARY_STATE_VAR`, `STATE_SCHEMA` (`{nombre: forma}` de las variables internas, `{}` sin historia — obligatorio, ADR 0014). Un material cuya tangente no es la consistente (secante, elástica inicial) sobrescribe `has_consistent_tangent` → `False` (ADR 0045: el monitor de estabilidad no cuenta la inercia con ella); IMPL-EX ya lo hace por `uses_pseudo_time`. Todo elemento declara `SMALL_STRAIN_MEASURES` en su cuerpo (ADR 0045, barrido). Lo mismo con el carácter del elemento: si la formulación guarda historia fuera de los puntos de Gauss (un salto, una grieta, un contacto) es un **elemento con estado propio**, y si activa algo entre pasos toma **decisiones discretas** (ver Convenciones).
 2. **Genera el archivo** en su carpeta canónica (ver Templates; con `--user`, en `solidum/user/<modulo>/`) usando `snake_case(Name)` como nombre de archivo.
 3. **Genera el test esqueleto** en `tests/test_<snake>.py` (con `--user`, en `tests/user/<modulo>/test_<pref>_<snake>.py`) con un test mínimo de "se construye + compute_state/compute_element_state/solve devuelve shapes correctas".
 4. **Verifica**: ejecuta `pytest tests/test_<snake>.py -x` (con `--user`: `pytest tests/user/<modulo>/ tests/test_main_program_purity.py tests/test_user_module_public_imports.py -x`) y confirma que el esqueleto pasa.
@@ -148,6 +148,11 @@ class {{Name}}(Element):
     N_INTEGRATION_POINTS = {{int}}
     # GEOMETRICALLY_NONLINEAR = True   # sólo si la cinemática es corrotacional o de grandes
     #                                  # desplazamientos (ADR 0019): su rigidez puede crecer al deformarse
+    # Rango de pequeñas deformaciones que vigila el monitor de estabilidad (ADR 0045):
+    # OBLIGATORIO en el cuerpo de la clase (lo exige un barrido). () si no hay rango que
+    # vigilar (pequeños desplazamientos, deformaciones finitas); si no, los nombres de
+    # solidum.math.solvers.stability.MEASURES y un small_strain_measures(U) puro.
+    SMALL_STRAIN_MEASURES = ()
     # Opcional (ADR 0014): cinemática compilada `detJ = kin(pt, coords, B)` con firma
     # KIN_SIG, la misma que use compute_element_state, para entrar en el camino por lotes.
     # BATCH_KINEMATICS = _batch_kin_{{snake}}      # firma KIN_SIG; NO lanza: devuelve det J <= 0 si degenera
@@ -198,6 +203,7 @@ from solidum.elements._line import LineElementMixin
 @ElementRegistry.register
 class {{Name}}(LineElementMixin, Element):
     DOF_NAMES = [...]
+    SMALL_STRAIN_MEASURES = ()     # obligatorio (ADR 0045); ("axial",) en una barra corrotacional
     LINE_FIELDS = (...)            # "u", "v", "w", "theta_x", ... (desplazamientos primero)
     LINE_STRAINS = (...)           # "eps", "twist", "kappa_y", "kappa_z", "gamma_y"
     # Capacidades (ADR 0044 §1), las lee el lector y la salida; por omisión True, True, True, False:
@@ -235,6 +241,7 @@ from solidum.registry import ElementRegistry
 class {{Name}}(InterfaceElement):
     """{{Descripción}}: cara A = (...), cara B = (...), con ... frente a ...."""
     DOF_NAMES = {{['ux', 'uy'] | ['ux', 'uy', 'uz']}}
+    SMALL_STRAIN_MEASURES = ()         # obligatorio (ADR 0045)
     JUMP_DIM = {{2|3}}                 # componentes del salto (n, s) o (n, s1, s2)
     FACE_CELL = "{{line|line3|tri|quad}}"
     N_FACE_NODES = {{n}}
@@ -311,7 +318,12 @@ class {{Name}}:
         # on_converged y
         # revise(x) -> self.assembler.revise_all_steps(U): revisión del paso
         # convergido, ADR 0041; sin ella el ensamblador rechaza el commit si
-        # hay elementos que la piden) y
+        # hay elementos que la piden). Si el solver es estático con rigidez
+        # actualizada, el monitor de estabilidad (ADR 0045) pide además
+        # reduced_tangent(x, state), load_factor_of(x), displacements_of(x)
+        # y, con λ incógnita, PATH_FOLLOWING = True y path_direction (copiar
+        # de _IncrementalProblem / ArcProblem); on_converged devuelve False si
+        # no confirma el paso. Constructor con small_strain_limit. Y
         #   res = self.corrector.run(problem, U, check_initial=False)
         #   if not res.converged: raise res.divergence_error(last_load_factor=...)
         #   U = res.x

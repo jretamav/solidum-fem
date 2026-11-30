@@ -481,13 +481,22 @@ def domain_is_symmetric(domain) -> bool:
     (``element.materials()``, ADR 0021 §4): un marco con sección por fibras
     tiene los de sus fibras.
     """
+    return asymmetric_component(domain) is None
+
+
+def asymmetric_component(domain) -> str | None:
+    """Nombre de la clase del primer elemento (``PRESERVES_SYMMETRY``) o
+    material (``IS_SYMMETRIC``) del dominio cuya tangente no es simétrica, o
+    ``None`` si todos lo son. Único recorrido de la simetría: lo usan el
+    despachador algebraico (:func:`domain_is_symmetric`) y el alcance del
+    monitor de estabilidad (ADR 0045), que nombra la causa."""
     for elem in domain.elements.values():
         if not getattr(elem, "PRESERVES_SYMMETRY", True):
-            return False
+            return type(elem).__name__
         for material in elem.materials():
             if not getattr(material, "IS_SYMMETRIC", True):
-                return False
-    return True
+                return type(material).__name__
+    return None
 
 
 try:

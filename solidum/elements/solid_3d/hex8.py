@@ -44,6 +44,8 @@ class Hex8(_SolidLoads3D, Element):
     limitaciones declaradas en la spec; sin mitigación implementada.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
     STRAIN_DIM = 6
     N_INTEGRATION_POINTS = 8  # default Gauss 2×2×2

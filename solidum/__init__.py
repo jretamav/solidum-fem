@@ -37,6 +37,7 @@ from solidum.results import (
     ModalResult,
     ResponseSpectrumResult,
     SolveResult,
+    StabilityHistory,
     StagedResult,
     ThermalTransientResult,
     TransientResult,

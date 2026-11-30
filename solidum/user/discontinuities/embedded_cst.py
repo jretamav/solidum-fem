@@ -89,6 +89,8 @@ class CST_Embedded2D(Element):
     irreversible.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 3
     # Lados del triángulo, antihorarios (como Tri3): el contorno libre del

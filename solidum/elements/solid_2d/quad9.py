@@ -11,6 +11,8 @@ from solidum.registry import ElementRegistry
 @ElementRegistry.register
 class Quad9(_HigherOrderSolid2D):
     """Cuadrilátero Lagrangiano 2D de orden 2 (9 nodos)."""
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 9
     BATCH_KINEMATICS = _batch_kin_quad9
     _SHAPE_FN = staticmethod(_N_quad9)

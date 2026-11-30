@@ -123,7 +123,8 @@ class TestVerbosidad(unittest.TestCase):
         self.assertFalse([m for m in info if "Iteración" in m])
         steps = [m for m in info if m.startswith("[PASO")]
         self.assertGreaterEqual(len(steps), 20)
-        self.assertLessEqual(len(info), len(steps) + 2)     # inicio y resumen
+        # Inicio, resumen del solver y resumen de estabilidad (ADR 0045).
+        self.assertLessEqual(len(info), len(steps) + 3)
 
 
 def _fail_once(original, at_call):

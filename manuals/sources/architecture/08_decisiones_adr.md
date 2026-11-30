@@ -438,6 +438,16 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 **Consecuencia.** Un elemento de línea nuevo recibe la carga y los diagramas sin tocar el lector ni la salida. El VTK de los marcos con carga distribuida pasa a dar las fuerzas internas de extremo. Límites: sin cargas puntuales en el vano, carga muerta, sin diagramas en las armaduras cuadráticas ni en el tiempo.
 
+## ADR 0045 — Inercia de la tangente aceptada y aviso de equilibrio inestable o fuera de rango
+
+**Fecha**: 2026-11-29 · **Estado**: aceptado.
+
+**Contexto.** Un análisis estático no lineal podía converger a un equilibrio inestable (la armadura Pratt sin una diagonal, a un punto de silla con barras al 17 %; una columna perfecta, recta por encima de su carga crítica) sin que nada lo dijera. El criterio es la inercia de la tangente reducida aceptada (Sylvester), y Solidum no tenía una factorización $LDL^\top$: `LDLTSolver` era un marcador (deuda #7).
+
+**Decisión.** (1) `LDLTSolver` real con dos motores, Pardiso `mtype = −2` en un handle propio y SuperLU simétrico sin pivoteo, con el conteo **comprobado o nada**: error hacia atrás sin escalar de dos resoluciones de control (el escalado por la diagonal dejaba pasar conteos falsos con diagonales diminutas). (2) Un monitor (`solidum/math/solvers/stability.py`) que el corrector llama tras confirmar cada paso (`accepted_step_observer`; `on_converged` devuelve `False` si no confirma), instalado por `@releases_corrector` en todo solver estático con rigidez actualizada, también en los módulos de usuario; usa la tangente antes de confirmar, valida el protocolo del problema al empezar y recalcula su alcance si cambia la topología. (3) Alcance: tangente simétrica y consistente (`Material.has_consistent_tangent`). (4) «Indeterminado» en dos etapas: filtro de pivote y autovalor más cercano a cero de la tangente escalada frente al residuo del par propio. (5) Rango de pequeñas deformaciones: `SMALL_STRAIN_MEASURES`, que toda clase de elemento declara en su cuerpo, y `small_strain_limit`. (6) `SolveResult.stability`; avisos por transiciones con los textos aprobados por el usuario. El Newton no cambia.
+
+**Consecuencia.** Bit a bit los mismos resultados; un 10–12 % más de tiempo en modelos grandes dentro de alcance y nada fuera de él. Todo elemento nuevo declara sus medidas; un material con tangente no consistente lo declara. Límites: tangentes de punto de silla por construcción (multiplicadores, mixtos u–p) sin atender hasta el primer caso real; la dinámica no entra.
+
 ## Evolución de esta lista
 
 Cada decisión de arquitectura de gran calado — refactor transversal, subsistema nuevo, ruptura de contratos — produce un ADR adicional. Los siguientes ADR se prevén en las fases de diseño futuras:

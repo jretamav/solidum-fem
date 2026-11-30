@@ -95,11 +95,6 @@ def is_valid_override(override: str | None) -> bool:
     return True
 
 
-# LDLᵀ todavía no está implementado en fase 2 (decisión documentada en
-# solidum/math/linalg/ldlt.py). El despachador degrada a LU con warning.
-_LDLT_AVAILABLE = False
-
-
 def select_solver(
     props: StiffnessProperties,
     override: str | None = None,
@@ -125,9 +120,11 @@ def select_solver(
                 _warn_iterative_nonsymmetric_once()
                 return select_solver(props, override=None)
             return IterativeSolver(props, **options)
-        # Override 'ldlt' con el placeholder no implementado: aviso y degrada.
-        if key == "ldlt" and not _LDLT_AVAILABLE:
-            LDLTSolver._warn_once()
+        # 'ldlt' no resuelve el Newton (ADR 0045): la inercia de la tangente
+        # aceptada la cuenta sola el monitor de estabilidad donde aplica, con
+        # su propia factorización. El Newton sigue con LU.
+        if key == "ldlt":
+            _warn_ldlt_override_once()
             return _REGISTRY["lu"]()
         return _REGISTRY[key]()
 
@@ -143,17 +140,30 @@ def select_solver(
     if _HAS_PARDISO:
         return _REGISTRY["pardiso"]()
 
-    # Simétrica indefinida sería ideal para LDLᵀ (Sturm sequence en pandeo y
-    # snap-through). Mientras LDLᵀ no esté implementado, LU resuelve
-    # correctamente — solo se pierde el conteo de pivotes negativos como
-    # diagnóstico, así que NO emitimos warning automático aquí (haría ruido
-    # en cada ejecución de ArcLengthSolver). El usuario que pida el
-    # diagnóstico vía override ``linear_algebra: ldlt`` sí ve el aviso.
+    # La inercia de una tangente simétrica no depende de este backend: la
+    # cuenta el monitor de estabilidad con ``LDLTSolver`` (ADR 0045).
     #
     # Sin Pardiso, LU recomienda instalarlo sólo si una factorización tarda
     # más de SLOW_FACTORIZATION_SECONDS (decisión del usuario, 2026-11-24);
     # antes se avisaba en toda matriz SPD sin CHOLMOD, con conda.
     return _REGISTRY["lu"](suggest_faster_backend=True)
+
+
+_ldlt_override_warned = False
+
+
+def _warn_ldlt_override_once() -> None:
+    global _ldlt_override_warned
+    if _ldlt_override_warned:
+        return
+    _ldlt_override_warned = True
+    warnings.warn(
+        "linear_algebra 'ldlt' no cambia el sistema del Newton, que se resuelve con LU. "
+        "El número de autovalores negativos de la tangente aceptada se cuenta solo en los "
+        "análisis estáticos no lineales con tangente simétrica y consistente (ADR 0045).",
+        RuntimeWarning,
+        stacklevel=3,
+    )
 
 
 _iterative_nonsym_warned = False

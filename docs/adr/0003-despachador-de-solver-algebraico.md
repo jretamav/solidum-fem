@@ -164,6 +164,8 @@ Cada fase es un commit cerrado con tests, no bloquea las siguientes y deja Solid
 10. `LDLTSolver`: envoltorio sobre `pypardiso` o sobre LDLᵀ propio basado en la factorización simbólica de CHOLMOD. Decisión deferida al inicio de fase 2 — ver alternativas en el último apartado.
 11. Sturm sequence: tras factorizar con LDLᵀ, exponer `n_negative_pivots` en el resultado del solver. `ArcLengthSolver` lo registra en `SolveResult.diagnostics` para detectar bifurcaciones automáticamente.
 
+*Actualización ([ADR 0045](0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md), 2026-11-29)*: puntos 10 y 11 resueltos de otra forma. `LDLTSolver` es real (Pardiso `mtype = −2` en un handle propio, o SuperLU simétrico sin pivoteo) pero **no** resuelve el Newton: lo usa un monitor de estabilidad aparte, sobre la tangente aceptada de cada paso, y el conteo se expone como `n_negative_eigenvalues` (certificado o `None`) en el historial `SolveResult.stability`. `linear_algebra: ldlt` sigue resolviendo el Newton con LU, con un aviso.
+
 ### Fase 3 — Eigensolver (modal y pandeo lineal)
 
 12. `EigenSolver` envolviendo `scipy.sparse.linalg.eigsh` (Lanczos para simétrica) y `eigs` (Arnoldi para general). Soporte de shift-invert con `factorize(K − σ·M)`.

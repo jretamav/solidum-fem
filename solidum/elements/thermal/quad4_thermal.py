@@ -51,6 +51,8 @@ class Quad4Thermal(_ThermalSolid):
     modo *hourglass* de temperatura no detectado. Sin estabilización.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     FLUX_DIM: ClassVar[int] = 2
     N_NODES: ClassVar[int] = 4
     DEFAULT_QUADRATURE: ClassVar[str] = "2x2"

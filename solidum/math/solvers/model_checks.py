@@ -83,6 +83,7 @@ from solidum.constants import (
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONS
 from solidum.core.dof_names import translation_dims
+from solidum.math.linalg.base import backward_error, backward_error_scaling  # noqa: F401 (reexportados, ADR 0045)
 from solidum.math.solvers._shared import _log
 from solidum.math.solvers.diagnostics import IllPosedSystemError, MechanismError
 
@@ -637,40 +638,6 @@ def ensure_no_internal_mechanisms(assembler, K_red, factor, solver: str = "") ->
         _log.info("  Pivotes pequeños frente a la diagonal sin mecanismo interno: "
                   "el modelo tiene rigideces muy desproporcionadas, pero ningún "
                   "modo se mueve sin deformar algún elemento.")
-
-
-def backward_error_scaling(K) -> tuple[np.ndarray, float]:
-    """``(s, ‖K̃‖∞)`` para :func:`backward_error`: la escala ``s = diag(K)^-½``
-    (una diagonal nula cuenta como la mayor) y la norma infinito de
-    ``K̃ = D^-½·K·D^-½``. Depende sólo de ``K``: se calcula una vez por
-    factorización y vale para todas las cargas."""
-    d = np.abs(np.asarray(K.diagonal(), dtype=float))
-    d = np.where(d > 0.0, d, float(d.max()) if d.size and d.max() > 0.0 else 1.0)
-    s = 1.0 / np.sqrt(d)
-    K_norm = float(np.max(s * np.asarray(abs(K) @ s).ravel())) if d.size else 0.0
-    return s, K_norm
-
-
-def backward_error(K, u: np.ndarray, F: np.ndarray, scaling=None) -> float:
-    """Error hacia atrás normado de ``u`` como solución de ``K·u = F``,
-    escalado por la diagonal (Rigal y Gaches, 1967; Higham, *Accuracy and
-    Stability of Numerical Algorithms*, cap. 7)::
-
-        η = ‖r̃‖∞ / (‖K̃‖∞·‖ũ‖∞ + ‖F̃‖∞)
-        K̃ = D^-½·K·D^-½,  ũ = D^½·u,  F̃ = D^-½·F,  r̃ = D^-½·(F − K·u),  D = diag(K)
-
-    Es la menor perturbación relativa de ``K`` y ``F`` de la que ``u`` es la
-    solución exacta: un solver estable da ``η`` del orden del redondeo sea
-    cual sea el condicionamiento, y el escalado hace que no dependa de las
-    unidades. ``scaling``: el de :func:`backward_error_scaling`, si ya se
-    calculó para ``K``."""
-    s, K_norm = backward_error_scaling(K) if scaling is None else scaling
-    r = np.abs(s * (F - K @ u))
-    num = float(r.max()) if r.size else 0.0
-    den = K_norm * float(np.abs(u / s).max(initial=0.0)) + float(np.abs(s * F).max(initial=0.0))
-    if den == 0.0:
-        return 0.0 if num == 0.0 else np.inf
-    return num / den
 
 
 def check_linear_solution(K, u: np.ndarray, F: np.ndarray, scaling=None) -> float:

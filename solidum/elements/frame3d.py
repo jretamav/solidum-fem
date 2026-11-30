@@ -85,6 +85,8 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         Puntos de Gauss-Legendre (≥ 2); sólo con ``section``.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz']
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths

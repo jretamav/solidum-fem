@@ -56,6 +56,8 @@ class Tet10(_HigherOrderSolid3D):
     exacta independientemente de la cuadratura de K.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 4  # default Stroud 4 puntos
     BATCH_KINEMATICS = _batch_kin_tet10
 

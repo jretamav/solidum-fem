@@ -15,6 +15,8 @@ class Quad8(_HigherOrderSolid2D):
     Reproduce campos cuadráticos exactamente; sin shear locking severo en
     flexión. Default: Gauss 3×3.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 9
     BATCH_KINEMATICS = _batch_kin_quad8
     _SHAPE_FN = staticmethod(_N_quad8)

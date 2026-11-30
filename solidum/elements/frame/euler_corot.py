@@ -67,6 +67,8 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         Puntos de Gauss-Legendre (≥ 2); sólo con ``section``.
     """
 
+    # Rango de pequeñas deformaciones vigilado (ADR 0045).
+    SMALL_STRAIN_MEASURES = ("fiber", "fiber_lower_bound", "chord_rotation")
     DOF_NAMES = ['ux', 'uy', 'rz']
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
@@ -165,6 +167,37 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         M1 = K_ll[1, 1] * theta_bar_1 + K_ll[1, 2] * theta_bar_2
         M2 = K_ll[2, 1] * theta_bar_1 + K_ll[2, 2] * theta_bar_2
         return np.array([N, M1, M2]), K_ll
+
+    def small_strain_measures(self, U_global: np.ndarray) -> dict[str, float]:
+        """Rango de pequeñas deformaciones (ADR 0045; specs Truss2DCorot y
+        Frame2DEulerCorot, Diálogo del 2026-11-29), sólo con la cinemática:
+
+        - ``fiber`` (con sección): la mayor |ε| de los puntos de la sección
+          (``Section.strains_2d``) en los dos extremos, donde la curvatura
+          ``κ(ξ) = [(6ξ − 4)·θ̄₁ + (6ξ − 2)·θ̄₂]/L₀``, lineal, es extrema;
+        - ``fiber_lower_bound`` (con A e I): ``√(ε₀² + (κ·r)²)`` con
+          ``r = √(I/A)`` y la mayor |κ| de los extremos. Es cota inferior de
+          la fibra extrema en **toda** sección con el eje en su centroide
+          (decisión del usuario del 2026-11-29): de ``I ≤ c_sup·c_inf·A``, el
+          mínimo de ``máx|ε₀ − y·κ|`` sobre las secciones con esos A e I es
+          ese valor, alcanzado por dos patines desiguales. Llega tarde, nunca
+          en falso. ``|ε₀| + |κ|·r`` sólo lo era en secciones simétricas
+          respecto del eje de flexión: en una T pasaba del valor real;
+        - ``chord_rotation``: ``θ̄²/6`` con el mayor giro local, la
+          deformación axial espuria del acortamiento por flexión que el
+          elemento desprecia (indicador de malla)."""
+        u_e = self.get_local_displacements(U_global)
+        _, _, _, u_elong, t1, t2 = self._basic_deformations(u_e)
+        eps0 = u_elong / self.L0
+        kappas = ((-4.0 * t1 - 2.0 * t2) / self.L0, (2.0 * t1 + 4.0 * t2) / self.L0)
+        out = {"chord_rotation": max(t1 * t1, t2 * t2) / 6.0}
+        if self.section is not None:
+            out["fiber"] = max(float(np.max(np.abs(self.section.strains_2d(np.array([eps0, k])))))
+                               for k in kappas)
+        else:
+            r = math.sqrt(self.I / self.A)
+            out["fiber_lower_bound"] = math.hypot(eps0, max(abs(k) for k in kappas) * r)
+        return out
 
     def compute_element_state(self, u_e):
         l, c, s, u_elong, theta_bar_1, theta_bar_2 = self._basic_deformations(u_e)

@@ -33,6 +33,7 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.constants import (
+    SMALL_STRAIN_LIMIT_DEFAULT,
     NEWTON_ADAPTIVE_GROWTH_FACTOR,
     NEWTON_ADAPTIVE_GROWTH_ITER_THRESHOLD,
     NEWTON_DEFAULT_MIN_DELTA_LAMBDA,
@@ -47,6 +48,7 @@ from solidum.math.solvers.corrector import (
 )
 from solidum.math.solvers.diagnostics import Termination
 from solidum.math.solvers.stages import Stage, check_initial_equilibrium, make_stage
+from solidum.math.solvers.stability import validate_small_strain_limit
 from solidum.math.solvers.model_checks import (
     check_initial_tangent,
     ensure_statically_restrained,
@@ -59,6 +61,9 @@ class _IncrementalProblem:
 
     El iterado ``x`` es el vector global ``U``; el estado es ``(K, F_int)``.
     """
+
+    #: λ es dato del paso, no incógnita (monitor de estabilidad, ADR 0045).
+    PATH_FOLLOWING = False
 
     def __init__(self, assembler, F_ext_step: np.ndarray, F_ext_global: np.ndarray,
                  load_factor: float, free_dofs: np.ndarray, *,
@@ -121,6 +126,20 @@ class _IncrementalProblem:
         # El estado trial es el del ensamblaje en U: coherente.
         self.assembler.commit_all_states()
 
+    # --- monitor de estabilidad (ADR 0045) ---------------------------------
+
+    def reduced_tangent(self, U, state):
+        # La tangente reducida no depende del lado derecho ni de g (ADR 0004).
+        return self.assembler.reduce(
+            state[0], np.zeros_like(state[1]), U_current=U, load_factor=self.load_factor,
+            g_start=self.g_start)[0]
+
+    def load_factor_of(self, U):
+        return self.load_factor
+
+    def displacements_of(self, U):
+        return U
+
 
 @SolverRegistry.register
 class NonlinearSolver:
@@ -144,8 +163,13 @@ class NonlinearSolver:
         linear_algebra: str = "auto",
         freeze_tangent_after_iter: int | None = None,
         line_search: bool = False,
+        small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT,
     ):
         self.assembler = assembler
+        # Umbral del rango de pequeñas deformaciones de los elementos que lo
+        # vigilan (ADR 0045; decisión del usuario del 2026-11-29: 1 %).
+        self.small_strain_limit = validate_small_strain_limit(
+            small_strain_limit, type(self).__name__)
         # Política de convergencia (ADR 0007). El criterio se calibra una vez
         # al inicio de solve() con la escala del primer ensamblaje.
         self.convergence = convergence if convergence is not None else ConvergenceCriterion()
@@ -194,6 +218,12 @@ class NonlinearSolver:
         # Residuo relativo de equilibrio al empezar una etapa (ADR 0026);
         # ``None`` si no había nada que comprobar.
         self.initial_residual: float | None = None
+        # Estabilidad y rango por paso (ADR 0045): los deja el monitor al
+        # cerrar ``solve``; ``current_step`` es el número del paso en curso
+        # que citan sus avisos.
+        self.stability = None
+        self.stability_monitor = None
+        self.current_step: int | None = None
 
     @property
     def completed(self) -> bool:
@@ -286,6 +316,7 @@ class NonlinearSolver:
 
         while load_factor < target_load - NEWTON_LOAD_FACTOR_EPSILON:
             step += 1
+            self.current_step = step
 
             if load_factor + delta_lambda > target_load:
                 delta_lambda = target_load - load_factor

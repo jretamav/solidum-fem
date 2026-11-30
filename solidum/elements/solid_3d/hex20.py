@@ -51,6 +51,8 @@ class Hex20(_HigherOrderSolid3D):
     declarado y blindado por test.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 27  # default Gauss 3×3×3
     BATCH_KINEMATICS = _batch_kin_hex20
 

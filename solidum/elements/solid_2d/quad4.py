@@ -42,6 +42,8 @@ class Quad4(_PlaneSolidLoads, Element):
     -----
     Integración reducida ("1×1") es propensa a hourglassing.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 3
     N_INTEGRATION_POINTS = 4   # default Gauss 2×2; el constructor lo sobreescribe a nivel de instancia si se pasa otra cuadratura.

@@ -13,6 +13,8 @@ class Interface2D4(InterfaceElement):
     1 y 3 frente a 2 (orden de COH2D4; antihorario si B está del lado de
     ``n = e_z × s``)."""
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy"]
     JUMP_DIM = 2
     FACE_CELL = "line"
@@ -30,6 +32,8 @@ class Interface2D6(InterfaceElement):
     B = (3, 4, 6), con 4 frente a 1, 3 frente a 2 y 6 frente a 5; 5 y 6 son
     los intermedios. Es el orden de la celda VTK 30 (``quad6``)."""
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy"]
     JUMP_DIM = 2
     FACE_CELL = "line3"

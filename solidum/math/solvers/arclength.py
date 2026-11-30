@@ -94,6 +94,7 @@ import numpy as np
 from solidum.constants import (
     ARCLENGTH_DEFAULT_INITIAL_DLAMBDA,
     ARCLENGTH_MIN_DL_FACTOR,
+    SMALL_STRAIN_LIMIT_DEFAULT,
     ZERO_TOL,
 )
 from solidum.math.convergence import ConvergenceCriterion, roundoff_scale
@@ -181,6 +182,9 @@ class _ArcProblem:
     paso con llegada exacta (``ArcLengthSolver._land``). Lo mismo si
     ``overshoot_check(U)`` es verdadero (el paso cruzó ``control_target``).
     """
+
+    #: λ es incógnita del paso (monitor de estabilidad, ADR 0045).
+    PATH_FOLLOWING = True
 
     def __init__(self, assembler, U_current, lambda_curr, F_ext_ref, free_dofs,
                  *, mode: str, dl: float, max_lambda: float | None = None,
@@ -280,9 +284,36 @@ class _ArcProblem:
         # recalcula desde el estado consolidado); el solver aterriza.
         if self._overshoots(x):
             self.overshoot = True
-            return
+            return False
         # Estado trial del ensamblaje en U_iter: coherente con lo guardado.
         self.assembler.commit_all_states()
+        return True
+
+    # --- monitor de estabilidad (ADR 0045) ---------------------------------
+
+    def reduced_tangent(self, x, state):
+        # La tangente reducida no depende del lado derecho ni de g (ADR 0004).
+        return self.assembler.reduce(
+            state[0], np.zeros_like(state[1]), U_current=x[0], load_factor=x[1],
+            g_start=self.g_start)[0]
+
+    def load_factor_of(self, x):
+        return float(x[1])
+
+    def displacements_of(self, x):
+        return x[0]
+
+    def path_direction(self, x, state, solve):
+        """Signo de dλ/ds en el paso aceptado: la tangente del camino es
+        ``±(K⁻¹·F_ref, 1)``, orientada para seguir el incremento ``ΔU`` del
+        paso. Tras un punto límite ``K⁻¹·F_ref`` se opone al avance y λ baja a
+        lo largo del camino, aunque el paso que lo saltó tenga Δλ > 0; en una
+        bifurcación el modo crítico es ortogonal a la carga y el sentido no
+        cambia (ADR 0045)."""
+        K_t_red, F_t_red, T_t, g_t = self.assembler.reduce(
+            state[0], self.F_ext_ref.copy(), g_start=self.g_start)
+        du_t = self.assembler.expand(solve(K_t_red, F_t_red), T_t, g_t)
+        return float(np.dot(du_t, x[2]))
 
     # --- restricción --------------------------------------------------------
 
@@ -398,9 +429,19 @@ class ArcLengthSolver:
                  dl_grow_factor=1.5, dl_max_factor=5.0, dl_shrink_factor=0.6,
                  dl_grow_iter_threshold=4, dl_shrink_iter_threshold=8,
                  linear_algebra: str = "auto", *, initial_dlambda: float | None = None,
-                 control=None, control_target: float | None = None):
+                 control=None, control_target: float | None = None,
+                 small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT):
+        from solidum.math.solvers.stability import validate_small_strain_limit
         self.assembler = assembler
         name = type(self).__name__
+        # Umbral del rango de pequeñas deformaciones (ADR 0045; decisión del
+        # usuario del 2026-11-29: 1 %).
+        self.small_strain_limit = validate_small_strain_limit(small_strain_limit, name)
+        # Estabilidad y rango por paso (ADR 0045): los deja el monitor al
+        # cerrar ``solve``; ``current_step`` es el paso que citan sus avisos.
+        self.stability = None
+        self.stability_monitor = None
+        self.current_step: int | None = None
         # Magnitud vigilada y objetivo (ADR 0025). ``_c_raw`` es el vector de
         # la magnitud tal como se declaró; ``_c``, el mismo orientado hacia el
         # objetivo (``_direction`` = ±1). Se construyen al resolver, sobre la
@@ -715,6 +756,15 @@ class ArcLengthSolver:
         (aquí, sin cambio: el cruce se resuelve con ``_land``)."""
         return dl
 
+    def stability_note(self) -> str:
+        """Texto de la línea ``INFO`` del paso con el número de autovalores
+        negativos de la tangente aceptada (ADR 0045; decisión del usuario del
+        2026-11-29): `` | autovalores negativos de K_T: n`` (o
+        «indeterminado»); vacío si no se evalúa. Lo usan también las variantes
+        que escriben su propia línea."""
+        monitor = self.stability_monitor
+        return getattr(monitor, "last_note", "") if monitor is not None else ""
+
     def _step_summary(self, U: np.ndarray) -> str:
         """Texto extra de la línea ``INFO`` del paso: la magnitud vigilada."""
         if self._c_raw is None:
@@ -858,6 +908,7 @@ class ArcLengthSolver:
         while (lambda_curr < self.max_lambda and step < self.max_steps
                and not self._target_reached(U_current)):
             step += 1
+            self.current_step = step
 
             # Gancho de inicio de paso (ADR 0020, P5). Evaluado con el estado
             # convergido del paso anterior para evitar chattering.
@@ -923,6 +974,7 @@ class ArcLengthSolver:
                 _log.info(
                     f"[PASO {step}] λ = {lambda_curr:.4f} | dl = {dl_step:.3e} | "
                     f"{res.n_solves} iter{revision_note(step_revisions)}{self._step_summary(U_current)}"
+                    f"{self.stability_note()}"
                     + (f" | llegada exacta a {self._landed_on}" if landed else "")
                 )
                 # Auto-ajuste de longitud de arco

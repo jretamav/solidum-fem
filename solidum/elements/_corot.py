@@ -15,6 +15,13 @@ class CorotAxialMixin:
     nodales sobre el eje corriente (``_axis_direction`` y
     ``_current_geometry`` de la clase, con la longitud corriente primero)."""
 
+    def _axial_strain(self, U_global) -> float:
+        """``ε = (l − L0)/L0`` en ``U_global``, sólo cinemática (ADR 0045):
+        el alargamiento de ``_current_geometry`` (el último valor, con la
+        longitud corriente primero) sobre la longitud sin esfuerzo."""
+        u_e = self.get_local_displacements(U_global)
+        return float(self._current_geometry(u_e)[-1]) / float(self.L0)
+
     def _chord_rate(self, U_global, dU) -> np.ndarray:
         """``Δe = (I − e·eᵀ)·Δd / l``: el cambio del versor del eje en la
         configuración ``U_global`` en la dirección ``dU``."""

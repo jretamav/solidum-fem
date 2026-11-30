@@ -397,6 +397,25 @@ Medio. El bloque toca el álgebra de las cargas (ADR 0027), el ensamblador, el l
 - **Una revisión del diff encontró tres más en el código nuevo**: una carga que perdía sus equivalentes con `np.asarray` daba un diagrama sin la carga; el VTK de una etapa estática seguida de un dinámico seguía sin descontarla; la caché de la fusión no soltaba sus entradas. Cada uno quedó con una prueba que falla con el error (comprobado con mutaciones).
 - **Un archivo que la salida escribe sólo a petición puede quedar de otra corrida**: el archivo de cargas sólo se reescribe con la figura `mesh`, así que la figura lo descarta si es anterior al VTK final. La misma revisión encontró que una etapa final en el tiempo dejaba el archivo vacío (no recibe su carga) y que una referencia sin filas rompía el diagrama; las tres, con su prueba.
 
+## Fase 20 — Estabilidad del equilibrio aceptado
+
+**Estado**: implementado (ADR 0045, 29 de noviembre de 2026), verificado por el teórico y revisado por el arquitecto antes del commit.
+
+- **Inercia de la tangente aceptada** en todo análisis estático no lineal con tangente simétrica y consistente, con una factorización aparte de la del Newton (`LDLTSolver`, Pardiso o SuperLU) y el conteo comprobado o nada. Salda la deuda #7.
+- **Avisos por transiciones**: equilibrio inestable con control de carga o de desplazamiento; en el arco, bifurcación (el conteo cambia sin que λ cambie de sentido, con el sentido tomado de la tangente del camino) o dos o más autovalores negativos; «indeterminado» sólo cuando el signo es redondeo.
+- **Rango de pequeñas deformaciones** de barras, cables y marco corrotacionales, y aviso de malla del marco.
+- **Un monitor en el corrector** que heredan todos los solvers estáticos y los módulos de usuario, con historial en `SolveResult.stability`.
+
+```callout Riesgo de arquitectura
+Medio. Toca la capa algebraica, el corrector compartido y el contrato de los elementos (29 clases declaran sus medidas). Los resultados no cambian (prueba bit a bit y espía de ensamblajes); lo cubren barridos de solvers y de elementos, matrices adversarias para el conteo y los valores analíticos del arco de von Mises y de la columna de Euler.
+```
+
+### Lecciones de la fase 20
+
+- **La salvaguarda propuesta dejaba pasar conteos falsos**: el error hacia atrás escalado por la diagonal se vuelve arbitrariamente pequeño con diagonales diminutas. Sólo se vio con un generador de matrices adversarias; con matrices estructurales nunca falló.
+- **Un umbral físico puede medir otra cosa**: el cociente pivote/diagonal de una viga baja como 1/n³ con la malla, y el primer umbral de la segunda etapa (n·ε) crecía con el modelo. Las dos verificaciones del teórico los encontraron midiendo mallas finas y unidades distintas, no con los casos de las pruebas.
+- **Un registro que afirma lo que no calculó** (la línea del arco que seguía diciendo «0» tras dejar de evaluar) es tan grave como un número falso: el arquitecto lo encontró simulando un fallo de memoria a mitad del trazado.
+
 ## Mantenimiento de este capítulo
 
 Cada vez que se cierre la implementación de una fase y se acepte su ADR de apertura, esta sección se actualiza:

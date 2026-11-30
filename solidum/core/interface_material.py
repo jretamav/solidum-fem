@@ -119,6 +119,13 @@ class InterfaceMaterial(ABC):
             raise TypeError(
                 f"{cls.__name__}.GEOMETRY = {geometry!r}: debe ser uno de {GEOMETRIES}.")
 
+    @property
+    def has_consistent_tangent(self) -> bool:
+        """``True`` si la tangente que devuelve ``compute_traction`` es la
+        derivada consistente de la tracción respecto del salto (ADR 0045; ver
+        ``Material.has_consistent_tangent``). Por omisión, ``True``."""
+        return True
+
     def accepts(self, geometry: str, n_components: int) -> bool:
         """``True`` si la ley sirve a una interfaz de esa geometría con ese
         número de componentes."""

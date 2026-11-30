@@ -12,6 +12,8 @@ class Interface3D6(InterfaceElement):
     """Interfaz 3D de 6 nodos: cara A = (1, 2, 3), cara B = (4, 5, 6) con 4
     frente a 1, 5 frente a 2 y 6 frente a 3 (orden de COH3D6)."""
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy", "uz"]
     JUMP_DIM = 3
     FACE_CELL = "tri"
@@ -27,6 +29,8 @@ class Interface3D8(InterfaceElement):
     """Interfaz 3D de 8 nodos: cara A = (1, 2, 3, 4), cara B = (5, 6, 7, 8)
     con 5 frente a 1, etc. (orden de COH3D8)."""
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy", "uz"]
     JUMP_DIM = 3
     FACE_CELL = "quad"

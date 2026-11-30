@@ -44,9 +44,27 @@ solver:
     rtol_disp: 1.0e-5
 ```
 
-**Parámetros**: `convergence` (bloque con `rtol_force`, `rtol_disp`, `atol_force_factor`, `atol_disp_factor`, `roundoff_factor`, `roundoff_anchor_factor`; ver ADR 0007), `max_iter`, `num_steps`, `adaptive`, `min_delta_lambda`, `linear_algebra`, `freeze_tangent_after_iter`.
+**Parámetros**: `convergence` (bloque con `rtol_force`, `rtol_disp`, `atol_force_factor`, `atol_disp_factor`, `roundoff_factor`, `roundoff_anchor_factor`; ver ADR 0007), `max_iter`, `num_steps`, `adaptive`, `min_delta_lambda`, `linear_algebra`, `freeze_tangent_after_iter`, `small_strain_limit`.
 
 **Limitación**: no puede atravesar puntos límite (snap-through) ni recorrer ramas con derivada negativa de la curva carga-desplazamiento. Para esos casos → `ArcLengthSolver`.
+
+### Estabilidad del equilibrio aceptado y rango de pequeñas deformaciones (ADR 0045)
+
+Que el Newton converja no garantiza que el equilibrio sea el físico: una columna perfecta cargada por encima de su carga de pandeo sigue recta, y una armadura con un mecanismo puede converger a un punto de silla. En cada paso confirmado de un análisis estático no lineal (`NonlinearSolver`, la familia del arco y los solvers de los módulos de usuario) Solidum comprueba dos cosas:
+
+- **Estabilidad**: cuenta los autovalores negativos de la tangente reducida aceptada. Definida positiva ⇒ estable; con algún autovalor negativo ⇒ inestable, con la carga muerta al λ del paso (o con los desplazamientos impuestos fijos, si los hay). Se evalúa cuando la tangente es **simétrica y consistente**: con daño de Rankine o Mazars (no simétrica), IMPL-EX (tangente secante) o contacto con fricción, una línea INFO al empezar dice que no se evalúa y por qué.
+- **Rango de pequeñas deformaciones** de los elementos corrotacionales, que declaran `|ε| ≲ 1 %`: |ε| en las barras, sólo el alargamiento en los cables (uno flojo puede acortarse cualquier cantidad con N = 0), y en el marco la deformación de la fibra extrema, con las fibras de su sección o, con sólo A e I, con la cota inferior $\sqrt{\varepsilon_0^2 + (\kappa\sqrt{I/A})^2}$, que no pasa del valor real en ninguna sección (llega tarde, nunca en falso). El marco tiene además un aviso de malla: el acortamiento por flexión que desprecia equivale a una deformación axial espuria $\bar\theta^2/6$; con el umbral de 1 %, si el giro de las secciones respecto de la cuerda pasa de 14°, hay que refinar la malla.
+
+El umbral es `small_strain_limit` (una deformación; por omisión 0.01):
+
+```yaml
+solver:
+  type: NonlinearSolver
+  num_steps: 20
+  small_strain_limit: 0.02   # opcional; sin esta línea, 0.01
+```
+
+Los avisos salen cuando la situación aparece o cambia, no en cada paso: *el equilibrio aceptado es inestable (K_T tiene N autovalor(es) negativo(s))*, con sus causas posibles; *un autovalor de K_T es prácticamente nulo* (punto crítico o tangente singular); *N elemento(s) pasan del rango de pequeñas deformaciones*; *el giro de las secciones respecto de la cuerda es grande: refine la malla*. Al final, una línea INFO resume el análisis (*Estabilidad: equilibrio inestable en 12 de 40 pasos aceptados…*). El historial por paso queda en `SolveResult.stability` (`negative_eigenvalues`, `indeterminate`, `strain_ratio`, `worst_element`, `unstable_steps`, `first_unstable`). La comprobación no cambia el Newton ni sus resultados.
 
 ## `ArcLengthSolver` — longitud de arco cilíndrico (Crisfield)
 
@@ -98,6 +116,8 @@ solver:
 En el arco, `control` sólo mide: la restricción del paso sigue siendo la longitud de arco, así que el trazado pasa puntos límite. El paso que cruza el objetivo se repite con llegada exacta: el último punto tiene exactamente el valor pedido. Si `max_lambda` llega antes, se detiene ahí.
 
 `lambda_final`, `steps_done`, `n_bisections` y `U_final` dicen hasta dónde llegó (último paso convergido), también tras una excepción, y `solve()` los reinicia al empezar. `solidum.run` copia el motivo en `SolveResult.termination`. `NonlinearSolver` deja los mismos atributos (`"max_lambda"` al completar la carga, `"diverged"` antes de lanzar).
+
+**Estabilidad en el arco** (ADR 0045; ver «Estabilidad del equilibrio aceptado» en `NonlinearSolver`): tras un punto límite la tangente tiene un autovalor negativo en toda la rama descendente, y eso es lo esperado: el arco recorre a propósito equilibrios que con la carga fija serían inestables. Por eso el número de autovalores negativos va en la línea INFO de cada paso (`| autovalores negativos de K_T: 1`) sin aviso, y sólo hay aviso en dos casos: si el conteo cambia **sin que λ cambie de sentido** a lo largo del camino, la trayectoria cruzó un punto de bifurcación y la rama seguida puede no ser la física (una imperfección permite seguir la rama postcrítica); y si llega a 2 o más, la trayectoria pasó por más de un punto crítico. El sentido de λ se toma de la tangente del camino en el paso aceptado, no de la diferencia entre dos pasos: un paso que salta el pico puede tener Δλ > 0 ya en la rama descendente.
 
 **Referencia**: Crisfield, "A fast incremental/iterative solution procedure that handles snap-through" (*Computers & Structures*, 1981).
 

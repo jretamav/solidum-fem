@@ -127,7 +127,7 @@ Memoria pico (Pardiso: `iparm` 15–17 de la MKL; iterativo: `K` más el pico de
 - **No implementa Newton inexacto** (tolerancia ligada al residuo, Eisenstat–Walker). Ahorraría iteraciones de Krylov lejos de la solución, pero cambia la sucesión de iterados: es una decisión de formulación del usuario, no de implementación.
 - **No resuelve iterativamente las no simétricas.** GMRES/BiCGSTAB con un precondicionador adecuado es la extensión natural si aparece un caso real grande con plasticidad no asociada.
 - **No usa agregación por bloques** (los DOF de un nodo agregados juntos, formato BSR). Con apoyos, el sistema reducido pierde la estructura por bloques y la agregación por incógnita ya da 10-15 iteraciones; queda como mejora si un caso lo pide.
-- **No da inercia**: `n_negative_pivots` es `None`. La deuda #7 sigue abierta.
+- **No da inercia**: `n_negative_pivots` es `None`. La deuda #7 sigue abierta. *Actualización ([ADR 0045](0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md), 2026-11-29)*: el atributo es `n_negative_eigenvalues`, `None` aquí; con el backend iterativo el monitor de estabilidad declara la inercia «no evaluada» en vez de factorizar (la memoria debe seguir proporcional al modelo).
 
 ## Alternativas descartadas
 

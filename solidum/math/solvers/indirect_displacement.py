@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
 from solidum.math.convergence import ConvergenceCriterion
 from solidum.math.solvers._shared import _log
 from solidum.math.solvers.arclength import _INSENSITIVE_RTOL, ArcLengthSolver, _ArcProblem
@@ -98,7 +99,8 @@ class IndirectDisplacementSolver(ArcLengthSolver):
                  dl_shrink_factor=0.6, dl_grow_iter_threshold=4,
                  dl_shrink_iter_threshold=8, linear_algebra: str = "auto", *,
                  control, initial_dlambda: float | None = None,
-                 control_target: float | None = None):
+                 control_target: float | None = None,
+                 small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT):
         super().__init__(
             assembler, convergence=convergence, max_iter=max_iter,
             max_lambda=max_lambda, initial_dl=initial_dl, max_steps=max_steps,
@@ -108,6 +110,7 @@ class IndirectDisplacementSolver(ArcLengthSolver):
             dl_shrink_iter_threshold=dl_shrink_iter_threshold,
             linear_algebra=linear_algebra, initial_dlambda=initial_dlambda,
             control=control, control_target=control_target,
+            small_strain_limit=small_strain_limit,
         )
 
     def _limit_step(self, dl: float, U) -> float:

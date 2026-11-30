@@ -691,6 +691,61 @@ class StagedResult:
 
 
 @dataclass(frozen=True)
+class StabilityHistory:
+    """Estabilidad del equilibrio y rango de pequeñas deformaciones de cada
+    paso confirmado de un análisis estático no lineal (ADR 0045).
+
+    Attributes
+    ----------
+    load_factors
+        Factor de carga λ de cada paso confirmado, en orden.
+    negative_eigenvalues
+        Número de autovalores negativos de la tangente reducida aceptada
+        ``Tᵀ·K_T·T`` en cada paso: 0 ⇒ estable; > 0 ⇒ inestable (con la carga
+        muerta al λ del paso, o con los desplazamientos impuestos fijos).
+        ``None`` si no se evaluó, si el conteo no se pudo comprobar o si es
+        indeterminado.
+    indeterminate
+        ``True`` en los pasos con un pivote casi nulo
+        (``|d_i|/|K_ii| < SUSPECT_PIVOT_RTOL``): punto crítico o tangente
+        singular, sin decisión sobre la estabilidad.
+    strain_ratio
+        La mayor medida de rango de pequeñas deformaciones del paso entre el
+        umbral ``small_strain_limit`` (> 1: fuera de rango); 0 si ningún
+        elemento la vigila.
+    worst_element
+        Id del elemento con esa medida (``None`` si ninguno).
+    evaluated
+        ``True`` si se contó la inercia (tangente simétrica y consistente y
+        resolvedor directo).
+    not_evaluated_reason
+        La causa si no se contó.
+    small_strain_limit
+        El umbral usado.
+    """
+
+    load_factors: tuple = ()
+    negative_eigenvalues: tuple = ()
+    indeterminate: tuple = ()
+    strain_ratio: tuple = ()
+    worst_element: tuple = ()
+    evaluated: bool = False
+    not_evaluated_reason: str | None = None
+    small_strain_limit: float = 0.0
+
+    @property
+    def unstable_steps(self) -> tuple:
+        """Índices (desde 0) de los pasos con algún autovalor negativo."""
+        return tuple(i for i, n in enumerate(self.negative_eigenvalues) if n)
+
+    @property
+    def first_unstable(self) -> float | None:
+        """λ del primer paso inestable, o ``None``."""
+        steps = self.unstable_steps
+        return self.load_factors[steps[0]] if steps else None
+
+
+@dataclass(frozen=True)
 class SolveResult:
     """Resultado agregado de una solución. Inmutable (shallow); calculado
     eager al final de ``solver.solve``.
@@ -757,6 +812,10 @@ class SolveResult:
         por encima de ``1e12`` el solver avisa. Lo da el ``LinearSolver``
         (estática lineal y conducción estacionaria) con un backend directo y
         ``K`` simétrica; ``None`` en el resto.
+    stability
+        Estabilidad del equilibrio aceptado y rango de pequeñas deformaciones
+        de cada paso confirmado (:class:`StabilityHistory`, ADR 0045). ``None``
+        si el análisis no los vigiló.
     termination
         Motivo de la parada de un solver incremental (ADR 0025):
         ``"max_lambda"``, ``"control_target"`` o ``"max_steps"`` (un fracaso
@@ -810,6 +869,10 @@ class SolveResult:
     # ADR 0031): lo usan los diagramas, que son la linealización de la
     # estática del tramo (ADR 0044 §2). ``None`` fuera de una perturbación.
     perturbation_base: "SolveResult | None" = field(default=None, repr=False)
+    # Estabilidad y rango de pequeñas deformaciones por paso (ADR 0045);
+    # ``None`` si el análisis no los vigiló (lineal, perturbación, o ningún
+    # elemento con medida de rango y la inercia fuera de alcance).
+    stability: StabilityHistory | None = None
     # Versión del registro de cargas equivalentes del ensamblador con que se
     # construyó el resultado (ADR 0026): una etapa siguiente la compara para
     # saber si las cargas registradas son suyas o de esta etapa.
@@ -1035,6 +1098,7 @@ def build_solve_result(
     element_forces: dict | None = None,
     perturbation: bool = False,
     perturbation_base: SolveResult | None = None,
+    stability: StabilityHistory | None = None,
 ) -> SolveResult:
     """Post-procesa una solución ``U`` para construir un ``SolveResult`` completo.
 
@@ -1168,5 +1232,6 @@ def build_solve_result(
         line_load_samples=line_load_samples,
         perturbation=bool(perturbation),
         perturbation_base=perturbation_base,
+        stability=stability,
         _equivalent_loads_version=getattr(assembler, "equivalent_loads_version", None),
     )

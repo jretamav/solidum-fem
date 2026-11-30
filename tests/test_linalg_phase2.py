@@ -3,10 +3,11 @@
 Cubre:
 1. ``LUSolver.factorize`` retorna un objeto reutilizable equivalente a solve repetido.
 2. ``CholeskySolver.factorize`` ídem (si scikit-sparse está disponible).
-3. ``CholeskyFactorized.n_negative_pivots == 0`` por construcción.
-4. ``LUFactorized.n_negative_pivots is None`` (no expone Sturm).
-5. ``LDLTSolver`` está registrado pero el despachador degrada a LU con warning.
-6. Override ``linear_algebra: ldlt`` desde YAML degrada a LU con warning.
+3. ``CholeskyFactorized.n_negative_eigenvalues == 0`` por construcción.
+4. ``LUFactorized.n_negative_eigenvalues is None`` (no expone la inercia).
+5. ``LDLTSolver`` está registrado; el Newton con ``linear_algebra: ldlt`` se
+   resuelve con LU y un aviso (ADR 0045: la inercia la cuenta el monitor).
+6. Override ``linear_algebra: ldlt`` desde YAML: lo mismo.
 7. Newton modificado en ``NonlinearSolver`` produce el mismo resultado físico.
 """
 import os
@@ -53,7 +54,7 @@ class TestLUFactorized(unittest.TestCase):
         # SuperLU usa pivoteo parcial por filas: no preserva la inercia.
         K = _build_spd_matrix(n=10)
         factor = LUSolver().factorize(K)
-        self.assertIsNone(factor.n_negative_pivots)
+        self.assertIsNone(factor.n_negative_eigenvalues)
 
 
 @unittest.skipUnless(_HAS_CHOLESKY, "scikit-sparse no instalado; omitiendo Cholesky")
@@ -75,16 +76,17 @@ class TestCholeskyFactorized(unittest.TestCase):
         from solidum.math.linalg import CholeskySolver  # type: ignore[attr-defined]
         K = _build_spd_matrix(n=10)
         factor = CholeskySolver().factorize(K)
-        self.assertEqual(factor.n_negative_pivots, 0)
+        self.assertEqual(factor.n_negative_eigenvalues, 0)
 
 
-class TestLDLTPlaceholder(unittest.TestCase):
-    """LDLᵀ está registrado pero degrada a LU con warning (fase 2)."""
+class TestLDLTOverride(unittest.TestCase):
+    """``linear_algebra: ldlt`` no cambia el Newton (ADR 0045): se resuelve
+    con LU, con un aviso que dice que la inercia ya se cuenta sola."""
 
     def setUp(self):
         # Reset del flag de warning una-vez para que se vuelva a emitir.
-        from solidum.math.linalg.ldlt import LDLTSolver
-        LDLTSolver._warning_emitted = False
+        from solidum.math.linalg import dispatcher
+        dispatcher._ldlt_override_warned = False
 
     def test_override_ldlt_emits_warning_and_returns_lu(self):
         props = StiffnessProperties(is_symmetric=True, is_positive_definite=False, size=20)
@@ -92,8 +94,9 @@ class TestLDLTPlaceholder(unittest.TestCase):
             warnings.simplefilter("always")
             solver = select_solver(props, override="ldlt")
         self.assertEqual(solver.name, "lu")
-        self.assertTrue(any("LDLTSolver" in str(w.message) for w in caught),
-                        f"Esperaba warning sobre LDLTSolver, recibí: {[str(w.message) for w in caught]}")
+        self.assertTrue(any("ADR 0045" in str(w.message) and "LU" in str(w.message)
+                            for w in caught),
+                        f"Esperaba el aviso del ADR 0045, recibí: {[str(w.message) for w in caught]}")
 
     def test_ldlt_in_registry(self):
         from solidum.math.linalg.dispatcher import _REGISTRY

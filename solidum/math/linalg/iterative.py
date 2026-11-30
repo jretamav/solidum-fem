@@ -230,7 +230,7 @@ class _EmptyIterative:
     """Sistema ``0×0`` (todos los DOF prescritos): vector vacío. Sin
     incógnitas no hay mecanismo posible: ``n_small_pivots = 0``."""
 
-    n_negative_pivots: int | None = None
+    n_negative_eigenvalues: int | None = 0
     n_small_pivots: int | None = 0
 
     def solve(self, b: np.ndarray) -> np.ndarray:
@@ -246,13 +246,13 @@ class IterativeFactorized:
     converger, intenta MINRES antes de rendirse: sobre una matriz indefinida
     CG puede estancarse sin llegar a exhibir ``pᵀKp ≤ 0``.
 
-    ``n_negative_pivots`` es ``None``: un método de Krylov no da la inercia.
+    ``n_negative_eigenvalues`` es ``None``: un método de Krylov no da la inercia.
     ``n_small_pivots`` también: no factoriza, así que no tiene pivotes que
     inspeccionar, y la red de seguridad del ADR 0019 lo dice en vez de leer
     un cero (``model_checks.warn_if_pivots_unavailable``).
     """
 
-    n_negative_pivots: int | None = None
+    n_negative_eigenvalues: int | None = None
     n_small_pivots: int | None = None
 
     def __init__(self, K: sp.csr_matrix, apply_M, preconditioner: str,

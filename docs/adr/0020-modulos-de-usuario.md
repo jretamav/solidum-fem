@@ -155,3 +155,11 @@ El servicio a nivel de modelo para el seguimiento (arriba, «Queda fuera») sigu
 | # | Pieza | Casos reales que la justifican |
 |---|---|---|
 | P10 | **El elemento conoce su dominio**: `Element.domain` ([ADR 0042](0042-elemento-conoce-su-dominio-y-contorno-libre.md)), referencia débil que ponen sólo `Domain.add_element` y `Domain.replace_element` (un solo camino de mutación, vigilado por una prueba sintáctica); `None` si el dominio ya no existe o el elemento ya no es el suyo con ese id. No se serializa: `Domain.__setstate__` vuelve a enlazar tras `pickle` o `deepcopy`. Va con `solidum.mesh.free_boundary` (contorno libre, filtrado por grados de libertad) y `Domain.topology_version` (huella para cachés derivados de los elementos) | El seguimiento de grieta, que hace salir la grieta por el borde libre del dominio entero (decisión del usuario del 2026-11-19); segundo previsto: el contacto (superficies libres) |
+
+## Actualización (2026-11-29): obligaciones del [ADR 0045](0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md)
+
+Un módulo de usuario las cumple como el programa principal, con el contrato público:
+
+- todo elemento que registre declara `SMALL_STRAIN_MEASURES` en su cuerpo (`()` si no vigila un rango; lo exige el barrido de elementos, que carga los módulos disponibles);
+- un material con tangente no consistente (secante, elástica inicial) declara `has_consistent_tangent = False`; IMPL-EX ya lo hace por `uses_pseudo_time`;
+- un solver estático con su propio problema de Newton le da `reduced_tangent`, `load_factor_of`, `displacements_of` y, si λ es incógnita, `PATH_FOLLOWING = True` y `path_direction` (el corrector lo valida al empezar el paso). El arco por disipación (`dissipation_control`) los hereda de `ArcProblem` y sólo añade la nota del conteo a su línea INFO (`stability_note()`) y el parámetro `small_strain_limit`.

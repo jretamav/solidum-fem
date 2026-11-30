@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
 from solidum.constants import ARCLENGTH_MIN_DL_FACTOR, ZERO_TOL
 from solidum.logging import get_logger
 from solidum.math.convergence import ConvergenceCriterion
@@ -215,7 +216,8 @@ class DissipationArcLengthSolver(ArcLengthSolver):
                  tau_shrink_factor: float = 0.6,
                  tau_grow_iter_threshold: int = 4,
                  tau_shrink_iter_threshold: int = 8,
-                 dissipation_threshold: float = 1.0e-12):
+                 dissipation_threshold: float = 1.0e-12,
+                 small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT):
         super().__init__(
             assembler, convergence=convergence, max_iter=max_iter,
             max_lambda=max_lambda, initial_dl=initial_dl, max_steps=max_steps,
@@ -225,6 +227,7 @@ class DissipationArcLengthSolver(ArcLengthSolver):
             dl_shrink_iter_threshold=dl_shrink_iter_threshold,
             linear_algebra=linear_algebra,
             initial_dlambda=initial_dlambda,
+            small_strain_limit=small_strain_limit,
         )
         if initial_tau <= 0.0:
             raise ValueError(
@@ -330,6 +333,7 @@ class DissipationArcLengthSolver(ArcLengthSolver):
 
         while lambda_curr < self.max_lambda and step < self.max_steps:
             step += 1
+            self.current_step = step
 
             # Gancho de inicio de paso (ADR 0020, P5). Evaluado con el estado
             # convergido del paso anterior, como en ArcLengthSolver.solve.
@@ -468,8 +472,8 @@ class DissipationArcLengthSolver(ArcLengthSolver):
                 if landed.converged:
                     U_current, lambda_curr, delta_U_step = landed.x
                     _log.info(f"[PASO {step}] λ = {lambda_curr:.4f} | modo = "
-                              f"{mode_predictor}{revision_note(step_revisions)} | "
-                              f"llegada exacta a max_lambda")
+                              f"{mode_predictor}{revision_note(step_revisions)}"
+                              f"{self.stability_note()} | llegada exacta a max_lambda")
                     steps_done += 1
                     if step_callback is not None:
                         step_callback(step, U_current, lambda_curr)
@@ -488,6 +492,7 @@ class DissipationArcLengthSolver(ArcLengthSolver):
                 _log.info(
                     f"[PASO {step}] λ = {lambda_iter:.4f} | modo = {mode_predictor} | "
                     f"{res.n_solves} iter{revision_note(step_revisions)} | ΔE_d = {dE_d:.4e}"
+                    f"{self.stability_note()}"
                 )
 
                 # Tangente de carga del paso siguiente: la del ensamblaje en el

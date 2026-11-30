@@ -34,13 +34,13 @@ class LUFactorized:
     Permite ``solve(b)`` repetido sin refactorizar — base para Newton
     modificado y reuso entre pasos en dinámica implícita.
 
-    El conteo de pivotes negativos no se expone (``None``): SuperLU usa
+    El número de autovalores negativos no se expone (``None``): SuperLU usa
     pivoteo parcial por filas que **no preserva la inercia** de la matriz,
     por lo que extraer ``sign(diag(U))`` no equivale al número de
-    autovalores negativos. Para Sturm sequence verdadero ver ``LDLTSolver``.
+    autovalores negativos. Para la inercia ver ``LDLTSolver`` (ADR 0045).
     """
 
-    n_negative_pivots: int | None = None
+    n_negative_eigenvalues: int | None = None
 
     def __init__(self, lu: spla.SuperLU, diag: np.ndarray | None = None):
         self._lu = lu

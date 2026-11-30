@@ -178,9 +178,24 @@ class NewtonProblem(Protocol):
         """``(x + α·dx, ‖incremento‖)``: el iterado avanzado y la norma del
         incremento que entra al criterio en desplazamiento."""
 
-    def on_converged(self, x, state) -> None:
+    def on_converged(self, x, state) -> bool | None:
         """Se llama con el iterado convergido y el estado de su ensamblaje
-        (típicamente: comitear)."""
+        (típicamente: comitear). Devuelve ``False`` si **no** confirma el paso
+        (el del arco que rebasa ``max_lambda`` y se repetirá con llegada
+        exacta); ``None`` o ``True``, confirmado. Sólo tras un paso confirmado
+        se llama al observador del corrector (ADR 0045)."""
+
+    # Para el monitor de estabilidad (ADR 0045; lo exige el observador, no
+    # el bucle):
+    # PATH_FOLLOWING: bool — True si λ es incógnita (familia del arco).
+    # def reduced_tangent(self, x, state):
+    #     """``Tᵀ·K·T`` del ensamblaje ``state`` del iterado ``x``."""
+    # def load_factor_of(self, x) -> float: ...
+    # def displacements_of(self, x) -> np.ndarray: ...
+    # def path_direction(self, x, state, solve) -> float:
+    #     """Sólo con PATH_FOLLOWING: signo de dλ/ds en ``x`` (> 0 si λ crece
+    #     a lo largo del camino recorrido), con la tangente ``K⁻¹·F_ref``
+    #     resuelta con ``solve(A, b)``."""
 
     # Opcional (ADR 0041):
     # def revise(self, x) -> bool:
@@ -363,6 +378,11 @@ class NewtonCorrector:
         self._chain_ok = True
         self._max_linear_residual = 0.0
         self._factor_inspector: Callable[[Any], None] | None = None
+        # Observador del paso confirmado (ADR 0045): ``observer(problem, x,
+        # state)`` tras un ``on_converged`` que confirmó. Lo instala y lo quita
+        # :func:`releases_corrector` en los solvers estáticos; ``None`` en el
+        # resto. Su factorización es aparte de la del Newton.
+        self.accepted_step_observer: Callable[[Any, Any, Any], None] | None = None
 
     # ------------------------------------------------------------------
     # Backend algebraico
@@ -603,6 +623,11 @@ class NewtonCorrector:
         ``MAX_STEP_REVISIONS`` (entonces el intento fracasa).
         """
         _check_protocol(problem)
+        # Lo que el observador del paso confirmado pide al problema (ADR
+        # 0045), validado antes de ensamblar y no tras confirmar el paso.
+        check = getattr(self.accepted_step_observer, "check_problem", None)
+        if check is not None:
+            check(problem)
         x = x0
         state = problem.assemble(x)
         result = CorrectorResult(converged=False, x=x, state=state, n_solves=0)
@@ -700,7 +725,9 @@ class NewtonCorrector:
                     anchor = None
                     iteration = 0
                     continue
-                problem.on_converged(x, state)
+                accepted = problem.on_converged(x, state)
+                if accepted is not False and self.accepted_step_observer is not None:
+                    self.accepted_step_observer(problem, x, state)
                 result.converged = True
                 if result.n_revisions:
                     _log.debug(f"  Paso repetido {result.n_revisions} vez/veces: el campo "
@@ -800,18 +827,43 @@ def releases_corrector(solve):
     quedado abierto (ADR 0034, ADR 0041): un trazado que acaba tras un intento
     fallido (``max_steps`` agotado después de una bisección, predictor
     singular en el último paso) no deja un intento abierto que el commit de
-    posproceso de ``solidum.run`` tomaría por un paso sin confirmar."""
+    posproceso de ``solidum.run`` tomaría por un paso sin confirmar.
+
+    En los solvers estáticos con rigidez actualizada instala al empezar el
+    monitor de estabilidad (ADR 0045, :mod:`solidum.math.solvers.stability`)
+    y lo cierra al terminar, también tras una excepción: el resumen va al
+    registro y el historial a ``solver.stability``."""
     @functools.wraps(solve)
     def wrapper(self, *args, **kwargs):
+        from solidum.math.solvers.stability import (
+            finish_stability_monitor,
+            install_stability_monitor,
+        )
         _release_correctors(self)
+        # Monitor de estabilidad y de rango de pequeñas deformaciones (ADR
+        # 0045): en todo solver estático con rigidez actualizada, también en
+        # las variantes y en los módulos de usuario, sin una línea propia.
+        install_stability_monitor(self)
+        failed = False
         try:
             return solve(self, *args, **kwargs)
+        except BaseException:
+            failed = True
+            raise
         finally:
             _release_correctors(self)
             assembler = getattr(self, "assembler", None)
             close = getattr(assembler, "close_step_attempt", None)
             if close is not None:
                 close()
+            # El intento abierto se cierra antes (ADR 0034, 0041). Un fallo
+            # del resumen no oculta la excepción del análisis.
+            try:
+                finish_stability_monitor(self)
+            except Exception:
+                if not failed:
+                    raise
+                _log.exception("No se pudo cerrar el monitor de estabilidad.")
     wrapper.__releases_corrector__ = True
     return wrapper
 

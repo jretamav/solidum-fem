@@ -48,6 +48,8 @@ class Hex8Thermal(_ThermalSolid):
     ``Quad4Thermal`` reducido). Sin estabilización.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     FLUX_DIM: ClassVar[int] = 3
     N_NODES: ClassVar[int] = 8
     DEFAULT_QUADRATURE: ClassVar[str] = "hex_2x2x2"

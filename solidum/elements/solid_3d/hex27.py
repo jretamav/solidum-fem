@@ -57,6 +57,8 @@ class Hex27(_HigherOrderSolid3D):
     mayor (60 → 81 DOFs por elemento, 30% más por dirección).
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 27  # default Gauss 3×3×3
     BATCH_KINEMATICS = _batch_kin_hex27
 

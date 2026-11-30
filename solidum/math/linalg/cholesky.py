@@ -95,7 +95,9 @@ class CholeskyFactorized:
         Diagonal de ``K``, escala del cociente de cada pivote.
     """
 
-    n_negative_pivots: int | None = 0
+    # Definida positiva por construcción (si no, Cholesky falla): ningún
+    # autovalor negativo (ADR 0045).
+    n_negative_eigenvalues: int | None = 0
 
     def __init__(self, solve, pivots, diag: np.ndarray | None = None):
         self._solve = solve

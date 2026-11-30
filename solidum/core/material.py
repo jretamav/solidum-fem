@@ -261,6 +261,19 @@ class Material(BatchMaterialHooks, ABC):
         convergidos. Depende de la instancia. Por omisión, ``False``."""
         return False
 
+    @property
+    def has_consistent_tangent(self) -> bool:
+        """``True`` si el módulo tangente que devuelve ``compute_state`` es la
+        derivada consistente del esfuerzo respecto de la deformación en el
+        punto (ADR 0045). Sólo con ella la inercia de la tangente aceptada
+        dice si el equilibrio es estable: con una secante o la elástica
+        inicial, el conteo de autovalores negativos no significa nada y el
+        análisis lo declara «no evaluado». Por omisión, ``True`` salvo con
+        IMPL-EX (:attr:`uses_pseudo_time`), cuya tangente es la secante del
+        daño extrapolado (Oliver, Huespe y Cante 2008). Un material nuevo con
+        tangente no consistente debe declararlo."""
+        return not self.uses_pseudo_time
+
     def set_pseudo_time_ratio(self, ratio: float | None) -> None:
         """Razón ``r = Δτ_{n+1}/Δτ_n`` del intento de paso en curso, o
         ``None`` fuera de un paso (antes del primero, entre el commit y el

@@ -29,6 +29,8 @@ class Tri6(_HigherOrderSolid2D):
     explícitamente al constructor (heredado de
     :class:`_HigherOrderSolid2D`).
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     N_INTEGRATION_POINTS = 3
     BATCH_KINEMATICS = _batch_kin_tri6
     _SHAPE_FN = staticmethod(_N_tri6)

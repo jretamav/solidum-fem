@@ -64,6 +64,8 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
         ``section``.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'rz']
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths

@@ -227,6 +227,8 @@ class Truss2D3(_QuadraticTruss):
     A : float
         Área de la sección transversal.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
 
 
@@ -235,6 +237,8 @@ class Truss3D3(_QuadraticTruss):
     """Armadura 3D recta de segundo orden (3 nodos ``[i, j, m]``), pequeños
     desplazamientos. Spec ``docs/specs/Truss3D3.md``. Acepta nodos con 2 ó 3
     coordenadas (``z = 0`` si falta)."""
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
     # Sin sección orientada no hay ejes transversales (spec Truss3D §12).
     LINE_LOAD_LOCAL_AXES = False

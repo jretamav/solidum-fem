@@ -60,9 +60,15 @@ class _TrussLine(LineElementMixin):
 
 
 class _CorotTrussLine(CorotAxialMixin):
-    """Lo que comparten las armaduras corrotacionales 2D y 3D en una
-    perturbación lineal: el giro del eje en las fuerzas de extremo
-    (:class:`CorotAxialMixin`) y a lo largo del elemento."""
+    """Lo que comparten las armaduras corrotacionales 2D y 3D: en una
+    perturbación lineal, el giro del eje en las fuerzas de extremo
+    (:class:`CorotAxialMixin`) y a lo largo del elemento; y la medida del
+    rango de pequeñas deformaciones."""
+
+    def small_strain_measures(self, U_global: np.ndarray) -> dict[str, float]:
+        """``axial``: |ε| de la barra (ADR 0045; spec Truss2DCorot, Diálogo
+        del 2026-11-29). El rango de validez del elemento es ``|ε| ≲ 1e-2``."""
+        return {"axial": abs(self._axial_strain(U_global))}
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:
         """``ΔN(ξ) = −L0·∫₀^ξ q̃_b·Δe``: el giro del eje sobre la carga del
@@ -96,6 +102,8 @@ class Truss2D(_TrussLine, Element):
     A : float
         Área de la sección transversal.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
@@ -258,6 +266,8 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
     se proyectan sobre la dirección corriente del eje de la barra.
     """
 
+    # Rango de pequeñas deformaciones vigilado (ADR 0045).
+    SMALL_STRAIN_MEASURES = ("axial",)
     GEOMETRICALLY_NONLINEAR = True
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
@@ -327,6 +337,8 @@ class Truss3D(_TrussLine, Element):
     A : float
         Área de la sección transversal.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
@@ -486,6 +498,8 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
     sobre la dirección actual de la barra.
     """
 
+    # Rango de pequeñas deformaciones vigilado (ADR 0045).
+    SMALL_STRAIN_MEASURES = ("axial",)
     GEOMETRICALLY_NONLINEAR = True
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material, A: float):

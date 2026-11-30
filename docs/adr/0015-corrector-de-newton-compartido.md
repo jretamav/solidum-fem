@@ -28,6 +28,8 @@ La restricción (`Reglas.md` §1): centralizar cuando hay dos casos reales; aqu�
 | `apply(x, dx, α)` | iterado avanzado y norma del incremento |
 | `on_converged(x, state)` | commit del estado trial del ensamblaje convergido |
 
+*Actualización ([ADR 0045](0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md), 2026-11-29)*: `on_converged` devuelve `False` cuando **no** confirma el paso (el del arco que rebasa `max_lambda` o `control_target`); `None` o `True`, confirmado. Tras un paso confirmado el corrector llama a su `accepted_step_observer(problem, x, state)`, la ranura única que ocupa el monitor de estabilidad en los solvers estáticos (lo instala `@releases_corrector`). El monitor pide al problema `reduced_tangent(x, state)`, `load_factor_of(x)`, `displacements_of(x)` y, con `PATH_FOLLOWING = True`, `path_direction(x, state, solve)`; el corrector lo valida al entrar en `run` (`check_problem`), como el resto del protocolo. `@releases_corrector` hace ahora más que soltar factorizaciones: instala y cierra ese monitor.
+
 El iterado `x` y el estado son opacos para el corrector: `U` en el Newton incremental, `(U, λ, ΔU)` en el arc-length, `(u, u̇, ü, ü_libre)` en los dinámicos. Un objeto por paso, y no una función, porque el problema lleva datos del paso (carga, predictores de Newmark, longitud de arco, términos `α·X_n` de HHT) y estado del paso (`ΔU` acumulado, `λ` corriente) que sólo tienen sentido dentro de él; el corrector conserva lo que persiste entre pasos: el backend y su degradación a LU.
 
 ### 2. Lo que el corrector posee

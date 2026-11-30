@@ -214,6 +214,8 @@ def run(
         termination=getattr(solver, "termination", None),
         F_constant=F_constant,
         equivalent_loads=equivalent_loads,
+        # Estabilidad y rango por paso (ADR 0045), como ``termination``.
+        stability=getattr(solver, "stability", None),
     )
     # El estado final de un análisis estático es, por definición, convergido:
     # tras ``build_solve_result`` el estado trial es coherente con ``U`` —o

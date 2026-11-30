@@ -14,7 +14,7 @@ from solidum.math.linalg.dispatcher import select_solver
 from solidum.math.linalg.eigen import EigenSolver
 from solidum.math.linalg.iterative import IterativeNotConvergedError, IterativeSolver
 from solidum.math.linalg.nullspace import rigid_body_modes
-from solidum.math.linalg.ldlt import LDLTNotAvailableError, LDLTSolver
+from solidum.math.linalg.ldlt import LDLTFactorized, LDLTSolver
 from solidum.math.linalg.lu import LUFactorized, LUSolver
 
 # Cholesky es opcional: depende de scikit-sparse.
@@ -46,7 +46,7 @@ __all__ = [
     "LUSolver",
     "LUFactorized",
     "LDLTSolver",
-    "LDLTNotAvailableError",
+    "LDLTFactorized",
     "EigenSolver",
     "IterativeSolver",
     "IterativeNotConvergedError",

@@ -27,6 +27,8 @@ class Tet4(_SolidLoads3D, Element):
     y locking volumétrico con ν → 0.5; preferir Hex8 en mallas hexaédricas.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
     STRAIN_DIM = 6
     N_INTEGRATION_POINTS = 1

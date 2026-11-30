@@ -41,11 +41,16 @@ class FactorizedSolver(Protocol):
 
     Atributos opcionales:
 
-    - ``n_negative_pivots`` (``int | None``): número de pivotes negativos en
-      la factorización. Para LDLᵀ de matriz simétrica, equivale al número de
-      autovalores negativos por la ley de inercia de Sylvester — útil para
-      detectar bifurcaciones (pandeo, snap-through). ``None`` si el backend
-      no lo expone.
+    - ``n_negative_eigenvalues`` (``int | None``): número de autovalores
+      negativos de la matriz factorizada, **comprobado** por el backend, o
+      ``None`` si no lo puede dar con garantía (ADR 0045). Sale de la ley de
+      inercia de Sylvester sobre una factorización simétrica ``L·D·Lᵀ``
+      (con pivotes 1×1 y 2×2, el número de autovalores negativos de ``D``,
+      no el de sus entradas negativas). Lo da :class:`LDLTSolver`; un LU con
+      pivoteo por filas no conserva la inercia y da ``None``, y Cholesky, 0
+      por construcción. Un autovalor nulo o casi nulo puede contarse con
+      cualquier signo: con ``n_small_pivots > 0`` el conteo es
+      «indeterminado».
     - ``n_small_pivots`` (``int | None``): pivotes pequeños frente a la
       diagonal, ``< SUSPECT_PIVOT_RTOL`` (ver :func:`pivot_ratios`). Es el
       filtro barato de la red de seguridad del ADR 0019 (ampliación del
@@ -67,7 +72,7 @@ class FactorizedSolver(Protocol):
     usa en el refinamiento iterativo de cada resolución).
     """
 
-    n_negative_pivots: int | None
+    n_negative_eigenvalues: int | None
 
     def solve(self, b: np.ndarray) -> np.ndarray:
         ...
@@ -140,3 +145,63 @@ def out_of_memory_error(n: int, backend: str) -> MemoryError:
         f"la capa algebraica del manual)."
     )
 
+
+
+def backward_error_scaling(K) -> tuple[np.ndarray, float]:
+    """``(s, ‖K̃‖∞)`` para :func:`backward_error`: la escala ``s = diag(K)^-½``
+    (una diagonal nula cuenta como la mayor) y la norma infinito de
+    ``K̃ = D^-½·K·D^-½``. Depende sólo de ``K``: se calcula una vez por
+    factorización y vale para todas las cargas."""
+    d = np.abs(np.asarray(K.diagonal(), dtype=float))
+    d = np.where(d > 0.0, d, float(d.max()) if d.size and d.max() > 0.0 else 1.0)
+    s = 1.0 / np.sqrt(d)
+    K_norm = float(np.max(s * np.asarray(abs(K) @ s).ravel())) if d.size else 0.0
+    return s, K_norm
+
+
+def backward_error(K, u: np.ndarray, F: np.ndarray, scaling=None) -> float:
+    """Error hacia atrás normado de ``u`` como solución de ``K·u = F``,
+    escalado por la diagonal (Rigal y Gaches, 1967; Higham, *Accuracy and
+    Stability of Numerical Algorithms*, cap. 7)::
+
+        η = ‖r̃‖∞ / (‖K̃‖∞·‖ũ‖∞ + ‖F̃‖∞)
+        K̃ = D^-½·K·D^-½,  ũ = D^½·u,  F̃ = D^-½·F,  r̃ = D^-½·(F − K·u),  D = diag(K)
+
+    Es la menor perturbación relativa de ``K`` y ``F`` de la que ``u`` es la
+    solución exacta: un solver estable da ``η`` del orden del redondeo sea
+    cual sea el condicionamiento, y el escalado hace que no dependa de las
+    unidades. ``scaling``: el de :func:`backward_error_scaling`, si ya se
+    calculó para ``K``. Vive en la capa algebraica (ADR 0045): lo usan la red
+    de seguridad del estático lineal (ADR 0019, capa 2) y la comprobación de
+    la inercia de :class:`~solidum.math.linalg.ldlt.LDLTSolver`."""
+    s, K_norm = backward_error_scaling(K) if scaling is None else scaling
+    r = np.abs(s * (F - K @ u))
+    num = float(r.max()) if r.size else 0.0
+    den = K_norm * float(np.abs(u / s).max(initial=0.0)) + float(np.abs(s * F).max(initial=0.0))
+    if den == 0.0:
+        return 0.0 if num == 0.0 else np.inf
+    return num / den
+
+
+def normwise_backward_error(K, u: np.ndarray, F: np.ndarray) -> float:
+    """Error hacia atrás normado **sin escalar** de ``u`` como solución de
+    ``K·u = F`` (Rigal y Gaches, 1967)::
+
+        η_N = ‖F − K·u‖∞ / (‖K‖∞·‖u‖∞ + ‖F‖∞)
+
+    Una factorización estable da ``η_N`` del orden de ``ε·ρ`` con ``ρ`` el
+    crecimiento de sus factores, así que comprueba la estabilidad de una
+    eliminación sin pivoteo (ADR 0045). La versión escalada por la diagonal
+    (:func:`backward_error`) no sirve para eso: con entradas diagonales
+    diminutas el escalado la vuelve arbitrariamente pequeña (medido: 3e-149
+    con un conteo de inercia falso). ``inf`` si ``u`` no es finita."""
+    u = np.asarray(u, dtype=float)
+    if not np.all(np.isfinite(u)):
+        return np.inf
+    r = F - K @ u
+    num = float(np.abs(r).max(initial=0.0))
+    K_norm = float(np.asarray(abs(K).sum(axis=1)).max(initial=0.0))
+    den = K_norm * float(np.abs(u).max(initial=0.0)) + float(np.abs(F).max(initial=0.0))
+    if den == 0.0:
+        return 0.0 if num == 0.0 else np.inf
+    return num / den

@@ -190,7 +190,7 @@ class TestPivotesNulosSimulados(unittest.TestCase):
             with self.subTest(api=api):
                 factor = _backend(crear()).CholeskySolver().factorize(K)
                 self.assertEqual(factor.n_small_pivots, 0)
-                self.assertEqual(factor.n_negative_pivots, 0)
+                self.assertEqual(factor.n_negative_eigenvalues, 0)
                 np.testing.assert_allclose(factor.solve(F), LUSolver().solve(K, F),
                                            rtol=1e-10, atol=1e-16)
 

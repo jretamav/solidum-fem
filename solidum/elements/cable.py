@@ -73,6 +73,8 @@ class Cable2DCorot(CorotAxialMixin, Element):
         la rigidez material, la masa y la carga de cuerpo usan ``L₀``.
     """
 
+    # Rango de pequeñas deformaciones vigilado (ADR 0045).
+    SMALL_STRAIN_MEASURES = ("tension",)
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1
@@ -131,6 +133,12 @@ class Cable2DCorot(CorotAxialMixin, Element):
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
+
+    def small_strain_measures(self, U_global: np.ndarray) -> dict[str, float]:
+        """``tension``: ε > 0 del cable (ADR 0045; spec Truss2DCorot, Diálogo
+        del 2026-11-29). Un cable flojo puede acortarse cualquier cantidad con
+        N = 0, y eso es legítimo: sólo cuenta el alargamiento."""
+        return {"tension": max(self._axial_strain(U_global), 0.0)}
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""
@@ -257,6 +265,8 @@ class Cable3DCorot(CorotAxialMixin, Element):
         Cable2DCorot.
     """
 
+    # Rango de pequeñas deformaciones vigilado (ADR 0045).
+    SMALL_STRAIN_MEASURES = ("tension",)
     DOF_NAMES = ['ux', 'uy', 'uz']
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1
@@ -322,6 +332,12 @@ class Cable3DCorot(CorotAxialMixin, Element):
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
+
+    def small_strain_measures(self, U_global: np.ndarray) -> dict[str, float]:
+        """``tension``: ε > 0 del cable (ADR 0045; spec Truss2DCorot, Diálogo
+        del 2026-11-29). Un cable flojo puede acortarse cualquier cantidad con
+        N = 0, y eso es legítimo: sólo cuenta el alargamiento."""
+        return {"tension": max(self._axial_strain(U_global), 0.0)}
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""

@@ -227,6 +227,22 @@ MECHANISM_RANK_RTOL = 1.0e-8
 # filtro holgado sólo cuesta la comprobación en los modelos con contrastes
 # de rigidez extremos, que la pasan.
 SUSPECT_PIVOT_RTOL = 1.0e-8
+# Umbral por omisión del rango de pequeñas deformaciones de los elementos que
+# lo vigilan (``SMALL_STRAIN_MEASURES``, ADR 0045; decisión del usuario del
+# 2026-11-29): 1 %, el rango de validez que declaran las specs de las barras,
+# los cables y el marco corrotacionales (``|ε| ≲ 1e-2``). A esa deformación las
+# medidas ingenieril, logarítmica y de Green difieren en 0,5 %. Se cambia con
+# ``small_strain_limit`` en el bloque ``solver``.
+SMALL_STRAIN_LIMIT_DEFAULT = 1.0e-2
+# Segunda etapa del «indeterminado» del monitor de estabilidad (ADR 0045;
+# decisión del usuario del 2026-11-29): el paso es «indeterminado» si el
+# autovalor más cercano a cero de la tangente escalada por su diagonal cumple
+# |μ| ≤ factor·ρ, con ρ = ‖K̃x − μx‖ el residuo del par propio con la K̃
+# verdadera: la perturbación real de la factorización en esa dirección. No
+# depende del tamaño del modelo (n·ε sí, y daba «indeterminado» en falso en
+# vigas de más de ~1 330 elementos por tramo; verificación teórica del
+# 2026-11-29). El factor es el margen de seguridad.
+STABILITY_RESIDUAL_FACTOR = 10.0
 # Aviso de resolvedor lento (decisión del usuario, 2026-11-24): si una
 # factorización con SuperLU que eligió el despachador por falta de Pardiso
 # tarda más que esto, Solidum recomienda una vez por proceso

@@ -26,6 +26,8 @@ class Tri3(_PlaneSolidLoads, Element):
     1 punto de integración central. Propenso a shear locking; preferir Quad4
     salvo en transiciones de malla complejas.
     """
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 3
     N_INTEGRATION_POINTS = 1

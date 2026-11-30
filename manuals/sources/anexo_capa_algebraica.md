@@ -18,7 +18,7 @@ El despachador (`solidum.math.linalg.dispatcher.select_solver`) elige el backend
 | Régimen de `K` | Backend elegido | Notas |
 |---|---|---|
 | Simétrica + positiva definida | **Cholesky** (CHOLMOD) | ~2× más rápido y ~2× menos memoria que LU. Requiere la dependencia opcional `scikit-sparse`. Si falta, se pasa al siguiente disponible. |
-| Simétrica indefinida | **Pardiso** si está; si no, LU (placeholder LDLᵀ) | Ideal para LDLᵀ con conteo de pivotes negativos (Sturm sequence) en pandeo y snap-through. La interfaz está reservada; mientras no haya backend nativo se resuelve sin pérdida de corrección, solo sin diagnóstico de bifurcación. |
+| Simétrica indefinida | **Pardiso** si está; si no, LU | El Newton se resuelve con el mismo backend que una no simétrica. El número de autovalores negativos de la tangente aceptada (pandeo, snap-through, bifurcación) lo cuenta aparte el monitor de estabilidad con `LDLTSolver` (ADR 0045; ver «Inercia de la tangente» abajo). |
 | No simétrica | **Pardiso** si está; si no, **LU general** (SuperLU) | Backend universal. Cubre plasticidad no asociada, follower loads, contacto con fricción. |
 
 El orden de preferencia es **Cholesky → Pardiso → LU**: Cholesky sólo aplica al caso SPD, pero ahí explota la simetría y es la mejor opción; Pardiso cubre el mismo terreno que LU —cualquier matriz real— y lo sustituye cuando está instalado (ADR 0017), porque es multihilo y reordena por disección anidada. LU (SuperLU, en SciPy) es el suelo que siempre está disponible.
@@ -45,6 +45,17 @@ Un solver directo ante una matriz singular no avisa: SuperLU devuelve desplazami
 En un análisis no lineal las dos últimas no se aplican a lo largo del trazado —cerca de un punto límite resolver un sistema casi singular es legítimo—; el Newton ya exige equilibrio real, y si el paso fracasa con un sistema tangente mal resuelto la causa se reporta como tangente singular. La excepción es la **tangente inicial** (`U = 0`, desde el 2026-09-30): su factorización, la primera que hace el solver, se inspecciona antes de usarla. Con un mecanismo interno y un modelo geométricamente lineal, el análisis se rechaza (un mecanismo en `U = 0` lo es durante todo el análisis); con elementos geométricamente no lineales o materiales unilaterales, que pueden ganar rigidez al deformarse, sólo se avisa. Detalle y mensajes en el capítulo de diagnóstico del manual de usuario.
 
 **Con el backend iterativo** la segunda comprobación no es posible: un método de Krylov no factoriza y no tiene pivotes, y distinguir un autovalor nulo de uno muy pequeño exigiría una precisión que no da de forma fiable. El análisis estático lo avisa una vez, con la manera de comprobarlo (análisis modal con densidad, o el solver directo).
+
+## Inercia de la tangente aceptada (ADR 0045)
+
+En los análisis estáticos no lineales, Solidum cuenta en cada paso confirmado los autovalores negativos de la tangente reducida aceptada, $\mathbf T^\top\mathbf K_T\mathbf T$ (la del iterado convergido, antes de confirmar el paso). Por la ley de inercia de Sylvester es el número de pivotes negativos de una factorización simétrica $\mathbf L\mathbf D\mathbf L^\top$, que hace `LDLTSolver` con uno de dos motores, el de la familia del backend del Newton:
+
+- **Pardiso** (`mtype = −2`, Bunch-Kaufman) en un handle propio, distinto del del Newton, sobre el triángulo superior con la diagonal completa;
+- **SuperLU** en modo simétrico sin pivoteo, cuando el Newton usa LU o Cholesky.
+
+El conteo es **comprobado o nada**: sólo se acepta si dos resoluciones de control con la factorización tienen un error hacia atrás normado sin escalar de 10⁻¹⁰ o menos (y, en Pardiso, si no perturbó ningún pivote; en SuperLU, si no pivotó por filas). «Indeterminado» (el equilibrio está en un punto crítico o la tangente es singular) se decide en dos etapas, como los mecanismos de la red de seguridad: un pivote menor que `10⁻⁸` de su diagonal es sólo un filtro; si salta, se calcula con la misma factorización el autovalor más cercano a cero de la tangente escalada por su diagonal (no depende de las unidades), y el paso es «indeterminado» sólo si ese autovalor no se distingue de cero frente al error real de la factorización en esa dirección: `|μ| ≤ 10·ρ`, con ρ el residuo del par propio, que se calcula con un producto matriz-vector y no depende del tamaño del modelo. Si no, vale el conteo. El filtro solo se disparaba en falso con mallas finas de vigas, con Pardiso en milímetros y con contrastes de rigidez grandes. Con el backend iterativo no se cuenta: su memoria debe seguir proporcional al modelo.
+
+Esta factorización es aparte de la del Newton: el Newton y sus resultados no cambian. Cuesta una factorización por paso aceptado, sólo si la tangente es simétrica y consistente (medido: 20 ms por paso en una viga de 8 500 incógnitas con Pardiso, un 12 % del análisis), y ninguna si la tangente no cambió desde el paso anterior.
 
 ## Fallback automático SPD → LU
 
@@ -84,7 +95,7 @@ solver:
   # linear_algebra: pardiso    # forzar Pardiso (requiere pypardiso)
   # linear_algebra: iterative  # solver iterativo; ver sección propia
   # linear_algebra: lu         # forzar LU (siempre disponible)
-  # linear_algebra: ldlt       # placeholder; degrada a LU con warning
+  # linear_algebra: ldlt       # el Newton se resuelve con LU, con un aviso (ADR 0045)
 ```
 
 **Cuándo usar el override:**

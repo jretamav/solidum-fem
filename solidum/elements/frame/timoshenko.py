@@ -54,6 +54,8 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
         Coeficiente de Poisson si el material no lo expone. Default: 0.3.
     """
 
+    # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
+    SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'rz']
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1

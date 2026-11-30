@@ -86,6 +86,19 @@ class Element(ABC):
         inicial lo es en todo el análisis. Lo consulta la red de seguridad de
         los solvers estáticos no lineales (ADR 0019, 2026-09-30) para decidir
         si un pivote nulo de la tangente inicial es un error o sólo un aviso.
+    SMALL_STRAIN_MEASURES : ClassVar[tuple[str, ...]], default=()
+        Medidas del rango de pequeñas deformaciones que el elemento vigila
+        en los análisis estáticos no lineales (ADR 0045): el nombre de cada
+        valor que devuelve :meth:`small_strain_measures`, que el monitor de
+        estabilidad compara con el umbral ``small_strain_limit``. Medidas:
+        ``axial`` (|ε| de una barra), ``tension`` (ε > 0 de un cable),
+        ``fiber`` (|ε| de los puntos de la sección de un marco),
+        ``fiber_lower_bound`` (√(ε₀² + (κ·√(I/A))²), cota inferior de la de la
+        fibra extrema) y ``chord_rotation`` (θ̄²/6, la deformación axial
+        espuria de un marco corrotacional: indicador de malla). **Toda clase
+        de elemento registrada la declara en su propio cuerpo** (lo exige un
+        barrido): ``()`` si no tiene rango que vigilar, como un elemento de
+        pequeños desplazamientos o uno de deformaciones finitas.
     REFERENCE_KWARGS : ClassVar[dict], default={"material": MaterialRegistry}
         Parámetros del constructor que, en el YAML, son el ``id`` de un
         objeto de una familia (de materiales, de secciones…), y el registro
@@ -206,6 +219,7 @@ class Element(ABC):
     PRESERVES_SYMMETRY: ClassVar[bool] = True
     ACCEPTS_UNILATERAL: ClassVar[bool] = False
     GEOMETRICALLY_NONLINEAR: ClassVar[bool] = False
+    SMALL_STRAIN_MEASURES: ClassVar[tuple[str, ...]] = ()
     REFERENCE_KWARGS: ClassVar[dict] = {"material": MaterialRegistry}
     BATCH_KINEMATICS: ClassVar = None
     BATCH_SCALE: ClassVar[str | None] = None
@@ -451,6 +465,16 @@ class Element(ABC):
         """
         material = getattr(self, "material", None)
         return [] if material is None else [material]
+
+    def small_strain_measures(self, U_global: np.ndarray) -> dict[str, float]:
+        """Medidas del rango de pequeñas deformaciones en ``U_global``
+        (ADR 0045): ``{nombre: valor}`` con nombres de
+        :attr:`SMALL_STRAIN_MEASURES` y valores adimensionales comparables con
+        el umbral ``small_strain_limit`` (una deformación). Es **pura**: sólo
+        cinemática, sin evaluar el elemento ni tocar su estado (no borra las
+        fuerzas confirmadas que reutiliza el posproceso, ADR 0040). Por
+        omisión, ninguna."""
+        return {}
 
     # ------------------------------------------------------------------
     # Contrato abstracto

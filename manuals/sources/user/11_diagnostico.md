@@ -72,6 +72,30 @@
 - **`YamlValidationError`: *stages[i] (...): los apoyos y desplazamientos impuestos de una etapa sólo se admiten en una etapa estática que cambia el estado…***
   Una etapa en el tiempo, modal, armónica, espectral o de perturbación lineal (`LinearSolver` sobre una etapa) no puede cambiar los apoyos: cómo varía el valor impuesto en el tiempo, o sobre qué estado se linealiza con otros apoyos, son decisiones físicas pendientes. Declárelos en el nivel raíz o en una etapa estática anterior.
 
+- **Aviso:** *el equilibrio aceptado es inestable (K_T tiene N autovalor(es) negativo(s))* (análisis estático no lineal, ADR 0045)
+  El Newton convergió, pero a un equilibrio que no se sostiene: la tangente reducida tiene N autovalores negativos. Causas típicas: una bifurcación rebasada (una columna perfecta cargada por encima de su carga de pandeo sigue recta: introducir una imperfección), un snap-back saltado con desplazamiento impuesto (usar longitud de arco) o un ablandamiento que no localizó (varios elementos ablandando a la vez donde la física localizaría en uno). Si la carga crece hacia un punto límite, el aviso dice que se pasó: el resultado de ese paso en adelante no es una respuesta física.
+
+- **Aviso:** *el número de autovalores negativos de K_T pasó de a a b sin que λ cambiara de sentido* (longitud de arco, ADR 0045)
+  La trayectoria cruzó un punto de bifurcación; la rama que sigue puede no ser la física (la columna perfecta que sigue recta). Con una imperfección pequeña el trazado sigue la rama postcrítica. Un punto límite (el pico de una curva) no da este aviso: el conteo cambia, pero λ también cambia de sentido. *K_T tiene N autovalores negativos* con N ≥ 2 dice que la trayectoria pasó por más de un punto crítico.
+
+- **Aviso:** *un autovalor de K_T es prácticamente nulo…* (ADR 0045)
+  El equilibrio aceptado está en un punto crítico (carga de pandeo, punto límite) o la tangente es singular, y su estabilidad no se puede decidir: el autovalor más cercano a cero de la tangente, escalada por su diagonal, es del orden del redondeo. Sale en una franja muy estrecha alrededor de una carga crítica (más ancha cuanto más fina la malla); si persiste lejos de ella, revisar si el modelo tiene una parte sin rigidez (un mecanismo).
+
+- **Aviso:** *N elemento(s) pasan del rango de pequeñas deformaciones (umbral 1 %)…* (ADR 0045)
+  Las barras, los cables y el marco corrotacionales admiten giros y desplazamientos grandes, pero con deformaciones pequeñas. Por encima del umbral sus resultados ya no son fiables. En el marco con sólo A e I la medida es una cota inferior de la deformación de la fibra extrema, así que el aviso puede llegar tarde, nunca en falso. El umbral se cambia con `small_strain_limit` en el bloque `solver`.
+
+- **Aviso:** *el giro de las secciones respecto de la cuerda es grande… refine la malla* (marco corrotacional, ADR 0045)
+  El marco mide su alargamiento sobre la cuerda y desprecia el acortamiento por flexión, que equivale a una deformación axial espuria θ̄²/6 (1 % a 14°). Baja al refinar la malla.
+
+- **Aviso:** *no se pudo comprobar el número de autovalores negativos de K_T (…); el paso queda sin evaluar* (ADR 0045)
+  La factorización con la que Solidum cuenta los autovalores no superó su control de precisión en ese paso (el motivo va entre paréntesis), así que no dice nada sobre la estabilidad: el paso queda «sin evaluar», no «estable». Sale una vez por análisis; los demás pasos se siguen evaluando. En el arco la línea del paso dice *autovalores negativos de K_T: no comprobado*.
+
+- **Aviso:** *La estabilidad del equilibrio deja de evaluarse: memoria insuficiente…* (ADR 0045)
+  No hubo memoria para la factorización extra con la que se cuentan los autovalores. El análisis sigue sin el conteo; en el arco, la línea de cada paso dice *sin evaluar*, y el resumen final cuenta esos pasos como «sin evaluar».
+
+- **INFO:** *La estabilidad del equilibrio no se evalúa: …*
+  La tangente no es simétrica (daño de Rankine o Mazars, plasticidad no asociada, contacto con fricción), es secante (IMPL-EX) o el solver algebraico es el iterativo. No es un problema del modelo: sólo dice que el conteo no se hace.
+
 - **Aviso:** *ModalSolver: N autovalor(es) negativo(s)… el estado es inestable en esos modos*
   Un modal sobre el estado de una etapa (ADR 0031) usa su rigidez tangente; un autovalor negativo indica que ese estado es inestable en ese modo (por ejemplo, una carga axial por encima de la de pandeo). Los modos quedan en `ModalResult.unstable_modes`, con su autovalor en `eigenvalues` y frecuencia y periodo `NaN`. Un `ResponseSpectrumSolver` sobre ese estado se detiene con `ValueError` (*el estado sobre el que se calcula tiene modos inestables*): revisar la carga de la etapa.
 
