@@ -1330,7 +1330,11 @@ $E = \tfrac12\,\mathbf U\cdot\mathbf F_{int}$ es la energía que se recupera al 
 
 Los elementos de interfaz del bloque \texttt{interfaces} entregan su propia energía almacenada, la de su ley integrada sobre la cara ($\sum_g w_g\,\psi_g$), en lugar de $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$: con contacto, la holgura inicial y la fricción no cumplen la condición de la secante. Así $E$ es la energía de penalización y de adherencia, y $D$ incluye la disipada por fricción.
 
+Los elementos de desplazamientos grandes (\texttt{Truss2DCorot}, \texttt{Truss3DCorot}, \texttt{Cable2DCorot}, \texttt{Cable3DCorot} y \texttt{Frame2DEulerCorot}) también entregan la suya, la de su deformación en sus propios ejes: $\tfrac12\,\sigma\,\varepsilon\,A\,L_0$ en barras y cables, $\tfrac12\,(N\,\Delta l + M_1\,\bar\theta_1 + M_2\,\bar\theta_2)$ en el marco. $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$ contaría además su movimiento de cuerpo rígido: en una barra con $\varepsilon = 10^{-3}$ girada 90\ensuremath{^{\circ}} daría 1001 veces su energía. Sin giro las dos cifras coinciden. Un modelo con fuerzas internas en $\mathbf U = \mathbf 0$ (cables pretensados, también si se equilibran entre sí con puntales comprimidos, como en una tensegridad) no admite \texttt{elastic} ni \texttt{dissipated}: el trabajo externo empieza en cero y la energía almacenada no.
+
 \textbf{Error del trapecio en un cambio brusco.} $W$ se integra con la regla del trapecio entre pasos convergidos. Un paso en el que la rigidez cambia de golpe (una interfaz que se cierra o empieza a deslizar dentro del paso) añade a $W$ un error que aparece como disipación, aunque no la haya: si un contacto sin fricción se cierra a mitad del paso, el paso entero cuenta la rigidez del contacto. El error baja con el tamaño del paso y es nulo si el cambio cae justo en un paso. Para leer $D$ cerca de esos cambios, use pasos pequeños.
+
+\textbf{Error del trapecio con giros grandes.} Con elementos que giran, la fuerza cambia de dirección dentro de cada paso y el error del trapecio también aparece como disipación. En una barra elástica que gira $\Delta\theta$ por paso mientras se estira hasta $\varepsilon$, la disipación espuria es $\Delta\theta^2/(2\varepsilon)$ veces la energía almacenada: con 1.8\ensuremath{^{\circ}} por paso y $\varepsilon = 10^{-3}$, el 49 \%; con $\varepsilon = 10^{-2}$, el 4.9 \%. Baja con el cuadrado del paso. Para leer $D$ con giros grandes, use pasos con $\Delta\theta^2$ mucho menor que $2\varepsilon$.
 
 \textbf{Energías por zona.} Con \texttt{elements} (un selector de elementos como los de abajo: \texttt{id}, \texttt{ids}, \texttt{group} o \texttt{where}), la energía se restringe a esos elementos:
 
@@ -4277,8 +4281,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 29 de noviembre de 2026, 18:34\\[0.5em]
-Commit Git: \texttt{4adcf5c}\\[1em]
+Compilado el 29 de noviembre de 2026, 20:23\\[0.5em]
+Commit Git: \texttt{fbe859d}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
