@@ -613,15 +613,24 @@ class Element(ABC):
         prueba, con ``trial``), o ``None`` si el elemento no la conoce por sí
         mismo.
 
-        Con ``None`` (todos los elementos salvo los de interfaz), las energías
-        de la historia toman ``½·u_e·f_e``, que es la energía elástica
-        recuperable sólo si los materiales del elemento descargan por la
-        secante hasta el origen (``SECANT_UNLOADING``, ADR 0038). Un elemento
-        cuya energía no es ``½·u_e·f_e`` (fricción, holgura inicial) la
-        devuelve aquí y define además ``nodal_forces(trial)``, el ``f_e`` del
-        mismo estado, para que la salida pueda sustituir su término ``½·u_e·f_e``
-        (ADR 0043 §5). Si su material no la conoce, lanza
-        ``NotImplementedError``.
+        Con ``None`` (los elementos de cinemática lineal), las energías de la
+        historia toman ``½·u_e·f_e``, que es la energía elástica recuperable
+        sólo si los materiales del elemento descargan por la secante hasta el
+        origen (``SECANT_UNLOADING``, ADR 0038). Un elemento cuya energía no es
+        ``½·u_e·f_e`` la devuelve aquí y define además
+        ``nodal_forces(U_global, trial)``, el ``f_e`` del mismo estado, para
+        que la salida pueda sustituir su término ``½·u_e·f_e`` (ADR 0043 §5):
+
+        - las interfaces (fricción, holgura inicial): la de su ley, ``Σ_g m_g·ψ_g``;
+        - los elementos geométricamente no lineales (``GEOMETRICALLY_NONLINEAR``):
+          ``½·q·v``, sus fuerzas por sus deformaciones en sus propios ejes
+          (``½·σ·ε·A·L₀`` en una barra), porque ``½·u_e·f_e`` cuenta los
+          desplazamientos de cuerpo rígido (ADR 0038, «Enmienda del
+          2026-11-29»). Con cinemática lineal las dos cifras coinciden. Sigue
+          siendo la energía recuperable sólo con materiales de la secante:
+          fuera de las interfaces, la salida lo exige también.
+
+        Si su material no la conoce, lanza ``NotImplementedError``.
         """
         return None
 

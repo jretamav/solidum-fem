@@ -222,6 +222,50 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         K_T = K_material + K_sigma
         return K_T, F_int_e
 
+    def _basic_state(self, U_global: np.ndarray, trial: bool):
+        """Matriz ``B`` (3×6) de la geometría corriente en ``U_global``,
+        deformaciones básicas ``v`` y fuerzas básicas ``q`` del estado
+        confirmado (o de prueba), con los esfuerzos guardados (ADR 0038 §3):
+        con sección, ``q = Σ_g w_g·L₀·B_gᵀ·s_g`` con las ``s_g`` guardadas;
+        con material, ``N = σ·A`` con la σ guardada y los momentos de la forma
+        cerrada con el módulo del material. Ese módulo sí se pide al material
+        (con el estado confirmado también si ``trial``): el camino con material
+        sólo admite elásticos lineales (ADR 0021), así que no depende del
+        estado."""
+        u_e = self.get_local_displacements(U_global)
+        l, c, s, u_elong, t1, t2 = self._basic_deformations(u_e)
+        v = np.array([u_elong, t1, t2])
+        stresses = self.state.stresses_trial if trial else self.state.stresses
+        if self.section is not None:
+            q = np.zeros(3)
+            for g in range(self.n_ip):
+                q += self._wL[g] * (self._B_basic[g].T @ np.asarray(stresses[g], dtype=float))
+        else:
+            sigma = float(np.asarray(stresses[0], dtype=float).reshape(-1)[0])
+            E_t = float(self.material.compute_state(u_elong / self.L0, self.state.vars[0])[1])
+            EI_L0 = E_t * self.I / self.L0
+            q = np.array([sigma * self.A, EI_L0 * (4.0 * t1 + 2.0 * t2),
+                          EI_L0 * (2.0 * t1 + 4.0 * t2)])
+        B = np.array([
+            [  -c,   -s, 0,    c,    s, 0],
+            [-s/l,  c/l, 1,  s/l, -c/l, 0],
+            [-s/l,  c/l, 0,  s/l, -c/l, 1],
+        ])
+        return B, v, q
+
+    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+        """``½·q·v = ½·(N·Δl + M₁·θ̄₁ + M₂·θ̄₂)`` en el sistema básico (ADR 0038,
+        «Enmienda del 2026-11-29»); con sección es ``½·Σ_g w_g·L₀·s_g·e_g``.
+        ``½·u_e·f_e`` contaría además el movimiento de cuerpo rígido."""
+        _, v, q = self._basic_state(U_global, trial)
+        return 0.5 * float(q @ v)
+
+    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+        """``f_e = Bᵀ·q`` con la geometría corriente en ``U_global`` y ``q``
+        del estado confirmado (o de prueba)."""
+        B, _, q = self._basic_state(U_global, trial)
+        return B.T @ q
+
     def compute_internal_forces(self, U_global):
         """Diccionario legado de post-proceso (no es el contrato del ADR 0002).
 

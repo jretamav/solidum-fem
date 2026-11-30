@@ -261,9 +261,10 @@ class LocalJumpElement(Element):
         n_g, d, ndof = self._WRB.shape
         return (self.measures[:, None, None] * self._WRB).transpose(2, 0, 1).reshape(ndof, n_g * d)
 
-    def nodal_forces(self, trial: bool = False) -> np.ndarray:
+    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """Fuerzas nodales ``f_e`` de las tracciones del estado confirmado (o
-        de prueba), sin evaluar la ley."""
+        de prueba), sin evaluar la ley. ``U_global`` no interviene: ``G_e`` es
+        fija en desplazamientos pequeños."""
         s = self.state.stresses_trial if trial else self.state.stresses
         return self.force_matrix() @ np.concatenate([np.atleast_1d(np.asarray(t, dtype=float))
                                                      for t in s])

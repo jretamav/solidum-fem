@@ -31,6 +31,28 @@ class CorotAxialMixin:
         k = e.size
         return chord_direction_rate(e, self._current_geometry(u_e)[0], du[k:2 * k] - du[:k])
 
+    def _state_stress(self, trial: bool) -> float:
+        """``σ`` del punto único con el estado confirmado (o de prueba): el
+        que equilibró el paso, sin volver a evaluar el material (ADR 0038 §3)."""
+        s = (self.state.stresses_trial if trial else self.state.stresses)[0]
+        return 0.0 if s is None else float(np.asarray(s, dtype=float).reshape(-1)[0])
+
+    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+        """``½·σ·ε·A·L₀`` (ADR 0038, «Enmienda del 2026-11-29»): la fuerza axial
+        por el alargamiento, ``½·N·(l − L₀)``. ``½·u_e·f_e`` contaría además el
+        movimiento de cuerpo rígido de la barra (con 90° de giro, 1001 veces
+        la energía de una barra con ε = 1e-3). Con un cable pretensado incluye
+        la energía del alargamiento inicial."""
+        return 0.5 * self._state_stress(trial) * self._axial_strain(U_global) * self.A * self.L0
+
+    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+        """``f_e = N·[−e, e]`` con el eje corriente en ``U_global`` y ``N``
+        del estado confirmado (o de prueba): la fuerza interna del elemento
+        en ese estado, sin evaluar el material."""
+        u_e = self.get_local_displacements(U_global)
+        e = np.asarray(self._axis_direction(u_e), dtype=np.float64)
+        return (self._state_stress(trial) * self.A) * np.concatenate((-e, e))
+
     def internal_forces_axes_rate(self, F_e, U_global, dU, equivalent_load=None) -> dict:
         """Giro del eje en ``internal_forces_from_nodal``: ``ΔN_i = −F_i·Δe`` y
         ``ΔN_j = F_j·Δe`` con las fuerzas nodales netas ``F_e − f_eq``. Sólo

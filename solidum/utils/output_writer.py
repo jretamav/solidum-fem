@@ -47,7 +47,10 @@ que el exterior (cargas y apoyos) ejerce sobre la estructura es
   ``SECANT_UNLOADING``) y no hay esfuerzos iniciales; los elementos que
   conocen su energía almacenada la entregan (``Element.stored_energy``: las
   interfaces, ``Σ_g m_g·ψ_g`` de su ley, que cubre la fricción y la holgura
-  inicial; ADR 0043 §5). Sin interfaces, ``E_n = ½ U_n·F_int,n``;
+  inicial, ADR 0043 §5; los geométricamente no lineales, ``½·q·v`` en sus
+  propios ejes, porque ``½ u_e·f_e`` cuenta su movimiento de cuerpo rígido,
+  ADR 0038, enmienda del 2026-11-29). Sin esos elementos,
+  ``E_n = ½ U_n·F_int,n``;
 - energía disipada ``D_n = W_n − E_n``. Con la regla del trapecio, un paso
   que cruza un cambio brusco de rigidez (una interfaz que se cierra o empieza
   a deslizar dentro del paso) añade a ``W`` un error que aparece como
@@ -812,20 +815,45 @@ class OutputWriter:
             if unknown:
                 raise ValueError(
                     f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento. "
-                    f"Los de interfaz la toman de su ley; los demás usan ½·u_e·f_e, que sólo es la "
-                    f"energía elástica recuperable si sus materiales descargan por la secante "
-                    f"hasta el origen (elásticos y de daño). No se conoce para {unknown[:6]}. El "
-                    f"trabajo externo ('external_work') sí está disponible.")
+                    f"Los de interfaz la toman de su ley; los demás usan ½·u_e·f_e (½·q·v en sus "
+                    f"ejes los de desplazamientos grandes), que sólo es la energía elástica "
+                    f"recuperable si sus materiales descargan por la secante hasta el origen "
+                    f"(elásticos y de daño). No se conoce para {unknown[:6]}. El trabajo externo "
+                    f"('external_work') sí está disponible.")
             self._stored_elements = known
             coords = np.array([list(n.coordinates) + [0.0] * (3 - len(n.coordinates))
                                for n in self.domain.nodes.values()])
             size = float(np.linalg.norm(coords.max(axis=0) - coords.min(axis=0))) if len(coords) else 0.0
-            if np.max(np.abs(self._F_prev), initial=0.0) > 1e-10 * self._K0_scale * size:
+            f0 = max(np.max(np.abs(self._F_prev), initial=0.0), self._initial_element_force(known))
+            if f0 > 1e-10 * self._K0_scale * size:
                 raise ValueError(
-                    f"{ctx}: el modelo tiene fuerzas internas en U = 0 (esfuerzos iniciales, p. ej. "
-                    f"cables pretensados): la energía {which!r} no se puede obtener de ½·U·F_int(U).")
+                    f"{ctx}: el modelo tiene fuerzas internas en U = 0 (esfuerzos iniciales: cables "
+                    f"pretensados, también si se equilibran entre sí con puntales comprimidos, como en "
+                    f"una tensegridad). La energía {which!r} no está disponible: el trabajo externo "
+                    f"empieza en 0 y la energía almacenada no. El trabajo externo ('external_work') "
+                    f"sí está disponible.")
         return {"name": col["name"], "kind": "energy", "energy": which,
                 "scale": float(col.get("scale", 1.0))}
+
+    def _initial_element_force(self, known) -> float:
+        """Mayor |f_e| en U = 0 de los elementos geométricamente no lineales que
+        entregan su energía (los corrotacionales, con la pretensión de un
+        cable). ``F_int(0)`` no basta: en una tensegridad los cables
+        pretensados y los puntales comprimidos se equilibran entre sí y
+        ``F_int(0) = 0``, pero cada elemento guarda energía y la disipada
+        saldría ``−E(0)`` desde el primer paso. Se calcula una vez."""
+        if getattr(self, "_f0_elements", None) is None:
+            nonlinear = [el for el in known if not _is_interface(el)
+                         and getattr(el, "GEOMETRICALLY_NONLINEAR", False)]
+            self._f0_elements = 0.0
+            if nonlinear:
+                U0 = np.zeros(self.domain.total_dofs)
+                # Deja el estado de prueba de cada elemento en U = 0 (como la
+                # F_int(0) de arriba); los corrotacionales van por elemento.
+                self.assembler.assemble_non_linear_system(U0)
+                self._f0_elements = max(float(np.max(np.abs(el.nodal_forces(U0, trial=True))))
+                                        for el in nonlinear)
+        return self._f0_elements
 
     # ------------------------------------------------------------------
     def start(self):
@@ -1100,8 +1128,10 @@ def _non_secant(el) -> list[str]:
 def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
     """Elementos que entregan su energía almacenada (``Element.stored_energy``,
     ADR 0043 §5) y nombres de los materiales cuya energía no se conoce: los de
-    esos elementos que no la definen y, en los demás, los que no descargan por
-    la secante (su término es ``½·u_e·f_e``, ADR 0038)."""
+    las interfaces cuya ley no la define y, en los demás elementos, los que no
+    descargan por la secante. Fuera de las interfaces la energía es ``½·u_e·f_e``
+    (ADR 0038) o, en los geométricamente no lineales, ``½·q·v`` (enmienda del
+    2026-11-29): las dos son la recuperable sólo con materiales de la secante."""
     U0 = np.zeros(n_dofs)
     known, unknown = [], set()
     for el in elements:
@@ -1110,8 +1140,12 @@ def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
         except NotImplementedError:
             unknown.update(type(m).__name__ for m in el.materials())
             continue
+        if energy is None or not _is_interface(el):
+            non_secant = _non_secant(el)
+            if non_secant:
+                unknown.update(non_secant)
+                continue
         if energy is None:
-            unknown.update(_non_secant(el))
             continue
         # Contrato de la pareja (ADR 0043 §5): quien entrega su energía da
         # también el f_e del mismo estado; y G_e (force_matrix) es fija, de
@@ -1135,7 +1169,7 @@ def _stored_energy_correction(elements, U: np.ndarray, trial: bool) -> float:
     total = 0.0
     for el in elements:
         u_e = U[el.get_global_dof_indices()]
-        total += el.stored_energy(U, trial) - 0.5 * float(u_e @ el.nodal_forces(trial))
+        total += el.stored_energy(U, trial) - 0.5 * float(u_e @ el.nodal_forces(U, trial))
     return total
 
 
