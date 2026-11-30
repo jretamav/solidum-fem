@@ -104,7 +104,7 @@
 \renewcommand{\footrulewidth}{0.4pt}
 
 \lstdefinelanguage{yaml}{
-  keywords={nodes, materials, elements, mesh, mesh_material, mesh_thickness, mesh_quadrature, mesh_physical_groups, mesh_element, geometry, parameters, order, element_shape, serendipity, history, columns, displacement, reaction, reduce, scale, every, at, group, file, structured, blocks, length, ratio, origin, exclude, diagonal, mapping, groups, merge_tol, near, energy, external_work, elastic, dissipated, element, var, component, end, where, ids, mises, max_principal, plots, deformed, curve, field, field_label, limits, edges, label_column, show_undeformed, compare, labels, xlabel, ylabel, zoom, markers, title, final, quadrature, boundary_conditions, boundary_conditions_by_node, boundary_conditions_by_coord, boundary_conditions_by_group, point_loads, point_loads_by_node, point_loads_by_coord, point_loads_by_group, body_force, gravity, density, nodal_masses, node_id, linear_constraints, slave, masters, coefficients, g, dof, node, solver, output, file_name, pre_process, export, results, text_export, frequency, nodal_results, element_results, format, id, type, coords, ref_vector, A, I, Iy, Iz, J, As, E, nu, sigma_y, H, hypothesis, ux, uy, uz, rx, ry, rz, tol, coord, val, num_steps, max_iter, adaptive, tol_iter, max_lambda, initial_dl, initial_dlambda, initial_tau,max_steps, material, thickness, kappa_0, alpha, cohesion, phi_deg, psi_deg, variant, n_modes, sigma, which, tolerance, lumping, t_end, dt, beta, gamma, rayleigh, alpha_rayleigh, beta_rayleigh, xi1, omega1, xi2, omega2, u0, u0_dot, F_func, freeze_tangent_after_iter, convergence, rtol_force, rtol_disp, atol_force_factor, atol_disp_factor, roundoff_factor, roundoff_anchor_factor, caption, linear_algebra, min_delta_lambda, control, control_target, stages, name, loads, constraints, interface_materials, sections, crack_trackers, crack_tracker, max_cracks, cohesive_material, user_modules, log_level, nodal_masses_by_group, nodal_masses_by_coord, tractions, tractions_by_group, thermal_loads, bond, law, diameter, perimeter, integration, points, area, hosts, subdivisions, max_subdivisions, line_search, softening, sigma_t0, G_f, K_e, model_code_2010, interfaces, pair, split, K_n, K_t, mu, interface, line_loads, q, q_local, projected, diagrams, stations, diagram, reference, position, value},
+  keywords={nodes, materials, elements, mesh, mesh_material, mesh_thickness, mesh_quadrature, mesh_physical_groups, mesh_element, geometry, parameters, order, element_shape, serendipity, history, columns, displacement, reaction, reduce, scale, every, at, group, file, structured, blocks, length, ratio, origin, exclude, diagonal, mapping, groups, merge_tol, near, energy, external_work, elastic, dissipated, element, var, component, end, where, ids, mises, max_principal, plots, deformed, curve, field, field_label, limits, edges, label_column, show_undeformed, compare, labels, xlabel, ylabel, zoom, markers, title, final, quadrature, boundary_conditions, boundary_conditions_by_node, boundary_conditions_by_coord, boundary_conditions_by_group, point_loads, point_loads_by_node, point_loads_by_coord, point_loads_by_group, body_force, gravity, density, nodal_masses, node_id, linear_constraints, slave, masters, coefficients, g, dof, node, solver, output, file_name, pre_process, export, results, text_export, frequency, nodal_results, element_results, format, id, type, coords, ref_vector, A, I, Iy, Iz, J, As, E, nu, sigma_y, H, hypothesis, ux, uy, uz, rx, ry, rz, tol, coord, val, num_steps, max_iter, adaptive, tol_iter, max_lambda, initial_dl, initial_dlambda, initial_tau,max_steps, material, thickness, kappa_0, alpha, cohesion, phi_deg, psi_deg, variant, n_modes, sigma, which, tolerance, lumping, t_end, dt, beta, gamma, rayleigh, alpha_rayleigh, beta_rayleigh, xi1, omega1, xi2, omega2, u0, u0_dot, F_func, freeze_tangent_after_iter, convergence, rtol_force, rtol_disp, atol_force_factor, atol_disp_factor, roundoff_factor, roundoff_anchor_factor, caption, linear_algebra, min_delta_lambda, control, control_target, stages, name, loads, constraints, interface_materials, sections, crack_trackers, crack_tracker, max_cracks, cohesive_material, user_modules, log_level, nodal_masses_by_group, nodal_masses_by_coord, tractions, tractions_by_group, thermal_loads, bond, law, diameter, perimeter, integration, points, area, hosts, subdivisions, max_subdivisions, line_search, small_strain_limit, softening, sigma_t0, G_f, K_e, model_code_2010, interfaces, pair, split, K_n, K_t, mu, interface, line_loads, q, q_local, projected, diagrams, stations, diagram, reference, position, value},
   keywordstyle=\color{yamlkey}\bfseries,
   ndkeywords={true, false, null, all, all_steps, last_step, plane_stress, plane_strain, plane_strain_matched, outer_cone, inner_cone, consistent, lumped, LinearSolver, NonlinearSolver, ArcLengthSolver, ModalSolver, NewmarkSolver, NewtonNewmarkSolver, Elastic1D, Elastic2D, Elastoplastic1D, VonMises2D, IsotropicDamage1D, IsotropicDamage2D, IsotropicDamageCrackBand2D, IsotropicDamageCrackBand3D, TensionCompressionDamage2D, TensionCompressionDamage3D, DruckerPrager2D, CableMaterial1D, Truss2D, Truss2DCorot, Truss3D, Truss3DCorot, Truss2D3, Truss3D3, Cable2DCorot, Cable3DCorot, Frame2DEuler, Frame2DTimoshenko, Frame2DEulerCorot, Frame3D, Quad4, Quad8, Quad9, Tri3, Tri6, IndirectDisplacementSolver, HHTSolver, NewtonHHTSolver, ManderConcrete1D, EmbeddedReinforcement, BondSlipModelCode, BondSlipMultilinear, CohesiveDamageIsotropic, CohesiveDamageMixedMode, CST_Embedded2D, CrackTracking, PrescribedCrackPath, nodal, gauss, pullout, splitting, ContactPenalty, Interface2D4, Interface2D6, Interface3D6, Interface3D8, jump, traction, contact_pressure},
   ndkeywordstyle=\color{yamlval}\bfseries,
@@ -2446,9 +2446,30 @@ solver:
 
 \end{lstlisting}
 
-\textbf{Parámetros}: \texttt{convergence} (bloque con \texttt{rtol\_force}, \texttt{rtol\_disp}, \texttt{atol\_\allowbreak{}force\_\allowbreak{}factor}, \texttt{atol\_disp\_factor}, \texttt{roundoff\_factor}, \texttt{roundoff\_\allowbreak{}anchor\_\allowbreak{}factor}; ver \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0007-tolerancias-convergencia-solvers.md}{ADR 0007}), \texttt{max\_iter}, \texttt{num\_steps}, \texttt{adaptive}, \texttt{min\_delta\_lambda}, \texttt{linear\_algebra}, \texttt{freeze\_\allowbreak{}tangent\_\allowbreak{}after\_\allowbreak{}iter}.
+\textbf{Parámetros}: \texttt{convergence} (bloque con \texttt{rtol\_force}, \texttt{rtol\_disp}, \texttt{atol\_\allowbreak{}force\_\allowbreak{}factor}, \texttt{atol\_disp\_factor}, \texttt{roundoff\_factor}, \texttt{roundoff\_\allowbreak{}anchor\_\allowbreak{}factor}; ver \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0007-tolerancias-convergencia-solvers.md}{ADR 0007}), \texttt{max\_iter}, \texttt{num\_steps}, \texttt{adaptive}, \texttt{min\_delta\_lambda}, \texttt{linear\_algebra}, \texttt{freeze\_\allowbreak{}tangent\_\allowbreak{}after\_\allowbreak{}iter}, \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}.
 
 \textbf{Limitación}: no puede atravesar puntos límite (snap-through) ni recorrer ramas con derivada negativa de la curva carga-desplazamiento. Para esos casos \ensuremath{\to} \texttt{ArcLengthSolver}.
+
+\subsection{Estabilidad del equilibrio aceptado y rango de pequeñas deformaciones (ADR 0045)}
+
+Que el Newton converja no garantiza que el equilibrio sea el físico: una columna perfecta cargada por encima de su carga de pandeo sigue recta, y una armadura con un mecanismo puede converger a un punto de silla. En cada paso confirmado de un análisis estático no lineal (\texttt{NonlinearSolver}, la familia del arco y los solvers de los módulos de usuario) Solidum comprueba dos cosas:
+
+\begin{itemize}
+  \item \textbf{Estabilidad}: cuenta los autovalores negativos de la tangente reducida aceptada. Definida positiva \ensuremath{\Rightarrow} estable; con algún autovalor negativo \ensuremath{\Rightarrow} inestable, con la carga muerta al \ensuremath{\lambda} del paso (o con los desplazamientos impuestos fijos, si los hay). Se evalúa cuando la tangente es \textbf{simétrica y consistente}: con daño de Rankine o Mazars (no simétrica), IMPL-EX (tangente secante) o contacto con fricción, una línea INFO al empezar dice que no se evalúa y por qué.
+  \item \textbf{Rango de pequeñas deformaciones} de los elementos corrotacionales, que declaran \texttt{|\ensuremath{\varepsilon}| \ensuremath{\lesssim} 1 \%}: |\ensuremath{\varepsilon}| en las barras, sólo el alargamiento en los cables (uno flojo puede acortarse cualquier cantidad con N = 0), y en el marco la deformación de la fibra extrema, con las fibras de su sección o, con sólo A e I, con la cota inferior $\sqrt{\varepsilon_0^2 + (\kappa\sqrt{I/A})^2}$, que no pasa del valor real en ninguna sección (llega tarde, nunca en falso). El marco tiene además un aviso de malla: el acortamiento por flexión que desprecia equivale a una deformación axial espuria $\bar\theta^2/6$; con el umbral de 1 \%, si el giro de las secciones respecto de la cuerda pasa de 14\ensuremath{^{\circ}}, hay que refinar la malla.
+\end{itemize}
+
+El umbral es \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit} (una deformación; por omisión 0.01):
+
+\begin{lstlisting}[language=yaml]
+solver:
+  type: NonlinearSolver
+  num_steps: 20
+  small_strain_limit: 0.02   # opcional; sin esta línea, 0.01
+
+\end{lstlisting}
+
+Los avisos salen cuando la situación aparece o cambia, no en cada paso: \textit{el equilibrio aceptado es inestable (K\_T tiene N autovalor(es) negativo(s))}, con sus causas posibles; \textit{un autovalor de K\_T es prácticamente nulo} (punto crítico o tangente singular); \textit{N elemento(s) pasan del rango de pequeñas deformaciones}; \textit{el giro de las secciones respecto de la cuerda es grande: refine la malla}. Al final, una línea INFO resume el análisis (\textit{Estabilidad: equilibrio inestable en 12 de 40 pasos aceptados\ldots{}}). El historial por paso queda en \texttt{SolveResult.\allowbreak{}stability} (\texttt{negative\_\allowbreak{}eigenvalues}, \texttt{indeterminate}, \texttt{strain\_ratio}, \texttt{worst\_element}, \texttt{unstable\_steps}, \texttt{first\_unstable}). La comprobación no cambia el Newton ni sus resultados.
 
 \section{\texttt{ArcLengthSolver} --- longitud de arco cilíndrico (Crisfield)}
 
@@ -2509,6 +2530,8 @@ solver:
 En el arco, \texttt{control} sólo mide: la restricción del paso sigue siendo la longitud de arco, así que el trazado pasa puntos límite. El paso que cruza el objetivo se repite con llegada exacta: el último punto tiene exactamente el valor pedido. Si \texttt{max\_lambda} llega antes, se detiene ahí.
 
 \texttt{lambda\_final}, \texttt{steps\_done}, \texttt{n\_bisections} y \texttt{U\_final} dicen hasta dónde llegó (último paso convergido), también tras una excepción, y \texttt{solve()} los reinicia al empezar. \texttt{solidum.run} copia el motivo en \texttt{SolveResult.\allowbreak{}termination}. \texttt{NonlinearSolver} deja los mismos atributos (\texttt{\textquotedbl{}max\_lambda\textquotedbl{}} al completar la carga, \texttt{\textquotedbl{}diverged\textquotedbl{}} antes de lanzar).
+
+\textbf{Estabilidad en el arco} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045}; ver «Estabilidad del equilibrio aceptado» en \texttt{NonlinearSolver}): tras un punto límite la tangente tiene un autovalor negativo en toda la rama descendente, y eso es lo esperado: el arco recorre a propósito equilibrios que con la carga fija serían inestables. Por eso el número de autovalores negativos va en la línea INFO de cada paso (\texttt{| autovalores negativos de K\_\allowbreak{}T: 1}) sin aviso, y sólo hay aviso en dos casos: si el conteo cambia \textbf{sin que \ensuremath{\lambda} cambie de sentido} a lo largo del camino, la trayectoria cruzó un punto de bifurcación y la rama seguida puede no ser la física (una imperfección permite seguir la rama postcrítica); y si llega a 2 o más, la trayectoria pasó por más de un punto crítico. El sentido de \ensuremath{\lambda} se toma de la tangente del camino en el paso aceptado, no de la diferencia entre dos pasos: un paso que salta el pico puede tener \ensuremath{\Delta}\ensuremath{\lambda} \textgreater{} 0 ya en la rama descendente.
 
 \textbf{Referencia}: Crisfield, \textquotedbl{}A fast incremental/iterative solution procedure that handles snap-through\textquotedbl{} (\textit{Computers \& Structures}, 1981).
 
@@ -4151,6 +4174,46 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
   Una etapa en el tiempo, modal, armónica, espectral o de perturbación lineal (\texttt{LinearSolver} sobre una etapa) no puede cambiar los apoyos: cómo varía el valor impuesto en el tiempo, o sobre qué estado se linealiza con otros apoyos, son decisiones físicas pendientes. Declárelos en el nivel raíz o en una etapa estática anterior.
 
 \begin{itemize}
+  \item \textbf{Aviso:} \textit{el equilibrio aceptado es inestable (K\_T tiene N autovalor(es) negativo(s))} (análisis estático no lineal, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  El Newton convergió, pero a un equilibrio que no se sostiene: la tangente reducida tiene N autovalores negativos. Causas típicas: una bifurcación rebasada (una columna perfecta cargada por encima de su carga de pandeo sigue recta: introducir una imperfección), un snap-back saltado con desplazamiento impuesto (usar longitud de arco) o un ablandamiento que no localizó (varios elementos ablandando a la vez donde la física localizaría en uno). Si la carga crece hacia un punto límite, el aviso dice que se pasó: el resultado de ese paso en adelante no es una respuesta física.
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{el número de autovalores negativos de K\_T pasó de a a b sin que \ensuremath{\lambda} cambiara de sentido} (longitud de arco, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  La trayectoria cruzó un punto de bifurcación; la rama que sigue puede no ser la física (la columna perfecta que sigue recta). Con una imperfección pequeña el trazado sigue la rama postcrítica. Un punto límite (el pico de una curva) no da este aviso: el conteo cambia, pero \ensuremath{\lambda} también cambia de sentido. \textit{K\_T tiene N autovalores negativos} con N \ensuremath{\ge} 2 dice que la trayectoria pasó por más de un punto crítico.
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{un autovalor de K\_T es prácticamente nulo\ldots{}} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  El equilibrio aceptado está en un punto crítico (carga de pandeo, punto límite) o la tangente es singular, y su estabilidad no se puede decidir: el autovalor más cercano a cero de la tangente, escalada por su diagonal, es del orden del redondeo. Sale en una franja muy estrecha alrededor de una carga crítica (más ancha cuanto más fina la malla); si persiste lejos de ella, revisar si el modelo tiene una parte sin rigidez (un mecanismo).
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{N elemento(s) pasan del rango de pequeñas deformaciones (umbral 1 \%)\ldots{}} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  Las barras, los cables y el marco corrotacionales admiten giros y desplazamientos grandes, pero con deformaciones pequeñas. Por encima del umbral sus resultados ya no son fiables. En el marco con sólo A e I la medida es una cota inferior de la deformación de la fibra extrema, así que el aviso puede llegar tarde, nunca en falso. El umbral se cambia con \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit} en el bloque \texttt{solver}.
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{el giro de las secciones respecto de la cuerda es grande\ldots{} refine la malla} (marco corrotacional, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  El marco mide su alargamiento sobre la cuerda y desprecia el acortamiento por flexión, que equivale a una deformación axial espuria \ensuremath{\theta}̄\ensuremath{^{2}}/6 (1 \% a 14\ensuremath{^{\circ}}). Baja al refinar la malla.
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{no se pudo comprobar el número de autovalores negativos de K\_T (\ldots{}); el paso queda sin evaluar} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  La factorización con la que Solidum cuenta los autovalores no superó su control de precisión en ese paso (el motivo va entre paréntesis), así que no dice nada sobre la estabilidad: el paso queda «sin evaluar», no «estable». Sale una vez por análisis; los demás pasos se siguen evaluando. En el arco la línea del paso dice \textit{autovalores negativos de K\_T: no comprobado}.
+
+\begin{itemize}
+  \item \textbf{Aviso:} \textit{La estabilidad del equilibrio deja de evaluarse: memoria insuficiente\ldots{}} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045})
+\end{itemize}
+  No hubo memoria para la factorización extra con la que se cuentan los autovalores. El análisis sigue sin el conteo; en el arco, la línea de cada paso dice \textit{sin evaluar}, y el resumen final cuenta esos pasos como «sin evaluar».
+
+\begin{itemize}
+  \item \textbf{INFO:} \textit{La estabilidad del equilibrio no se evalúa: \ldots{}}
+\end{itemize}
+  La tangente no es simétrica (daño de Rankine o Mazars, plasticidad no asociada, contacto con fricción), es secante (IMPL-EX) o el solver algebraico es el iterativo. No es un problema del modelo: sólo dice que el conteo no se hace.
+
+\begin{itemize}
   \item \textbf{Aviso:} \textit{ModalSolver: N autovalor(es) negativo(s)\ldots{} el estado es inestable en esos modos}
 \end{itemize}
   Un modal sobre el estado de una etapa (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0031-analisis-lineales-sobre-el-estado-de-una-etapa.md}{ADR 0031}) usa su rigidez tangente; un autovalor negativo indica que ese estado es inestable en ese modo (por ejemplo, una carga axial por encima de la de pandeo). Los modos quedan en \texttt{ModalResult.\allowbreak{}unstable\_\allowbreak{}modes}, con su autovalor en \texttt{eigenvalues} y frecuencia y periodo \texttt{NaN}. Un \texttt{ResponseSpectrumSolver} sobre ese estado se detiene con \texttt{ValueError} (\textit{el estado sobre el que se calcula tiene modos inestables}): revisar la carga de la etapa.
@@ -4214,8 +4277,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 28 de noviembre de 2026, 21:26\\[0.5em]
-Commit Git: \texttt{80e5c10}\\[1em]
+Compilado el 29 de noviembre de 2026, 18:34\\[0.5em]
+Commit Git: \texttt{4adcf5c}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}

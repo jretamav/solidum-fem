@@ -891,7 +891,7 @@ Un módulo nuevo no se da de alta en el test, y todas las pruebas pasan también
 
 En lugar de imponer métodos abstractos cuando el comportamiento puede inferirse del dato, Solidum FEM declara los contratos como atributos de clase: \texttt{STRAIN\_DIM} (1, 3 o 6), \texttt{DOF\_NAMES} (lista de nombres de DOF por nodo), \texttt{N\_\allowbreak{}INTEGRATION\_\allowbreak{}POINTS}, \texttt{PRIMARY\_\allowbreak{}STATE\_\allowbreak{}VAR}, \texttt{IS\_\allowbreak{}LINEAR\_\allowbreak{}ELASTIC}. La clase base los lee y se autoconfigura: registra los DOF, valida la compatibilidad material\ensuremath{\leftrightarrow}elemento e inicializa el \texttt{ElementState} con la forma correcta. Este mecanismo sustituye los métodos \texttt{setup()} repetitivos que cada subclase tendría que implementar.
 
-El mismo criterio rige los contratos que llegaron después: \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES} (celda y nodos de referencia del elemento, \hyperref[adr:0022]{ADR 0022}), que usan el generador de mallas estructuradas (también por bloques, \hyperref[adr:0037]{ADR 0037}), la medida de la calidad de la malla (que evalúa \texttt{det J} en los nodos de referencia con la cinemática compilada del elemento), la verificación por soluciones manufacturadas, la localización de puntos, el refuerzo embebido para saber cuántos nodos tiene una barra y el lector de Gmsh, que lleva los nodos de cada celda al orden del elemento casando sus coordenadas de referencia (sin tablas de permutación por tipo) y reorienta las celdas con jacobiano negativo; \texttt{GEOMETRICALLY\_\allowbreak{}NONLINEAR} (\hyperref[adr:0019]{ADR 0019}); \texttt{SECANT\_UNLOADING} de los materiales (\hyperref[adr:0038]{ADR 0038}: descarga por la secante hasta el origen, condición para que la energía elástica de la historia sea \texttt{½\ensuremath{\cdot}U\ensuremath{\cdot}F\_int}); \texttt{STATE\_ANGLES} de los materiales (\hyperref[adr:0036]{ADR 0036}, 2026-11-25: las variables internas que son una dirección, que el VTK por celda no promedia); \texttt{GEOMETRY} y \texttt{JUMP\_DIM} de los materiales de interfaz (\hyperref[adr:0033]{ADR 0033}: superficie o línea, y número de componentes admitidas, \texttt{None} si las de 2D y 3D), que el consumidor comprueba con \texttt{accepts(geometría, n)}; \texttt{VTK\_\allowbreak{}EXPORT = False} en un elemento que el exportador debe omitir sin aviso (las interfaces de adherencia generadas, que no tienen celda VTK); y \texttt{YAML\_KEYS} en una clase de familia, las claves adicionales que su \texttt{from\_yaml} traduce y que el lector no debe rechazar como desconocidas.
+El mismo criterio rige los contratos que llegaron después: \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES} (celda y nodos de referencia del elemento, \hyperref[adr:0022]{ADR 0022}), que usan el generador de mallas estructuradas (también por bloques, \hyperref[adr:0037]{ADR 0037}), la medida de la calidad de la malla (que evalúa \texttt{det J} en los nodos de referencia con la cinemática compilada del elemento), la verificación por soluciones manufacturadas, la localización de puntos, el refuerzo embebido para saber cuántos nodos tiene una barra y el lector de Gmsh, que lleva los nodos de cada celda al orden del elemento casando sus coordenadas de referencia (sin tablas de permutación por tipo) y reorienta las celdas con jacobiano negativo; \texttt{GEOMETRICALLY\_\allowbreak{}NONLINEAR} (\hyperref[adr:0019]{ADR 0019}); \texttt{SECANT\_UNLOADING} de los materiales (\hyperref[adr:0038]{ADR 0038}: descarga por la secante hasta el origen, condición para que la energía elástica de la historia sea \texttt{½\ensuremath{\cdot}U\ensuremath{\cdot}F\_int}); \texttt{STATE\_ANGLES} de los materiales (\hyperref[adr:0036]{ADR 0036}, 2026-11-25: las variables internas que son una dirección, que el VTK por celda no promedia); \texttt{GEOMETRY} y \texttt{JUMP\_DIM} de los materiales de interfaz (\hyperref[adr:0033]{ADR 0033}: superficie o línea, y número de componentes admitidas, \texttt{None} si las de 2D y 3D), que el consumidor comprueba con \texttt{accepts(geometría, n)}; \texttt{VTK\_\allowbreak{}EXPORT = False} en un elemento que el exportador debe omitir sin aviso (las interfaces de adherencia generadas, que no tienen celda VTK); \texttt{YAML\_KEYS} en una clase de familia, las claves adicionales que su \texttt{from\_yaml} traduce y que el lector no debe rechazar como desconocidas; y \texttt{SMALL\_\allowbreak{}STRAIN\_\allowbreak{}MEASURES} (\hyperref[adr:0045]{ADR 0045}, 2026-11-29), las medidas del rango de pequeñas deformaciones que vigila el monitor de estabilidad, que \textbf{toda clase de elemento registrada declara en su propio cuerpo} (\texttt{()} si no tiene rango que vigilar; un barrido lo exige, para que el elemento N+1 tenga que decidirlo y no herede en silencio el de su clase madre), con su método puro \texttt{small\_\allowbreak{}strain\_\allowbreak{}measures(U)}. En los materiales, \texttt{has\_\allowbreak{}consistent\_\allowbreak{}tangent} (por omisión, \texttt{not uses\_\allowbreak{}pseudo\_\allowbreak{}time}) dice si su tangente es la consistente, condición para que la inercia de la tangente diga algo de la estabilidad.
 
 Un atributo de clase puede sobrescribirse por instancia cuando el dato depende de la construcción, no de la clase: un marco con sección fija \texttt{N\_\allowbreak{}INTEGRATION\_\allowbreak{}POINTS = n\_\allowbreak{}ip} en la instancia antes de construir su \texttt{ElementState}, mientras la clase conserva el valor de su camino por defecto (\hyperref[adr:0021]{ADR 0021}). \texttt{Material.\allowbreak{}IS\_\allowbreak{}LINEAR\_\allowbreak{}ELASTIC} (por defecto \texttt{False}; \texttt{True} en \texttt{Elastic1D}, \texttt{Elastic2D}, \texttt{Elastic3D} y \texttt{Orthotropic2D}) declara que la respuesta del material es lineal y sin historia; el barrido de contrato de materiales lo recorre, y los marcos lo exigen en su camino de forma cerrada.
 
@@ -1011,6 +1011,18 @@ Dentro de un Newton no se rechaza nada a lo largo del trazado: cerca de un punto
 Un backend que no tiene pivotes (el iterativo) lo declara con \texttt{n\_\allowbreak{}small\_\allowbreak{}pivots = None}, y la red avisa de que la comprobación no se hace en vez de leer un cero.
 
 El principio que el mecanismo materializa es general: \textbf{un problema mal planteado lo detecta el sistema y lo explica en el lenguaje del modelo}, no lo diagnostica el usuario a partir de un síntoma numérico.
+
+\section{Estabilidad del equilibrio aceptado}
+
+El mismo principio se extiende a lo largo del trazado no lineal (\hyperref[adr:0045]{ADR 0045}): un Newton que converge no dice si el equilibrio es estable ni si los elementos siguen en su rango de validez. Un \textbf{monitor} (\texttt{solidum/\allowbreak{}math/\allowbreak{}solvers/\allowbreak{}stability.\allowbreak{}py}) observa cada paso confirmado:
+
+\begin{itemize}
+  \item \textbf{Dónde se engancha.} El corrector compartido llama a su \texttt{accepted\_\allowbreak{}step\_\allowbreak{}observer} tras un \texttt{on\_converged} que confirmó el paso (\texttt{on\_converged} devuelve \texttt{False} cuando no confirma: el paso del arco que rebasa el final y se repite con llegada exacta). Lo instala y lo cierra el decorador \texttt{releases\_\allowbreak{}corrector}, que ya envuelve el \texttt{solve} de todo solver con corrector, en los estáticos con rigidez actualizada: lo heredan las variantes y los módulos de usuario sin una línea propia, aunque reescriban \texttt{solve}.
+  \item \textbf{Qué matriz.} La tangente aceptada, \texttt{state[0]} del iterado convergido, reducida con las restricciones vigentes, \textbf{antes} de confirmar (con daño, la de después de confirmar es la de descarga y diría siempre «estable»). El problema de Newton la entrega (\texttt{reduced\_tangent}), junto con \texttt{load\_factor\_of}, \texttt{displacements\_of} y, en la familia del arco, \texttt{path\_direction}.
+  \item \textbf{Con qué factorización.} \texttt{LDLTSolver}, aparte de la del Newton (Pardiso en un handle propio, o SuperLU simétrico): el Newton, su factor retenido y sus resultados no cambian. Una huella de la matriz evita refactorizar una tangente idéntica.
+  \item \textbf{Alcance.} Una sola función (\texttt{inertia\_scope}): tangente simétrica (\texttt{IS\_SYMMETRIC}, \texttt{PRESERVES\_\allowbreak{}SYMMETRY}) y consistente (\texttt{has\_\allowbreak{}consistent\_\allowbreak{}tangent}). Fuera de alcance, «no evaluado» con su causa, una vez, y ninguna factorización.
+  \item \textbf{Salida.} Avisos por transiciones en el registro y el historial \texttt{SolveResult.\allowbreak{}stability} (\texttt{StabilityHistory}), que \texttt{solidum.run} lee del solver como \texttt{termination}. Un fallo de memoria o de factorización de la inercia es «no disponible»: el análisis sigue.
+\end{itemize}
 
 
 
@@ -1654,6 +1666,17 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 \textbf{Consecuencia.} Un elemento de línea nuevo recibe la carga y los diagramas sin tocar el lector ni la salida. El VTK de los marcos con carga distribuida pasa a dar las fuerzas internas de extremo. Límites: sin cargas puntuales en el vano, carga muerta, sin diagramas en las armaduras cuadráticas ni en el tiempo.
 
+\section{ADR 0045 --- Inercia de la tangente aceptada y aviso de equilibrio inestable o fuera de rango}
+\label{adr:0045}
+
+\textbf{Fecha}: 2026-11-29 \ensuremath{\cdot} \textbf{Estado}: aceptado.
+
+\textbf{Contexto.} Un análisis estático no lineal podía converger a un equilibrio inestable (la armadura Pratt sin una diagonal, a un punto de silla con barras al 17 \%; una columna perfecta, recta por encima de su carga crítica) sin que nada lo dijera. El criterio es la inercia de la tangente reducida aceptada (Sylvester), y Solidum no tenía una factorización $LDL^\top$: \texttt{LDLTSolver} era un marcador (deuda \#7).
+
+\textbf{Decisión.} (1) \texttt{LDLTSolver} real con dos motores, Pardiso \texttt{mtype = −2} en un handle propio y SuperLU simétrico sin pivoteo, con el conteo \textbf{comprobado o nada}: error hacia atrás sin escalar de dos resoluciones de control (el escalado por la diagonal dejaba pasar conteos falsos con diagonales diminutas). (2) Un monitor (\texttt{solidum/\allowbreak{}math/\allowbreak{}solvers/\allowbreak{}stability.\allowbreak{}py}) que el corrector llama tras confirmar cada paso (\texttt{accepted\_\allowbreak{}step\_\allowbreak{}observer}; \texttt{on\_converged} devuelve \texttt{False} si no confirma), instalado por \texttt{@releases\_\allowbreak{}corrector} en todo solver estático con rigidez actualizada, también en los módulos de usuario; usa la tangente antes de confirmar, valida el protocolo del problema al empezar y recalcula su alcance si cambia la topología. (3) Alcance: tangente simétrica y consistente (\texttt{Material.\allowbreak{}has\_\allowbreak{}consistent\_\allowbreak{}tangent}). (4) «Indeterminado» en dos etapas: filtro de pivote y autovalor más cercano a cero de la tangente escalada frente al residuo del par propio. (5) Rango de pequeñas deformaciones: \texttt{SMALL\_\allowbreak{}STRAIN\_\allowbreak{}MEASURES}, que toda clase de elemento declara en su cuerpo, y \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}. (6) \texttt{SolveResult.\allowbreak{}stability}; avisos por transiciones con los textos aprobados por el usuario. El Newton no cambia.
+
+\textbf{Consecuencia.} Bit a bit los mismos resultados; un 10--12 \% más de tiempo en modelos grandes dentro de alcance y nada fuera de él. Todo elemento nuevo declara sus medidas; un material con tangente no consistente lo declara. Límites: tangentes de punto de silla por construcción (multiplicadores, mixtos u--p) sin atender hasta el primer caso real; la dinámica no entra.
+
 \section{Evolución de esta lista}
 
 Cada decisión de arquitectura de gran calado --- refactor transversal, subsistema nuevo, ruptura de contratos --- produce un ADR adicional. Los siguientes ADR se prevén en las fases de diseño futuras:
@@ -2119,6 +2142,29 @@ Medio. El bloque toca el álgebra de las cargas (\hyperref[adr:0027]{ADR 0027}),
   \item \textbf{Un archivo que la salida escribe sólo a petición puede quedar de otra corrida}: el archivo de cargas sólo se reescribe con la figura \texttt{mesh}, así que la figura lo descarta si es anterior al VTK final. La misma revisión encontró que una etapa final en el tiempo dejaba el archivo vacío (no recibe su carga) y que una referencia sin filas rompía el diagrama; las tres, con su prueba.
 \end{itemize}
 
+\section{Fase 20 --- Estabilidad del equilibrio aceptado}
+
+\textbf{Estado}: implementado (\hyperref[adr:0045]{ADR 0045}, 29 de noviembre de 2026), verificado por el teórico y revisado por el arquitecto antes del commit.
+
+\begin{itemize}
+  \item \textbf{Inercia de la tangente aceptada} en todo análisis estático no lineal con tangente simétrica y consistente, con una factorización aparte de la del Newton (\texttt{LDLTSolver}, Pardiso o SuperLU) y el conteo comprobado o nada. Salda la deuda \#7.
+  \item \textbf{Avisos por transiciones}: equilibrio inestable con control de carga o de desplazamiento; en el arco, bifurcación (el conteo cambia sin que \ensuremath{\lambda} cambie de sentido, con el sentido tomado de la tangente del camino) o dos o más autovalores negativos; «indeterminado» sólo cuando el signo es redondeo.
+  \item \textbf{Rango de pequeñas deformaciones} de barras, cables y marco corrotacionales, y aviso de malla del marco.
+  \item \textbf{Un monitor en el corrector} que heredan todos los solvers estáticos y los módulos de usuario, con historial en \texttt{SolveResult.\allowbreak{}stability}.
+\end{itemize}
+
+\begin{infobox}{Riesgo de arquitectura}
+Medio. Toca la capa algebraica, el corrector compartido y el contrato de los elementos (29 clases declaran sus medidas). Los resultados no cambian (prueba bit a bit y espía de ensamblajes); lo cubren barridos de solvers y de elementos, matrices adversarias para el conteo y los valores analíticos del arco de von Mises y de la columna de Euler.
+\end{infobox}
+
+\subsection{Lecciones de la fase 20}
+
+\begin{itemize}
+  \item \textbf{La salvaguarda propuesta dejaba pasar conteos falsos}: el error hacia atrás escalado por la diagonal se vuelve arbitrariamente pequeño con diagonales diminutas. Sólo se vio con un generador de matrices adversarias; con matrices estructurales nunca falló.
+  \item \textbf{Un umbral físico puede medir otra cosa}: el cociente pivote/diagonal de una viga baja como 1/n\ensuremath{^{3}} con la malla, y el primer umbral de la segunda etapa (n\ensuremath{\cdot}\ensuremath{\varepsilon}) crecía con el modelo. Las dos verificaciones del teórico los encontraron midiendo mallas finas y unidades distintas, no con los casos de las pruebas.
+  \item \textbf{Un registro que afirma lo que no calculó} (la línea del arco que seguía diciendo «0» tras dejar de evaluar) es tan grave como un número falso: el arquitecto lo encontró simulando un fallo de memoria a mitad del trazado.
+\end{itemize}
+
 \section{Mantenimiento de este capítulo}
 
 Cada vez que se cierre la implementación de una fase y se acepte su ADR de apertura, esta sección se actualiza:
@@ -2507,8 +2553,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Arquitectura}\\[0.5em]
 Sigla del manual: \texttt{FF-MA}\\[0.5em]
-Compilado el 28 de noviembre de 2026, 21:26\\[0.5em]
-Commit Git: \texttt{80e5c10}\\[1em]
+Compilado el 29 de noviembre de 2026, 18:31\\[0.5em]
+Commit Git: \texttt{a61dc3e}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/architecture/} mediante \texttt{python manuals/build\_architecture\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
