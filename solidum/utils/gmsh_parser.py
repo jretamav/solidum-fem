@@ -131,7 +131,9 @@ class GmshParser:
             (``thickness``, ``quadrature``: ``Tri3`` no tiene cuadratura);
             un valor ``None`` no se pasa.
         """
-        from solidum.utils.yaml_parser import _constructor_kwargs
+        from solidum.core.element import TOTAL_LAGRANGIAN
+        from solidum.utils.yaml_parser import (
+            _constructor_kwargs, missing_total_lagrangian, total_lagrangian_variant)
         group_specs = group_specs or {}
         _log.info(f"Leyendo malla Gmsh desde: {self.filepath} ...")
         mesh = meshio.read(self.filepath, file_format="gmsh")
@@ -194,6 +196,15 @@ class GmshParser:
                 name = spec.get('element') or cell_default
                 if name is None:
                     continue
+                if spec.get('kinematics') == TOTAL_LAGRANGIAN:
+                    # La celda por omisión, a su variante de Lagrangiano total
+                    # (ADR 0046 punto 1; la explícita ya viene traducida y sin
+                    # variante ya es error en la receta, spec Quad4TL Q14).
+                    variant = total_lagrangian_variant(name)
+                    if variant is None:
+                        raise ValueError(missing_total_lagrangian(
+                            name, mesh_level=group_name not in group_specs))
+                    name = variant
                 cls = ElementRegistry.get(name)
                 nodes = self._ordered_nodes(cls, name, block.type, ref_cell, ref_coords,
                                             connectivity, group_name)

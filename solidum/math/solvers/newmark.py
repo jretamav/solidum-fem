@@ -16,7 +16,10 @@ import scipy.sparse as sp
 
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.convergence import ConvergenceCriterion, roundoff_scale
-from solidum.math.damping import resolve_rayleigh_config
+from solidum.math.damping import (
+    reject_stiffness_damping_with_large_rotations,
+    resolve_rayleigh_config,
+)
 from solidum.math.linalg import StiffnessProperties, select_solver
 from solidum.math.solvers._shared import (
     TransientTerminationMixin,
@@ -95,6 +98,17 @@ class NewmarkSolver(TransientTerminationMixin):
     expanden con ``T`` (``u = T·u_libre + g``, ``u̇ = T·u̇_libre``,
     ``ü = T·ü_libre``). Verificado con el oráculo del nodo fundido en
     ``tests/test_mpc_dynamic.py`` (auditoría de las MPC, 2026-09-30).
+
+    Es la linealización en ``u = 0`` (spec ``Quad4TL`` Q4 y Q13): al empezar
+    confirma sólo la cinemática linealizada de los elementos
+    (``Assembler.commit_linearized_kinematics``), y los pasos no los evalúan.
+    El estado guardado de los elementos (esfuerzos, variables internas) es el
+    de antes del análisis: quien lo lea en un ``step_callback`` o al terminar
+    (p. ej. ``VtkExporter.export``) debe evaluarlos antes en ``U``,
+    ``assembler.assemble_non_linear_system(U, linearized=True)``, y leer el
+    estado de prueba (``export(..., trial=True)``), como hace el escritor de
+    resultados del YAML. Lo mismo en ``HHTSolver`` y en
+    ``CentralDifferenceSolver`` lineal.
     """
 
     PIPELINE_KIND = "transient"
@@ -580,6 +594,8 @@ class NewtonNewmarkSolver(NewmarkSolver):
         alpha_r, beta_r = resolve_rayleigh_config(
             self.rayleigh_cfg, source=type(self).__name__,
         )
+        reject_stiffness_damping_with_large_rotations(
+            self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0
 
         # Reducción de las matrices invariantes en el tiempo.
@@ -1074,6 +1090,8 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         alpha_r, beta_r = resolve_rayleigh_config(
             self.rayleigh_cfg, source=type(self).__name__,
         )
+        reject_stiffness_damping_with_large_rotations(
+            self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0
 
         M_red = reduce_matrix(M, T_op)

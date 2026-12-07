@@ -733,6 +733,31 @@ def _batch_kin_tet10(pt, coords, B):
     return _kin3d_core(_dN_tet10(pt[0], pt[1], pt[2]), coords, B)
 
 
+# Gradientes compilados de los sólidos 3D (``BATCH_GRADIENT``, firma
+# ``KIN_SIG`` con ``B = dN/dX`` ``(3, n)``): los usa el integrador de los
+# sólidos en Lagrangiano total (ADR 0046, punto 2). El del Hex8 es
+# ``_batch_grad_hex8``.
+
+@njit(cache=True)
+def _batch_grad_tet4(pt, coords, B):
+    return _grad3d_core(_DN_TET4, coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_hex20(pt, coords, B):
+    return _grad3d_core(_dN_hex20(pt[0], pt[1], pt[2]), coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_hex27(pt, coords, B):
+    return _grad3d_core(_dN_hex27(pt[0], pt[1], pt[2]), coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_tet10(pt, coords, B):
+    return _grad3d_core(_dN_tet10(pt[0], pt[1], pt[2]), coords, B)
+
+
 # ---------------------------------------------------------------------------
 # Expansor escalar → bloque 3D para masa traslacional.
 # ---------------------------------------------------------------------------

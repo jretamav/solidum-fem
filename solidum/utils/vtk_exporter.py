@@ -193,6 +193,22 @@ _CELL_3D = {4: "tetra", 8: "hexahedron", 10: "tetra10",
 # Nombres y orden de las seis componentes de esfuerzo exportadas.
 STRESS_COMPONENT_NAMES = ("Sigma_XX", "Sigma_YY", "Sigma_ZZ",
                           "Tau_XY", "Tau_YZ", "Tau_XZ")
+#: Segundo esfuerzo de Piola-Kirchhoff, en ejes de la referencia (ADR 0046
+#: punto 5): sólo en los modelos con elementos que convierten su estado
+#: (``point_output``, los sólidos en Lagrangiano total). En los sólidos de
+#: cinemática lineal vale σ; en las demás celdas, NaN.
+PK2_COMPONENT_NAMES = ("S_XX", "S_YY", "S_ZZ", "S_XY", "S_YZ", "S_XZ")
+
+
+#: Campo por celda del VTK: 1 en los elementos de cinemática no lineal
+#: (``GEOMETRICALLY_NONLINEAR``), 0 en los demás; sólo si el modelo tiene
+#: alguno. Lo lee la figura de la deformada (escala real, Q7). Es un campo por
+#: celda y no un dato de campo porque meshio no escribe ``field_data`` en el
+#: VTU (*medido* con meshio 5.3.5; revisión del arquitecto del 2026-11-30).
+GEOMETRICALLY_NONLINEAR_FIELD = "Geometrically_Nonlinear"
+
+
+from solidum.core.element import converts_own_state  # noqa: E402  (contrato de core)
 #: Campos nodales que puede escribir el exportador (los de un modelo concreto
 #: son un subconjunto: sin giros no hay ``Rotations``...).
 NODAL_FIELD_NAMES = ("Displacements", "Rotations", "Temperature", "Supports", "Supports_Rot",
@@ -280,7 +296,7 @@ def _six_components(avg: np.ndarray, szz: np.ndarray | None) -> np.ndarray:
     )
 
 
-def element_average_stress(elem, U: np.ndarray | None) -> np.ndarray:
+def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> np.ndarray:
     """Esfuerzo promedio del elemento, shape ``(6,)`` en el orden de
     :data:`STRESS_COMPONENT_NAMES`. Camino por elemento.
 
@@ -288,11 +304,17 @@ def element_average_stress(elem, U: np.ndarray | None) -> np.ndarray:
     En 2D completa ``σ_zz`` con ``material.out_of_plane_stress`` punto a
     punto (usa el estado committed de cada punto, como la propia
     reevaluación). Ceros si ``U`` es ``None`` o el elemento no es un sólido
-    mecánico.
+    mecánico. Un elemento que convierte su propio estado lo lee del estado
+    confirmado o, con ``trial``, del de prueba (el de los análisis lineales,
+    ver :meth:`VtkExporter.export`).
     """
     out = np.zeros(6)
     if U is None or not _is_mechanical_solid(elem):
         return out
+    if converts_own_state(elem):
+        # Elemento que convierte su propio estado (cinemática no lineal, ADR
+        # 0046 punto 5): Cauchy con σ_zz, desde el estado guardado.
+        return np.asarray(elem.point_output(U, trial=trial)["stress"], dtype=float).mean(axis=0)
     stresses = np.asarray(elem.compute_gauss_state(U)["stress"], dtype=float)
     if stresses.ndim != 2 or stresses.shape[0] == 0:
         return out
@@ -356,11 +378,13 @@ def _flatten_states(entries):
             yield sv
 
 
-def _state_var_avg(elem) -> float:
+def _state_var_avg(elem, trial: bool = False) -> float:
     """Promedio de la ``PRIMARY_STATE_VAR`` de los materiales del elemento
-    sobre el estado committed de todos sus puntos materiales (puntos de
-    Gauss; en un marco con sección, además, sus fibras)."""
-    state_vars_list = getattr(getattr(elem, "state", None), "vars", None)
+    sobre el estado committed (o el de prueba) de todos sus puntos
+    materiales (puntos de Gauss; en un marco con sección, además, sus
+    fibras)."""
+    state_vars_list = getattr(getattr(elem, "state", None),
+                              "vars_trial" if trial else "vars", None)
     if state_vars_list is None:
         return 0.0
     # Con sección, sólo los puntos materiales físicos: sin los estados
@@ -440,11 +464,12 @@ def state_variable_names(elements) -> tuple[list[str], set]:
 
 
 def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: list,
-                       names: list[str], angles: set) -> dict:
+                       names: list[str], angles: set, trial: bool = False) -> dict:
     """Promedio sobre los puntos materiales de cada variable interna escalar,
-    por celda: ``{nombre: {tipo_de_celda: (n_celdas,)}}``. ``NaN`` en las
-    celdas cuyo material no tiene esa variable; los ángulos y los códigos no
-    se promedian (no figuran)."""
+    por celda: ``{nombre: {tipo_de_celda: (n_celdas,)}}``, del estado
+    confirmado (o del de prueba). ``NaN`` en las celdas cuyo material no
+    tiene esa variable; los ángulos y los códigos no se promedian (no
+    figuran)."""
     wanted = [n for n in names if n not in angles]
     if not wanted:
         return {}
@@ -460,7 +485,8 @@ def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: 
         idx = np.array([slot[p][1] for p in positions], dtype=np.int64)
         fam_angles = _unaveraged(fam.material)
         schema = fam.schema
-        S = fam.state.S_committed.reshape(fam.n_elements, fam.n_gp, -1)
+        S = (fam.state.S_trial if trial else fam.state.S_committed).reshape(
+            fam.n_elements, fam.n_gp, -1)
         for k, (name, shape) in enumerate(zip(schema.names, schema.shapes)):
             if shape != () or name not in fields or name in fam_angles:
                 continue
@@ -469,7 +495,7 @@ def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: 
         if slot[p] is None:
             continue
         elem = elements[p]
-        states = _material_point_states(elem)
+        states = _material_point_states(elem, trial)
         if not states:
             continue
         cell_type, idx = slot[p]
@@ -557,16 +583,17 @@ def _interface_cell_fields(elements, slot, conn_by_type: dict, U: np.ndarray) ->
     return {**jump_fields, **traction_fields}
 
 
-def _family_cell_fields(fam, U: np.ndarray | None):
+def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False):
     """Campos por celda de toda una familia, por arreglos: esfuerzo medio
-    ``(N, 6)``, flujo medio ``(N, 3)`` y ``Internal_State`` ``(N,)``, en
-    el orden de ``fam.elements``. Con ``U = None`` los dos primeros son
-    ceros (como en el camino por elemento)."""
+    ``(N, 6)``, flujo medio ``(N, 3)`` y ``Internal_State`` ``(N,)`` (del
+    estado confirmado o del de prueba), en el orden de ``fam.elements``. Con
+    ``U = None`` los dos primeros son ceros (como en el camino por
+    elemento)."""
     N = fam.n_elements
     stress = np.zeros((N, 6))
     flux = np.zeros((N, 3))
     primary = getattr(fam.material, "PRIMARY_STATE_VAR", None)
-    state = np.zeros(N) if fam.is_thermal else fam.state_average(primary)
+    state = np.zeros(N) if fam.is_thermal else fam.state_average(primary, trial)
     if U is None:
         return stress, flux, state
     gs = fam.gauss_state(U)
@@ -599,7 +626,7 @@ class VtkExporter:
     def export(self, filepath: str, U: np.ndarray | None = None,
                F_ext: np.ndarray | None = None,
                nodal_vars: list | None = None, elem_vars: list | None = None,
-               element_forces: dict | None = None):
+               element_forces: dict | None = None, trial: bool = False):
         """Escribe ``filepath`` (``.vtu``, ``.vtk``… según extensión).
 
         Parameters
@@ -616,6 +643,13 @@ class VtkExporter:
             descuenta la carga distribuida (peso propio, fuerza de cuerpo).
             ``None`` ⇒ se evalúa ``internal_forces(U)`` de cada elemento,
             exacto cuando no hay carga distribuida sobre él.
+        trial
+            Lo que se lee del estado guardado (las variables internas y el
+            esfuerzo de los elementos que convierten su estado) viene del
+            estado de prueba y no del confirmado: el de un integrador lineal
+            en el tiempo, que evalúa los elementos en ``U`` sin confirmar
+            (spec ``Quad4TL`` Q13). Lo que se reevalúa en ``U`` parte siempre
+            del confirmado.
         """
         if meshio is None:
             _log.warning("La librería 'meshio' no está instalada. Omitiendo exportación VTK.")
@@ -733,7 +767,7 @@ class VtkExporter:
             positions = [p for p in positions if slot[p] is not None]
             if not positions:
                 continue
-            stress_f, flux_f, state_f = _family_cell_fields(fam, U_eval)
+            stress_f, flux_f, state_f = _family_cell_fields(fam, U_eval, trial)
             rows = {id(e): r for r, e in enumerate(fam.elements)}
             fam_rows = np.array([rows[id(elements[p])] for p in positions], dtype=np.int64)
             cell_type = slot[positions[0]][0]
@@ -741,13 +775,19 @@ class VtkExporter:
             stress_by_type[cell_type][idx] = stress_f[fam_rows]
             flux_by_type[cell_type][idx] = flux_f[fam_rows]
             state_by_type[cell_type][idx] = state_f[fam_rows]
+        # Salida convertida de los elementos que convierten su estado (una
+        # llamada por elemento para Cauchy y PK2).
+        converted: dict[int, dict] = {}
         for p in loose:
             if slot[p] is None:
                 continue
             elem = elements[p]
             cell_type, idx = slot[p]
-            state_by_type[cell_type][idx] = _state_var_avg(elem)
-            if _is_thermal(elem):
+            state_by_type[cell_type][idx] = _state_var_avg(elem, trial)
+            if U_eval is not None and converts_own_state(elem):
+                converted[p] = elem.point_output(U_eval, trial=trial)
+                stress_by_type[cell_type][idx] = np.asarray(converted[p]["stress"]).mean(axis=0)
+            elif _is_thermal(elem):
                 flux_by_type[cell_type][idx] = _element_average_flux(elem, U_eval)
             elif _is_interface_cell(elem):
                 # Una interfaz no tiene esfuerzo de sólido: «no aplica», no
@@ -756,10 +796,26 @@ class VtkExporter:
             else:
                 stress_by_type[cell_type][idx] = element_average_stress(elem, U_eval)
 
+        # PK2 (ADR 0046 punto 5): sólo si hay elementos que convierten su
+        # estado; σ en los demás sólidos mecánicos, NaN en las demás celdas.
+        pk2_by_type = None
+        if any(converts_own_state(e) for e in elements):
+            pk2_by_type = {ct: np.where(np.asarray(solid_by_type[ct], dtype=bool)[:, None],
+                                        stress_by_type[ct], np.nan)
+                           for ct in conn_by_type}
+            for p, elem in enumerate(elements):
+                if slot[p] is None or not converts_own_state(elem):
+                    continue
+                cell_type, idx = slot[p]
+                pk2_by_type[cell_type][idx] = (
+                    np.asarray(converted[p]["pk2_stress"]).mean(axis=0) if p in converted
+                    else 0.0)
+
         cells = []
         state_arrays, flux_arrays = [], []
         stress_arrays = {name: [] for name in STRESS_COMPONENT_NAMES}
-        vm_arrays = []
+        pk2_arrays = {name: [] for name in PK2_COMPONENT_NAMES}
+        vm_arrays, vm_pk2_arrays = [], []
         for cell_type, conn in conn_by_type.items():
             cells.append((cell_type, np.array(conn, dtype=int)))
             state_arrays.append(state_by_type[cell_type])
@@ -767,6 +823,11 @@ class VtkExporter:
             for k, name in enumerate(STRESS_COMPONENT_NAMES):
                 stress_arrays[name].append(s[:, k])
             vm_arrays.append(von_mises_rows(s))
+            if pk2_by_type is not None:
+                s2 = pk2_by_type[cell_type]
+                for k, name in enumerate(PK2_COMPONENT_NAMES):
+                    pk2_arrays[name].append(s2[:, k])
+                vm_pk2_arrays.append(von_mises_rows(s2))
             flux_arrays.append(flux_by_type[cell_type])
 
         # --- Campos nodales -------------------------------------------------
@@ -808,6 +869,12 @@ class VtkExporter:
                 cell_data[name] = stress_arrays[name]
         if want_cell("Von_Mises"):
             cell_data["Von_Mises"] = vm_arrays
+        if pk2_by_type is not None:
+            for name in PK2_COMPONENT_NAMES:
+                if want_cell(name):
+                    cell_data[name] = pk2_arrays[name]
+            if want_cell("Von_Mises_S"):
+                cell_data["Von_Mises_S"] = vm_pk2_arrays
         if any_temperature and want_cell("Flux"):
             cell_data["Flux"] = flux_arrays
         force_fields = _internal_force_fields(elements, slot, conn_by_type,
@@ -825,13 +892,25 @@ class VtkExporter:
         state_names, angle_names = state_variable_names(elements)
         if any(want_cell(n) for n in state_names):
             state_fields = _state_cell_fields(elements, slot, conn_by_type, groups, loose,
-                                              state_names, angle_names)
+                                              state_names, angle_names, trial)
             for name, per_type in state_fields.items():
                 if want_cell(name) and name not in cell_data:
                     cell_data[name] = [per_type[ct] for ct in conn_by_type]
         if not cell_data:
             cell_data = None
 
+        # El dibujo lee sólo los archivos (ADR 0039): el VTK declara qué
+        # elementos son de cinemática no lineal; con alguno, la deformada se
+        # dibuja a escala real con ``scale: auto`` (decisión del usuario del
+        # 2026-11-30, spec Quad4TL Q7). Se escribe aunque ``element_results``
+        # no lo pida: es un dato del modelo para las figuras.
+        if any(getattr(e, "GEOMETRICALLY_NONLINEAR", False) for e in elements):
+            flags = {ct: np.zeros(len(conn)) for ct, conn in conn_by_type.items()}
+            for p, elem in enumerate(elements):
+                if slot[p] is not None and getattr(elem, "GEOMETRICALLY_NONLINEAR", False):
+                    flags[slot[p][0]][slot[p][1]] = 1.0
+            cell_data = dict(cell_data or {})
+            cell_data[GEOMETRICALLY_NONLINEAR_FIELD] = [flags[ct] for ct in conn_by_type]
         mesh = meshio.Mesh(points, cells, point_data=point_data, cell_data=cell_data)
         mesh.write(filepath)
 
@@ -875,12 +954,33 @@ class VtkExporter:
             if blk is not None:
                 blocks.append((*blk, {}))
         for p in loose:
-            blk = _element_points(elements[p], U, trial, names)
-            if blk is not None:
-                blocks.append((*blk, {}))
+            elem = elements[p]
+            blk = _element_points(elem, U, trial, names)
+            if blk is None:
+                continue
+            fields = {}
+            if converts_own_state(elem):
+                blk, fields = _converted_points(elem, blk, U, trial)
+            blocks.append((*blk, fields))
         blocks.extend(_interface_points(el, U, trial, names) for el in interfaces)
         if not blocks:
             return 0
+        if any(PK2_COMPONENT_NAMES[0] in b[6] for b in blocks):
+            # Modelo con elementos que convierten su estado (ADR 0046 punto 5):
+            # PK2 y ángulos de la deformada también en los demás puntos, donde
+            # coinciden con σ y con el ángulo del material (NaN en las
+            # interfaces, sin esfuerzo de sólido).
+            angle_names = sorted({f for b in blocks for f in b[6] if f.endswith("_current")})
+            for b in blocks:
+                if PK2_COMPONENT_NAMES[0] in b[6]:
+                    continue
+                for k, comp in enumerate(PK2_COMPONENT_NAMES):
+                    b[6][comp] = b[2][:, k]
+                b[6]["Von_Mises_S"] = von_mises_rows(b[2])
+                for f in angle_names:
+                    base = f[: -len("_current")]
+                    if base in b[5]:
+                        b[6][f] = b[5][base]
         pos = np.vstack([_pad_columns(b[0]) for b in blocks])
         n = pos.shape[0]
         sig = np.vstack([b[2] for b in blocks])
@@ -981,6 +1081,27 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
                 col = S[:, schema.offsets[k]].astype(float)
         values[name] = col
     return X, disp, sig, ids, point, values
+
+
+def _converted_points(elem, blk, U: np.ndarray, trial: bool):
+    """Bloque de un elemento que convierte su estado (ADR 0046 punto 5): Cauchy
+    en lugar del esfuerzo guardado, y los campos ``S_*`` y ``Von_Mises_S``
+    (PK2) y ``<ángulo>_current`` (el ángulo de cada ``STATE_ANGLES`` en la
+    configuración deformada, decisión del usuario del 2026-11-30, Q11)."""
+    from solidum.math.finite_strain import current_angle
+    out = elem.point_output(U, trial=trial)
+    blk = (blk[0], blk[1], np.asarray(out["stress"], dtype=float), *blk[3:])
+    pk2 = np.asarray(out["pk2_stress"], dtype=float)
+    fields = {comp: pk2[:, k] for k, comp in enumerate(PK2_COMPONENT_NAMES)}
+    fields["Von_Mises_S"] = von_mises_rows(pk2)
+    values = blk[5]
+    for material in elem.materials():
+        kinds = getattr(material, "STATE_ANGLE_KINDS", {}) or {}
+        for name in getattr(material, "STATE_ANGLES", ()):
+            if name in values:
+                # Cada ángulo declara su tipo (lo exige el barrido de materiales).
+                fields[f"{name}_current"] = current_angle(out["F"], values[name], kinds[name])
+    return blk, fields
 
 
 def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):

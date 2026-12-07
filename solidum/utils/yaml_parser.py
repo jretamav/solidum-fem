@@ -65,6 +65,66 @@ class YamlValidationError(Exception):
         super().__init__("\n\nEl archivo YAML contiene los siguientes errores:\n" + "\n".join(lines))
 
 
+from solidum.core.element import BATCH_FORMULATIONS, TOTAL_LAGRANGIAN  # noqa: E402
+
+#: Cinemáticas de la opción de malla ``kinematics`` (ADR 0046 punto 1): las
+#: formulaciones del camino por lotes.
+MESH_KINEMATICS = BATCH_FORMULATIONS
+
+
+def total_lagrangian_variant(name: str) -> str | None:
+    """Elemento que la opción de malla ``kinematics: total_lagrangian`` pone
+    en lugar de ``name`` (ADR 0046 punto 1):
+
+    - la variante de Lagrangiano total de un sólido (``Quad4`` → ``Quad4TL``):
+      la subclase registrada que declara ``BATCH_FORMULATION =
+      "total_lagrangian"`` y hereda directamente de él, no una tabla de
+      nombres;
+    - ``name`` si ya es geométricamente no lineal (una variante TL, un
+      corrotacional) o no tiene grados de libertad mecánicos (térmicos);
+    - ``None`` si es un elemento mecánico de pequeños desplazamientos sin
+      variante (barras, marcos): dejarlo como está mezclaría en silencio una
+      parte del modelo en desplazamientos pequeños, y la opción lo rechaza
+      (spec ``Quad4TL`` Q14; mensaje en :func:`missing_total_lagrangian`)."""
+    cls = ElementRegistry.get(name)
+    if cls.GEOMETRICALLY_NONLINEAR or not set(cls.DOF_NAMES) & _MECHANICAL_DOFS:
+        return name
+    found = [n for n in ElementRegistry.names()
+             if ElementRegistry.get(n).BATCH_FORMULATION == TOTAL_LAGRANGIAN
+             and cls in ElementRegistry.get(n).__bases__]
+    if len(found) > 1:
+        raise ValueError(f"{name}: más de una variante de Lagrangiano total registrada {found}.")
+    return found[0] if found else None
+
+
+def large_displacement_alternatives(name: str) -> list[str]:
+    """Elementos registrados geométricamente no lineales cuya linealización
+    en ``u = 0`` es ``name`` (``LINEARIZATION``): ``Truss2D`` →
+    ``["Truss2DCorot"]``."""
+    return sorted(n for n in ElementRegistry.names()
+                  if ElementRegistry.get(n).LINEARIZATION == name)
+
+
+def missing_total_lagrangian(name: str, *, mesh_level: bool) -> str:
+    """Mensaje de un elemento sin variante bajo ``kinematics:
+    total_lagrangian`` (spec ``Quad4TL`` Q14): qué pasaría y cómo resolverlo,
+    con las claves del nivel donde se declaró (la malla entera o un grupo)."""
+    element_key, kinematics_key, where = (
+        ("mesh_element", "mesh_kinematics", "") if mesh_level
+        else ("element", "kinematics", " en este grupo"))
+    alternatives = large_displacement_alternatives(name)
+    if alternatives:
+        use = " o ".join(f"{element_key}: {a}" for a in alternatives)
+        return (f"'{name}' no tiene variante de Lagrangiano total: con kinematics: "
+                f"total_lagrangian quedaría en desplazamientos pequeños. Para desplazamientos "
+                f"grandes use {use} (corrotacional){where}; para desplazamientos pequeños, "
+                f"declare {kinematics_key}: small_strain{where}.")
+    return (f"'{name}' no tiene versión de desplazamientos grandes en Solidum (ni Lagrangiano "
+            f"total ni corrotacional): con kinematics: total_lagrangian quedaría en "
+            f"desplazamientos pequeños. Para analizarlo en desplazamientos pequeños, declare "
+            f"{kinematics_key}: small_strain{where}.")
+
+
 def _constructor_kwargs(cls) -> tuple[set, bool]:
     """``(nombres aceptados, acepta **kwargs)`` del constructor de ``cls``."""
     sig = inspect.signature(cls.__init__)
@@ -112,7 +172,7 @@ class YamlParser:
     # material las declara cada registro (``Registry.YAML_SECTION``).
     _TOP_LEVEL_KEYS = frozenset({
         'nodes', 'elements', 'mesh', 'mesh_element', 'mesh_material', 'mesh_thickness',
-        'mesh_quadrature', 'mesh_physical_groups',
+        'mesh_quadrature', 'mesh_kinematics', 'mesh_physical_groups',
         'boundary_conditions', 'boundary_conditions_by_node',
         'boundary_conditions_by_coord', 'boundary_conditions_by_group',
         'point_loads', 'point_loads_by_node', 'point_loads_by_coord',
@@ -881,6 +941,7 @@ class YamlParser:
                 # Sin 'mesh_quadrature', cada elemento usa su regla por omisión
                 # (Quad4 2x2, Quad8/Quad9 3x3, Tri6 tri_3, sólidos 3D la suya).
                 'quadrature': data.get('mesh_quadrature'),
+                'kinematics': data.get('mesh_kinematics'),
             }
             errors = []
             default_spec = self._mesh_spec({}, defaults, 'mesh', errors)
@@ -925,6 +986,7 @@ class YamlParser:
             'thickness': data.get('mesh_thickness', 1.0),
             # Sin 'mesh_quadrature', cada elemento usa su regla por omisión.
             'quadrature': data.get('mesh_quadrature'),
+            'kinematics': data.get('mesh_kinematics'),
         }
 
     def _parse_structured_mesh(self, structured: dict, data: dict) -> None:
@@ -955,6 +1017,9 @@ class YamlParser:
 
     # Claves de un grupo físico que no son argumentos estrictos del elemento.
     _MESH_OPTIONAL = ('thickness', 'quadrature')
+    # Opciones de la receta que no pasan al constructor: la cinemática elige
+    # la clase (ADR 0046 punto 1).
+    _MESH_RECIPE = ('kinematics',)
 
     def _mesh_spec(self, props: dict, defaults: dict, ctx: str, errors: list) -> dict:
         """Receta de elemento para las celdas gmsh de un grupo físico, o de la
@@ -965,7 +1030,17 @@ class YamlParser:
         que el elemento declara, con ``mesh_material`` como ``material`` por
         omisión; ``thickness`` y ``quadrature`` se pasan sólo si el
         constructor los acepta; el resto de claves son parámetros del
-        elemento y se validan contra su firma."""
+        elemento y se validan contra su firma.
+
+        ``kinematics`` (``mesh_kinematics`` por omisión): ``small_strain`` (los
+        elementos tal cual) o ``total_lagrangian``, que cambia cada sólido por
+        su variante de Lagrangiano total (``Quad4`` → ``Quad4TL``; ADR 0046
+        punto 1), también el elemento por omisión de cada celda gmsh."""
+        kinematics = props.get('kinematics', defaults.get('kinematics'))
+        if kinematics not in (None, *MESH_KINEMATICS):
+            errors.append(f"{ctx}: kinematics={kinematics!r}; se admite "
+                          f"{' o '.join(repr(k) for k in MESH_KINEMATICS)}.")
+            return {}
         element = props.get('element', defaults['element'])
         cls = None
         if element is not None:
@@ -975,14 +1050,21 @@ class YamlParser:
                     f"Disponibles: {ElementRegistry.names()}."
                 )
                 return {}
-            cls = ElementRegistry.get(element)
             from solidum.core.point_quantity import JUMP, point_quantity
-            if point_quantity(cls).kind == JUMP:
+            if point_quantity(ElementRegistry.get(element)).kind == JUMP:
                 errors.append(
                     f"{ctx}: '{element}' es un elemento de interfaz: lo crea el bloque "
                     f"'interfaces' (pair o split) entre lados de los sólidos, no un grupo de la "
                     f"malla.")
                 return {}
+            if kinematics == TOTAL_LAGRANGIAN:
+                variant = total_lagrangian_variant(element)
+                if variant is None:
+                    errors.append(f"{ctx}: " + missing_total_lagrangian(
+                        element, mesh_level=not props))
+                    return {}
+                element = variant
+            cls = ElementRegistry.get(element)
         refs = cls.REFERENCE_KWARGS if cls is not None else Element.REFERENCE_KWARGS
 
         kwargs = {}
@@ -1002,11 +1084,12 @@ class YamlParser:
             kwargs[kw] = objects[ident]
 
         strict = {k: v for k, v in props.items()
-                  if k != 'element' and k not in refs and k not in self._MESH_OPTIONAL}
+                  if k != 'element' and k not in refs and k not in self._MESH_OPTIONAL
+                  and k not in self._MESH_RECIPE}
         if strict and cls is None:
             errors.append(
                 f"{ctx}: parámetros {sorted(strict)} sin 'element'. Sin él sólo se "
-                f"admiten {sorted(('element', *refs, *self._MESH_OPTIONAL))}."
+                f"admiten {sorted(('element', *refs, *self._MESH_OPTIONAL, *self._MESH_RECIPE))}."
             )
         elif strict:
             unknown, advertised = _unknown_kwargs(cls, set(strict), set())
@@ -1026,7 +1109,7 @@ class YamlParser:
         # sus celdas de contorno (p. ej. barras de línea dentro de un sólido);
         # el heredado de 'mesh_element' no.
         return {'element': element, 'kwargs': kwargs, 'optional': optional,
-                'explicit_element': 'element' in props}
+                'explicit_element': 'element' in props, 'kinematics': kinematics}
 
     def _parse_boundary_conditions(self, data: dict):
         for node, dof, value in self._boundary_condition_targets(data):

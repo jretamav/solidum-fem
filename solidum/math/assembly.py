@@ -54,6 +54,40 @@ def _constraint_cycles(masters_of: dict) -> list[list]:
     return cycles
 
 
+def check_kinematic_compatibility(elements) -> None:
+    """``ValueError`` si el modelo combina sólidos de cinemática no lineal
+    (los TL) con elementos de salto local de cinemática lineal (interfaces
+    cohesivas o de contacto y adherencia barra–sólido).
+
+    Decisión del usuario del 2026-11-30 (spec ``Quad4TL``, Q2; ADR 0046 punto
+    8): los ejes de la junta son fijos en la referencia y, con giros grandes,
+    leen el salto en ejes equivocados (una junta girada 30° con abertura δ lee
+    0.87·δ de abertura y 0.5·δ de deslizamiento; con fricción, una fricción
+    inexistente). Es error hasta que exista la variante con ejes que giran con
+    la junta (un elemento de salto con ``GEOMETRICALLY_NONLINEAR``)."""
+    from solidum.core.element import SMALL_STRAIN
+    from solidum.core.point_quantity import JUMP, point_quantity
+    large, joints = [], []
+    for el in elements:
+        nonlinear = getattr(el, "GEOMETRICALLY_NONLINEAR", False)
+        # Sólido de cinemática no lineal: el que declara una formulación de
+        # sólido distinta de la de pequeñas deformaciones (ADR 0046).
+        if nonlinear and getattr(el, "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN:
+            large.append(el)
+        elif point_quantity(el).kind == JUMP and not nonlinear:
+            joints.append(el)
+    if large and joints:
+        solids = sorted({type(e).__name__ for e in large})
+        kinds = sorted({type(e).__name__ for e in joints})
+        raise ValueError(
+            f"El modelo combina sólidos de desplazamientos grandes ({', '.join(solids)}) con "
+            f"interfaces o adherencia ({', '.join(kinds)}; elementos "
+            f"{[e.id for e in joints][:10]}). Las interfaces y la adherencia miden el salto en "
+            f"ejes fijos de la configuración inicial: con giros grandes leerían la abertura "
+            f"como deslizamiento (y una fricción inexistente). Esta combinación todavía no "
+            f"está disponible; use los sólidos de cinemática lineal o quite las interfaces.")
+
+
 class Assembler:
     """Ensambla las matrices y vectores globales del dominio.
 
@@ -208,6 +242,7 @@ class Assembler:
         self.forget_converged_forces()
         self.ndof = self.domain.total_dofs
         elements = list(self.domain.elements.values())
+        check_kinematic_compatibility(elements)
         self._elem_dof_indices = [self._get_element_global_indices(e) for e in elements]
         for e, idx in zip(elements, self._elem_dof_indices):
             if idx and min(idx) < 0:
@@ -393,8 +428,15 @@ class Assembler:
         # CSR: eficiente para solve y para modificar entradas diagonales existentes
         self.K_global = self._to_csr(data)
 
-    def assemble_non_linear_system(self, U_current: np.ndarray):
-        """Construye la matriz tangente global y el vector de fuerzas internas a máxima velocidad."""
+    def assemble_non_linear_system(self, U_current: np.ndarray, *, linearized: bool = False):
+        """Construye la matriz tangente global y el vector de fuerzas internas a máxima velocidad.
+
+        Con ``linearized`` es la evaluación de un análisis lineal: cada
+        elemento se evalúa con ``compute_linearized_state`` (su linealización
+        en ``u = 0``; spec ``Quad4TL`` Q4, ADR 0046 punto 10). Las familias de
+        pequeñas deformaciones no cambian (su evaluación es su linealización);
+        una familia de otra formulación debe evaluar su linealización con el
+        kernel de pequeñas deformaciones (ADR 0046, paso 2)."""
         self._ensure_topology()
         # La evaluación cambia el estado de prueba (ADR 0040, punto 4): las
         # fuerzas del paso confirmado dejan de describirlo, también si la
@@ -416,7 +458,10 @@ class Assembler:
             global_indices = self._elem_dof_indices[pos]
             u_local = U_current[global_indices]
 
-            K_e, F_int_e = element.compute_element_state(u_local)
+            if linearized:
+                K_e, F_int_e = element.compute_linearized_state(u_local)
+            else:
+                K_e, F_int_e = element.compute_element_state(u_local)
 
             F_int_global[global_indices] += F_int_e
 
@@ -427,7 +472,7 @@ class Assembler:
         self._last_evaluation = (U_current.copy(), F_int_global.copy())
         return self._to_csr(data), F_int_global
 
-    def internal_forces_at(self, U: np.ndarray) -> np.ndarray:
+    def internal_forces_at(self, U: np.ndarray, *, linearized: bool = False) -> np.ndarray:
         """Fuerzas internas ``F_int(U)`` con el estado interno vigente (ADR 0040).
 
         Si ``U`` es, bit a bit, el estado que acaba de confirmarse
@@ -436,7 +481,8 @@ class Assembler:
         aceptó el criterio de convergencia (con daño, idéntica a la de un
         reensamblaje; con *return mapping*, igual salvo el redondeo). Si no,
         ensambla en ``U``, lo que deja el estado de prueba en ``U`` (lo
-        necesita, p. ej., el análisis lineal, que no confirma estado).
+        necesita, p. ej., el análisis lineal, que no confirma estado), con
+        ``compute_linearized_state`` si ``linearized`` (el análisis lineal).
 
         Devuelve un arreglo de sólo lectura en el primer caso.
         """
@@ -447,6 +493,8 @@ class Assembler:
             F_int = record[1].view()
             F_int.flags.writeable = False
             return F_int
+        if linearized:
+            return self.assemble_non_linear_system(U, linearized=True)[1]
         return self.assemble_non_linear_system(U)[1]
 
     def forget_converged_forces(self) -> None:
@@ -954,6 +1002,30 @@ class Assembler:
         self._step_attempt_open = False
         if pt_materials:
             self._push_pseudo_time_ratio(pt_materials, None)
+
+    def commit_linearized_kinematics(self, U: np.ndarray) -> None:
+        """Confirma **sólo la cinemática** de la linealización en ``U``: evalúa
+        los elementos con ``compute_linearized_state`` y copia la bandera de
+        su estado de prueba al confirmado (``ElementState.linearized``), sin
+        variables internas ni esfuerzos (spec ``Quad4TL`` Q13; revisión del
+        arquitecto del 2026-11-30, A1).
+
+        Lo usan los integradores lineales en el tiempo al empezar: lo que
+        reevalúa desde el estado confirmado (las fuerzas internas de los
+        corrotacionales, ``element_forces_history``) usa así la cinemática
+        linealizada. Confirmar el estado entero haría depender la salida de un
+        material con historia de dónde se parte el análisis en etapas (ADR
+        0029: parar y continuar es igual que no parar) y, tras un estático no
+        lineal con elementos TL, cambiaría variables internas que ningún
+        análisis calculó (*medido*). Sólo los elementos con linealización
+        propia tienen la bandera; los demás (y las familias) no cambian."""
+        self.assemble_non_linear_system(U, linearized=True)
+        for elem in self.domain.elements.values():
+            if type(elem).compute_linearized_state is Element.compute_linearized_state:
+                continue
+            state = getattr(elem, "state", None)
+            if state is not None:
+                state.linearized = bool(state.linearized_trial)
 
     def _commit_states(self) -> None:
         self.domain.committed_history = True

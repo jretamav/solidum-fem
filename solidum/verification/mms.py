@@ -161,7 +161,11 @@ class _ManufacturedSolution:
 
     def _check_mesh(self, mesh) -> None:
         """Rechaza una malla cuyos elementos no tengan la constitutiva de la
-        solución (con otra, la solución manufacturada no sería la exacta)."""
+        solución (con otra, la solución manufacturada no sería la exacta) o
+        que tenga sólidos de cinemática no lineal (las soluciones
+        manufacturadas de esta herramienta son de elasticidad lineal; ADR 0046
+        punto 8, hallazgo B7)."""
+        _reject_large_kinematics(mesh.domain)
         self._check_material(next(iter(mesh.domain.elements.values())).material)
 
     def _check_material(self, material) -> None:
@@ -632,6 +636,19 @@ def _impose_dirichlet(mesh, solution, dirichlet) -> list:
     return list(nodes.values())
 
 
+def _reject_large_kinematics(domain) -> None:
+    """Las soluciones manufacturadas de esta herramienta son de cinemática
+    lineal: una malla con elementos de desplazamientos grandes es error (ADR
+    0046 punto 8, hallazgo B7)."""
+    large = sorted({type(el).__name__ for el in domain.elements.values()
+                    if getattr(el, "GEOMETRICALLY_NONLINEAR", False)})
+    if large:
+        raise ValueError(
+            f"Las soluciones manufacturadas son de cinemática lineal; la malla tiene "
+            f"elementos de desplazamientos grandes ({', '.join(large)}). Use sus "
+            f"elementos padre (sin el sufijo TL).")
+
+
 def solve_manufactured(mesh, solution, dirichlet=None, linear_algebra=None) -> np.ndarray:
     """Resuelve la malla con las cargas de ``solution``: el campo exacto en los
     nodos de los lados ``dirichlet`` (por omisión, los lados ``min``) y la
@@ -640,6 +657,7 @@ def solve_manufactured(mesh, solution, dirichlet=None, linear_algebra=None) -> n
     if solution.time_dependent:
         raise ValueError("La solución manufacturada depende del tiempo: "
                          "solve_manufactured_transient.")
+    _reject_large_kinematics(mesh.domain)
     dirichlet = _dirichlet_sides(mesh, dirichlet)
     _impose_dirichlet(mesh, solution, dirichlet)
     assembler = Assembler(mesh.domain)

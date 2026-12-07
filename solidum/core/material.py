@@ -162,6 +162,14 @@ class Material(BatchMaterialHooks, ABC):
         promedia —la media de direcciones de puntos distintos, o de un
         punto sin grieta, no es una dirección—; se leen en el archivo por
         puntos de integración (ADR 0036). Default ``()``.
+    STATE_ANGLE_KINDS : ClassVar[dict[str, str]]
+        Qué dirección es cada ángulo de ``STATE_ANGLES``: ``"normal"`` (la
+        normal de un plano material, como la de una grieta; se transforma con
+        ``F⁻ᵀ``) o ``"line"`` (una línea material; con ``F``). Con elementos de
+        cinemática no lineal, la salida escribe además el ángulo en la
+        configuración deformada, ``<nombre>_current`` (ADR 0046 punto 5).
+        Obligatoria para cada nombre de ``STATE_ANGLES``, sin valor por omisión
+        (lo exige el barrido de materiales): el tipo es física del material.
     """
 
     STRAIN_DIM: ClassVar[int]
@@ -171,6 +179,7 @@ class Material(BatchMaterialHooks, ABC):
     IS_LINEAR_ELASTIC: ClassVar[bool] = False
     SECANT_UNLOADING: ClassVar[bool] = False
     STATE_ANGLES: ClassVar[tuple[str, ...]] = ()
+    STATE_ANGLE_KINDS: ClassVar[dict[str, str]] = {}
 
     # Densidad física del medio continuo (kg/m³, en las unidades del usuario).
     # Opcional al construir: análisis que no invocan peso propio o matriz de
@@ -338,6 +347,20 @@ class Material(BatchMaterialHooks, ABC):
     # ------------------------------------------------------------------
     # Componente fuera del plano (post-proceso de materiales 2D)
     # ------------------------------------------------------------------
+
+    def out_of_plane_strain(self, sigma, state_vars=None) -> float | None:
+        """``ε_zz`` de un material 2D en el estado ``σ = [σ_xx, σ_yy, σ_xy]``
+        con sus variables internas, o ``None`` si el material no la da.
+
+        En esfuerzo plano ``ε_zz`` no es cinemática: sale de la constitutiva
+        (elástica y, con plasticidad, la plástica). La usa el aviso de rango de
+        los sólidos en Lagrangiano total (decisión del usuario del 2026-11-30,
+        spec ``Quad4TL`` Q10): en esfuerzo plano el espesor se supone constante
+        y el aviso dice cuándo deja de valer. Con cinemática no lineal ``σ`` es
+        el PK2 y ``ε_zz`` es ``E_33``. En deformación plana vale 0. Por
+        omisión ``None``: el aviso usa sólo las del plano.
+        """
+        return None
 
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """``σ_zz`` asociada a un estado Voigt 2D ``σ = [σ_xx, σ_yy, σ_xy]``.

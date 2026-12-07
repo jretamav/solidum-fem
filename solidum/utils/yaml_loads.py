@@ -42,6 +42,10 @@ _FAMILIES = {
                     keys=("q", "value"), what="flujos de frontera"),
 }
 _ENTITIES = {"edge": "EDGE_NODES", "face": "FACE_NODES"}
+#: Claves de opción (no de valor) por familia: ``follower`` elige entre la
+#: presión seguidora y la muerta (Reglas §5, decisión del usuario del
+#: 2026-11-29).
+_OPTION_KEYS = {"mechanical": frozenset({"follower"}), "thermal": frozenset()}
 
 
 def _dimension(element) -> int:
@@ -68,8 +72,44 @@ def _value_keys_ok(spec: dict, family: str, context: str, errors: list) -> bool:
         errors.append(f"{context}: declare exactamente uno de 't' (tracción en ejes globales) "
                       "o 'pressure' (presión normal, positiva si comprime).")
         return False
+    if "follower" in spec:
+        if "pressure" not in spec:
+            errors.append(f"{context}: 'follower' sólo se admite con 'pressure'; una tracción "
+                          "'t' tiene dirección fija.")
+            return False
+        if not isinstance(spec["follower"], bool):
+            errors.append(f"{context}.follower: se esperaba true o false.")
+            return False
     if family == "thermal" and not present:
         errors.append(f"{context}: falta el flujo 'q'.")
+        return False
+    return True
+
+
+def _follower_ok(spec: dict, element, context: str, errors: list) -> bool:
+    """La presión sobre ``element`` es admisible tal como se declaró.
+
+    Con elementos de cinemática no lineal (``GEOMETRICALLY_NONLINEAR``) la
+    presión es seguidora por omisión (Reglas §5); hasta que exista (ADR 0046,
+    paso 4) es error salvo ``follower: false``. En un elemento de cinemática
+    lineal la presión es siempre muerta: ``follower: true`` es error."""
+    if "pressure" not in spec:
+        return True
+    follower = spec.get("follower")
+    large = bool(getattr(element, "GEOMETRICALLY_NONLINEAR", False))
+    name = type(element).__name__
+    if follower is True and not large:
+        errors.append(f"{context}: follower: true sobre el elemento {element.id} ({name}), de "
+                      "cinemática lineal: la presión que sigue a la cara deformada sólo existe "
+                      "en los elementos de desplazamientos grandes (los TL). En cinemática "
+                      "lineal la presión es siempre muerta; quite 'follower'.")
+        return False
+    if large and follower is not False:
+        errors.append(f"{context}: la presión sobre el elemento {element.id} ({name}), de "
+                      "desplazamientos grandes, es seguidora por omisión (actúa sobre la cara "
+                      "deformada), y la presión seguidora todavía no está disponible. Declare "
+                      "follower: false para una presión muerta (sobre la cara sin deformar, con "
+                      "su normal inicial) o una tracción 't' de dirección fija.")
         return False
     return True
 
@@ -159,10 +199,10 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
         if not isinstance(spec, dict):
             errors.append(f"{ctx}: cada entrada debe ser un diccionario.")
             continue
-        unknown = set(spec) - {"element", "edge", "face"} - value_keys
+        unknown = set(spec) - {"element", "edge", "face"} - value_keys - _OPTION_KEYS[family]
         if unknown:
             errors.append(f"{ctx}: claves no admitidas {sorted(unknown)}; se admiten 'element', "
-                          f"'edge' o 'face' y {sorted(value_keys)}.")
+                          f"'edge' o 'face' y {sorted(value_keys | _OPTION_KEYS[family])}.")
             continue
         el = domain.elements.get(spec.get("element"))
         if el is None:
@@ -186,6 +226,8 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
             continue
         if not _value_keys_ok(spec, family, ctx, errors):
             continue
+        if not _follower_ok(spec, el, ctx, errors):
+            continue
         try:
             loads.append(BoundaryLoad(el, method, k, _value(spec, family, el, ctx)))
         except ExpressionError as exc:
@@ -193,14 +235,17 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
     for spec in _group_specs(by_group, names[1], errors):
         group = spec.get("group_name")
         ctx = f"{names[1]}[{group!r}]"
-        unknown = set(spec) - {"group_name"} - value_keys
+        unknown = set(spec) - {"group_name"} - value_keys - _OPTION_KEYS[family]
         if unknown:
             errors.append(f"{ctx}: claves no admitidas {sorted(unknown)}; se admiten "
-                          f"{sorted(value_keys)}.")
+                          f"{sorted(value_keys | _OPTION_KEYS[family])}.")
             continue
         if not _value_keys_ok(spec, family, ctx, errors):
             continue
         entities = _group_entities(domain, group, family, ctx, errors)
+        # Una sola vez por grupo: el primer elemento que no la admite.
+        if not all(_follower_ok(spec, el, ctx, errors) for el, _, _ in entities):
+            continue
         try:
             for el, kind, k in entities:
                 loads.append(BoundaryLoad(el, fam["methods"][kind], k,

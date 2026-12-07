@@ -145,3 +145,31 @@ def rayleigh_xi(alpha: float, beta: float, omega: float) -> float:
             f"rayleigh_xi: ω={omega}. La fórmula no aplica a modos rígidos."
         )
     return 0.5 * (alpha / omega + beta * omega)
+
+
+def reject_stiffness_damping_with_large_rotations(domain, beta: float, source: str) -> None:
+    """``ValueError`` si un análisis dinámico **no lineal** combina la parte
+    ``β·K₀`` del amortiguamiento de Rayleigh (``β ≠ 0``) con elementos de
+    cinemática no lineal (``GEOMETRICALLY_NONLINEAR``: los sólidos TL y los
+    corrotacionales).
+
+    ``K₀`` es la rigidez de la configuración inicial, constante: no anula la
+    velocidad de un giro finito y frena los giros de cuerpo rígido (una barra
+    que gira libre a una vuelta por segundo se detiene a los 17°; con 5 % de
+    deriva, una columna recibe ξ = 3.8 % en vez de 2 %, *medido*). Decisiones
+    del usuario del 2026-11-30 (spec ``Quad4TL`` Q5 y Diálogo; ADR 0046 punto
+    8): es error hasta que exista la forma objetiva ``β·K_M(u)·v``. ``α·M`` se
+    admite. Los integradores lineales no la llaman: son la linealización en
+    ``u = 0``, con la que ``β·K₀`` es coherente."""
+    if beta == 0.0:
+        return
+    kinds = sorted({type(el).__name__ for el in domain.elements.values()
+                    if getattr(el, "GEOMETRICALLY_NONLINEAR", False)})
+    if not kinds:
+        return
+    raise ValueError(
+        f"{source}: amortiguamiento de Rayleigh con β = {beta:.4g} y elementos de "
+        f"desplazamientos grandes ({', '.join(kinds)}). La parte β·K usa la rigidez de la "
+        f"configuración inicial, que no sigue los giros: frena los giros de cuerpo rígido "
+        f"(una barra que gira libre se detiene a los 17°) y aumenta el amortiguamiento con "
+        f"la deformada. Use sólo la parte proporcional a la masa (α), con β = 0.")

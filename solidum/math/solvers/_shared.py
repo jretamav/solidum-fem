@@ -173,6 +173,7 @@ class TransientTerminationMixin:
             return None
         return self._carried_uddot[free_dofs].copy()
 
+
     def _external_load(self, t: float, ndof: int):
         """``(F_crudo, F)`` en ``t``: la carga constante más ``F_func(t)``. El
         crudo conserva las cargas equivalentes por elemento (ADR 0027)."""
@@ -295,6 +296,16 @@ def external_load(F_func, t: float, ndof: int):
     return raw, np.asarray(raw, dtype=float).reshape(ndof)
 
 
+def fixed_stiffness(solver) -> bool:
+    """¿Usa ``solver`` una rigidez fija (``FIXED_STIFFNESS``, leído en la
+    instancia, que puede decidirlo con una propiedad)? Entonces el análisis es
+    la linealización en ``u = 0`` (spec ``Quad4TL`` Q4 y Q13). Sin la
+    declaración, no: la exige el barrido de solvers del programa principal.
+    (El monitor de estabilidad y el texto de los análisis no lineales
+    alternativos la leen aparte, con otros fines.)"""
+    return getattr(solver, "FIXED_STIFFNESS", False) is True
+
+
 def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float,
                      *, M=None, C=None, K=None):
     """:class:`TransientTrace` de un transitorio mecánico (``TransientResult``).
@@ -303,7 +314,13 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
     en cada paso guardado, ``R = F_int + M·ü + C·u̇ − F`` y su parte ``C·u̇``
     (decisión del usuario del 2026-11-09). ``K`` es la rigidez de un
     integrador lineal (``F_int = K·u``); uno no lineal pasa ``F_int`` a
-    :meth:`TransientTrace.store`."""
+    :meth:`TransientTrace.store`.
+
+    En un integrador de rigidez fija (:func:`fixed_stiffness`), el instante 0
+    confirma la cinemática linealizada de los elementos
+    (:meth:`Assembler.commit_linearized_kinematics`): un solo sitio para todo
+    integrador lineal, también el N+1 (revisión del arquitecto del
+    2026-11-30, M1)."""
     from solidum.results import TransientResult
 
     def build(h, t, n_steps, termination, forces, reactions):
@@ -321,7 +338,8 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
     return TransientTrace(solver, t_history=t_history, n_rows=ndof,
                           fields=("u", "udot", "uddot"), build=build,
                           record_forces=solver.record_internal_forces,
-                          dynamics=None if M is None else (M, C, K))
+                          dynamics=None if M is None else (M, C, K),
+                          linearized=fixed_stiffness(solver))
 
 
 class TransientTrace:
@@ -334,13 +352,16 @@ class TransientTrace:
     ``"udot"``, ``"uddot"`` en mecánica; ``"T"`` en el térmico) y
     ``build(histories, t, n_steps, termination, forces, reactions)`` crea el
     resultado. Con ``dynamics = (M, C, K)`` registra las reacciones de los
-    apoyos de cada paso guardado (ver :func:`mechanical_trace`).
+    apoyos de cada paso guardado (ver :func:`mechanical_trace`). Con
+    ``linearized`` (un integrador de rigidez fija), el instante 0 confirma la
+    cinemática linealizada de los elementos.
     """
 
     def __init__(self, solver, *, t_history, n_rows: int, fields: tuple[str, ...],
                  build, record_forces: bool = False, store_columns=None,
-                 dynamics=None):
+                 dynamics=None, linearized: bool = False):
         self.solver = solver
+        self.linearized = bool(linearized)
         self.t = np.asarray(t_history, dtype=float)
         self.fields = fields
         self.histories = {f: np.zeros((n_rows, self.t.size)) for f in fields}
@@ -365,7 +386,11 @@ class TransientTrace:
 
     def converged(self, step: int, t: float, U: np.ndarray) -> None:
         """Marca el paso ``step`` (instante ``t``) como convergido y avisa al
-        ``step_callback`` del solver, si lo tiene (no en el estado inicial)."""
+        ``step_callback`` del solver, si lo tiene (no en el estado inicial).
+        En el estado inicial de un integrador de rigidez fija, confirma la
+        cinemática linealizada de los elementos: sus pasos no los evalúan."""
+        if step == 0 and self.linearized:
+            self.solver.assembler.commit_linearized_kinematics(U)
         self.step = int(step)
         self.solver.steps_done = int(step)
         self.solver.t_final = float(t)

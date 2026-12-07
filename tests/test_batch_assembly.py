@@ -193,6 +193,8 @@ class TestEquivalenciaBarrido(unittest.TestCase):
                 continue
             if nombre in ('Quad4Thermal', 'Hex8Thermal'):
                 continue    # térmicos: caso propio abajo
+            if cls.BATCH_FORMULATION != 'small_strain':
+                continue    # Lagrangiano total: por elemento hasta su kernel (ADR 0046, paso 2)
             for etiqueta, material in _materials_for(cls.STRAIN_DIM).items():
                 with self.subTest(elemento=nombre, material=etiqueta):
                     self._check(nombre, material)
@@ -505,6 +507,8 @@ class TestKernelParalelo(unittest.TestCase):
                 continue
             if nombre in ('Quad4Thermal', 'Hex8Thermal'):
                 continue
+            if cls.BATCH_FORMULATION != 'small_strain':
+                continue    # Lagrangiano total: por elemento hasta su kernel (ADR 0046, paso 2)
             materiales = _materials_for(cls.STRAIN_DIM)
             for etiqueta in list(materiales)[:1] + [k for k in materiales if 'VonMises' in k or 'Damage' in k][:2]:
                 with self.subTest(elemento=nombre, material=etiqueta):

@@ -62,8 +62,12 @@ import numpy as np
 import scipy.sparse as sp
 
 from solidum.constants import LUMPED_MASS_OFF_DIAGONAL_RTOL
+from solidum.core.element import ElementInversionError
 from solidum.bc.constraints import reduce_matrix
-from solidum.math.damping import resolve_rayleigh_config
+from solidum.math.damping import (
+    reject_stiffness_damping_with_large_rotations,
+    resolve_rayleigh_config,
+)
 from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _dof_labels,
@@ -296,6 +300,9 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         alpha_r, beta_r = resolve_rayleigh_config(
             self.rayleigh_cfg, source=type(self).__name__,
         )
+        if self.nonlinear:
+            reject_stiffness_damping_with_large_rotations(
+                self.assembler.domain, beta_r, type(self).__name__)
 
         # Reducción por Dirichlet y MPC (ADR 0004): u = T·u_libre + g.
         cs = self.assembler.constraint_set
@@ -369,8 +376,16 @@ class CentralDifferenceSolver(TransientTerminationMixin):
             # u_{n+1} = u_n + Δt·v_{n+1/2}.
             u_free = u_free + dt * v_half
 
-            # F_int(u_{n+1}).
-            F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
+            # F_int(u_{n+1}). Un elemento invertido (det F ≤ 0) detiene el
+            # análisis con el historial hasta el último instante (ADR 0046
+            # punto 4): sin corrector no hay intento que repetir.
+            try:
+                F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
+            except ElementInversionError as exc:
+                raise trace.fail(TimeIntegrationInstabilityError(
+                    time=t_next, solution_norm=float(np.linalg.norm(u_free)),
+                    threshold=threshold,
+                    extra_message=f"CentralDifferenceSolver: {exc}"), t_next) from exc
 
             # F(t_{n+1}).
             F_raw, F_global = self._external_load(t_next, ndof)

@@ -29,7 +29,7 @@ import numpy as np
 from solidum.core.domain import Domain
 from solidum.core.load_vector import LoadVector, as_load_vector
 from solidum.math.assembly import Assembler
-from solidum.math.solvers._shared import reject_perturbation
+from solidum.math.solvers._shared import fixed_stiffness, reject_perturbation
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
     HarmonicSolver,
     LinearSolver,
@@ -204,8 +204,20 @@ def run(
         # Etapa (ADR 0026): carga constante = la aplicada en la anterior.
         F_constant = as_load_vector(previous.F_applied, previous.equivalent_loads)
         F_total = F_constant + F_total
+    # Un análisis de rigidez fija (``FIXED_STIFFNESS``: el lineal) es la
+    # linealización en u = 0 y reporta la de los elementos de cinemática no
+    # lineal (spec Quad4TL Q4, ADR 0046 punto 10): la evaluación en U que deja
+    # el estado para la salida es la linealizada.
+    F_int = None
+    linear = fixed_stiffness(solver)
+    if linear:
+        F_int = assembler.internal_forces_at(U, linearized=True)
+        # Se confirma ya: las fuerzas internas del resultado leen el estado
+        # confirmado y su cinemática (la linealizada).
+        assembler.commit_all_states()
     result = build_solve_result(
         domain, assembler, U, F_total,
+        F_int=F_int,
         converged=bool(completed),
         num_steps=int(getattr(solver, "steps_done", 1)),
         load_factor=lambda_final,
@@ -224,8 +236,9 @@ def run(
     # Para los solvers incrementales es un no-op en valor (ya comitearon al
     # converger el último paso); para ``LinearSolver``, que no comitea, deja
     # ``state.stresses`` y ``state.vars`` consistentes con ``U`` para todo
-    # consumidor de post-proceso.
-    assembler.commit_all_states()
+    # consumidor de post-proceso (el análisis lineal ya confirmó arriba).
+    if not linear:
+        assembler.commit_all_states()
     domain.last_result = result
     return result
 
@@ -342,6 +355,18 @@ def run_transient(
     TransientResult
         Historiales temporales de ``u, u̇, ü``. Queda también en
         ``domain.last_result``.
+
+    Notes
+    -----
+    Un integrador lineal (``NewmarkSolver``, ``HHTSolver``,
+    ``CentralDifferenceSolver`` lineal) no evalúa los elementos en sus pasos
+    (spec ``Quad4TL`` Q13): su estado guardado es el de antes del análisis.
+    Para leer esfuerzos de un instante (``VtkExporter.export``,
+    ``point_output``), evalúelos antes en ``U``,
+    ``assembler.assemble_non_linear_system(U, linearized=True)``, y lea el
+    estado de prueba (``trial=True``), como hace la salida del YAML. Las
+    fuerzas internas de los elementos 1D (``element_forces_history``,
+    ``internal_forces_history``) ya son las linealizadas.
     """
     if domain.total_dofs == 0:
         domain.generate_equation_numbers()
@@ -575,7 +600,8 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None) ->
     ``on_stage(número, F_constante, F_referencia)`` (opcional) se llama antes
     de cada etapa con pasos: la estática que cambia el estado, con su carga
     constante (``None`` en la primera) y la que crece con λ; la en el tiempo,
-    con ``None, None``. Lo usa la historia de la salida (ADR 0036).
+    con ``None, None`` y ``linearized`` (si es un integrador lineal, spec
+    ``Quad4TL`` Q13). Lo usa la historia de la salida (ADR 0036).
 
     Empieza con los apoyos del nivel raíz y termina con los de la última
     etapa (los del estado final); que una etapa los admita lo comprobó el
@@ -613,7 +639,9 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None) ->
                 continue
         elif kind == "transient":
             if on_stage is not None:
-                on_stage(i + 1, None, None)
+                # Integrador lineal: sus pasos no evalúan los elementos, y la
+                # salida los evalúa con su linealización (spec Quad4TL Q13).
+                on_stage(i + 1, None, None, linearized=fixed_stiffness(solver))
             r = run_transient(domain, assembler=assembler, solver=solver, previous=previous,
                               step_callback=step_callback)
         elif kind == "thermal_transient":
@@ -831,8 +859,10 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
         # Sólo las cargas nodales: el escritor sabe aparte si hay carga
         # distribuida, para rechazar las fuerzas de marco que no la descuentan
         # (ADR 0036, 0044 §5).
-        step_callback, _ = make_writer(parser.get_external_forces(), False,
-                                       distributed_loads=parser.has_distributed_loads())
+        step_callback, _ = make_writer(
+            parser.get_external_forces(), False,
+            distributed_loads=parser.has_distributed_loads(),
+            linearized=pipeline_kind == "transient" and fixed_stiffness(solver))
 
     if pipeline_kind == "modal":
         return run_modal(domain, assembler=assembler, solver=solver)

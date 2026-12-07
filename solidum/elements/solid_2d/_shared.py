@@ -408,6 +408,31 @@ def _batch_kin_tri6(pt, coords, B):
     return _kin2d_core(_dN_tri6(pt[0], pt[1]), coords, B)
 
 
+# Gradientes compilados de los sólidos 2D (``BATCH_GRADIENT``, firma
+# ``KIN_SIG`` con ``B = dN/dX`` ``(2, n)``): los usa el integrador de los
+# sólidos en Lagrangiano total (ADR 0046, punto 2). El del Quad4 es
+# ``_batch_grad_quad4``.
+
+@njit(cache=True)
+def _batch_grad_tri3(pt, coords, B):
+    return _grad2d_core(_DN_TRI3, coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_quad8(pt, coords, B):
+    return _grad2d_core(_dN_quad8(pt[0], pt[1]), coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_quad9(pt, coords, B):
+    return _grad2d_core(_dN_quad9(pt[0], pt[1]), coords, B)
+
+
+@njit(cache=True)
+def _batch_grad_tri6(pt, coords, B):
+    return _grad2d_core(_dN_tri6(pt[0], pt[1]), coords, B)
+
+
 def _expand_scalar_mass(M_scalar: np.ndarray) -> np.ndarray:
     """Expande una masa escalar (n_nodos × n_nodos) a la matriz traslacional
     completa (2·n_nodos × 2·n_nodos) por bloque diagonal: cada componente

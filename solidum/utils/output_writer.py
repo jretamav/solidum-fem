@@ -71,6 +71,7 @@ from solidum.core.element_forces import ElementForces
 from solidum.core.interface_material import all_component_names
 from solidum.core.point_quantity import JUMP, STRAIN, point_quantity
 from solidum.utils.element_selection import pad3, select_elements
+from solidum.core.element import converts_own_state
 from solidum.logging import get_logger
 
 _log = get_logger("output")
@@ -86,7 +87,15 @@ _ELEMENT_KEYS = {"var", "component", "end", "at", "reduce", *_ELEMENT_SELECTORS}
 #: Fuerzas internas de los elementos estructurales 1D (ElementForces).
 FORCE_COMPONENTS = ("N", "V", "M", "Vy", "Vz", "T", "My", "Mz")
 _VOIGT = {1: ("xx",), 3: ("xx", "yy", "xy"), 6: ("xx", "yy", "zz", "xy", "yz", "xz")}
-_DERIVED = {"stress": ("mises", "max_principal"), "strain": ("max_principal",)}
+_DERIVED = {"stress": ("mises", "max_principal"), "strain": ("max_principal",),
+            "pk2_stress": ("mises", "max_principal"), "green_lagrange_strain": ("max_principal",)}
+#: Esfuerzos y deformaciones por punto de integración (ADR 0046 punto 5): Cauchy
+#: con Almansi en ejes de la configuración deformada, y PK2 con Green-Lagrange
+#: en ejes de la referencia. En los sólidos de cinemática lineal, las dos
+#: parejas son σ y ε.
+STRESS_VARS = ("stress", "pk2_stress")
+STRAIN_VARS = ("strain", "green_lagrange_strain")
+_POINT_VARS = STRESS_VARS + STRAIN_VARS
 #: Magnitudes por punto de los elementos de interfaz (ADR 0043 §7), en ejes locales.
 INTERFACE_VARS = ("jump", "traction")
 #: Componentes locales de una interfaz: de superficie (n, s / n, s1, s2) o de
@@ -287,12 +296,13 @@ def _validate_element_column(sel, ctx: str) -> list[str]:
                       "todos los elementos).")
     var = sel.get("var")
     if not isinstance(var, str) or not var:
-        errors.append(f"{ctx}.var: falta la magnitud ('stress', 'strain', 'jump', 'traction', una "
+        errors.append(f"{ctx}.var: falta la magnitud ('stress', 'strain', 'pk2_stress', "
+                      f"'green_lagrange_strain', 'jump', 'traction', una "
                       f"variable interna como 'damage', o una fuerza interna "
                       f"{list(FORCE_COMPONENTS)}).")
         return errors
     comp = sel.get("component")
-    if var in ("stress", "strain"):
+    if var in _POINT_VARS:
         valid = sorted({c for cs in _VOIGT.values() for c in cs} | {"zz"} | set(_DERIVED[var]))
         if comp not in valid:
             errors.append(f"{ctx}.component: con var: {var} se requiere uno de {valid}.")
@@ -301,7 +311,8 @@ def _validate_element_column(sel, ctx: str) -> list[str]:
             errors.append(f"{ctx}.component: con var: {var} se requiere una componente local "
                           f"{list(INTERFACE_COMPONENTS)}.")
     elif comp is not None:
-        errors.append(f"{ctx}.component: sólo con var: stress, strain, jump o traction.")
+        errors.append(f"{ctx}.component: sólo con var: stress, strain, pk2_stress, "
+                      f"green_lagrange_strain, jump o traction.")
     if var in FORCE_COMPONENTS:
         if ("end" in sel) == ("at" in sel):
             errors.append(f"{ctx}: con una fuerza interna se requiere el extremo (end: i | j) o "
@@ -356,11 +367,18 @@ class OutputWriter:
         ``True`` si alguna etapa tiene carga distribuida: con una etapa en el
         tiempo, las fuerzas internas de marco de la historia serían sin su
         carga equivalente, y se rechazan.
+    linearized : bool
+        ``True`` si el análisis es un integrador lineal en el tiempo
+        (``FIXED_STIFFNESS``): sus pasos no evalúan los elementos, y la salida
+        los evalúa con su linealización en cada instante que lee su estado
+        (decisión del usuario del 2026-11-30, spec ``Quad4TL`` Q13). Con
+        etapas, lo da :meth:`begin_stage` para cada una.
     """
 
     def __init__(self, domain, assembler, output_config: dict, yaml_path, F_ext, *,
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
-                 stage_distributed_loads: bool = False, distributed_loads: bool = False):
+                 stage_distributed_loads: bool = False, distributed_loads: bool = False,
+                 linearized: bool = False):
         self.domain, self.assembler = domain, assembler
         cfg = output_config or {}
         yaml_path = Path(yaml_path)
@@ -403,7 +421,13 @@ class OutputWriter:
         # Elementos que entregan su energía almacenada; None mientras ninguna
         # columna pida 'elastic' o 'dissipated' (ADR 0043 §5).
         self._stored_elements = None
-        self._read_trial = False
+        # Magnitudes de elemento del estado de prueba: en el análisis lineal
+        # (``finish`` sin pasos) y en los integradores lineales en el tiempo,
+        # cuyo estado de prueba deja en U la evaluación linealizada de cada
+        # instante escrito (``_linearized``; spec Quad4TL Q13).
+        self._linearized = bool(linearized)
+        self._read_trial = self._linearized
+        self._linearized_step = None       # instante con la evaluación vigente
         res = cfg.get("results") or {}
         self.freq = res.get("frequency", "last_step")
         self.n_vars = res.get("nodal_results")
@@ -454,7 +478,8 @@ class OutputWriter:
                 csv.writer(f).writerow(["step", *(["stage"] if self.staged else []), "factor",
                                         *[c["name"] for c in self.columns]])
 
-    def begin_stage(self, number: int, F_constant=None, F_reference=None) -> None:
+    def begin_stage(self, number: int, F_constant=None, F_reference=None, *,
+                    linearized: bool = False) -> None:
         """Empieza la etapa ``number`` (desde 1) de un análisis por etapas.
 
         En una etapa estática la carga aplicada de un paso es ``F_constant +
@@ -463,10 +488,13 @@ class OutputWriter:
         fuerzas internas con carga distribuida. En una etapa en el tiempo,
         ``None, None``. El trabajo externo y las energías siguen acumulándose
         de una etapa a otra: la regla del trapecio usa ``F_int``, que no
-        depende de cómo se reparta la carga."""
+        depende de cómo se reparta la carga. ``linearized``: la etapa es un
+        integrador lineal en el tiempo (ver la clase)."""
         from solidum.core.load_vector import equivalent_loads_of
         n = self.domain.total_dofs
         self.stage = int(number)
+        self._linearized = self._read_trial = bool(linearized)
+        self._linearized_step = None
         self.F_const = np.zeros(n) if F_constant is None else np.asarray(F_constant, dtype=float)
         self.F_ext = np.zeros(n) if F_reference is None else np.asarray(F_reference, dtype=float)
         self._eq_const = equivalent_loads_of(F_constant)
@@ -883,12 +911,17 @@ class OutputWriter:
         factor = float(factor)
         self.last = (n, np.array(U, copy=True), factor)
         self._forces_now = None            # las del instante se calculan una vez
-        if self._want_vtk(n, factor):
+        want_vtk = self._want_vtk(n, factor)
+        F_lin = None
+        if want_vtk or self.export_text or any(c["kind"] != "displacement" for c in self.columns):
+            F_lin = self._evaluate_linearized(n, U)
+        if want_vtk:
             from solidum.utils.vtk_exporter import VtkExporter
             name = f"{self.base_name}_{n:04d}.vtu"
             VtkExporter(self.domain).export(str(self.base_dir / name), U, self._applied(factor),
                                             self.n_vars, self.e_vars,
-                                            element_forces=self._vtk_forces(U, factor))
+                                            element_forces=self._vtk_forces(U, factor),
+                                            trial=self._read_trial)
             self.pvd.append((factor, name))
             if self.integration_points:
                 name = f"{self.base_name}_puntos_{n:04d}.vtu"
@@ -902,12 +935,18 @@ class OutputWriter:
             self._write_diagrams(f"{self.base_name}_diagramas_{n:04d}.csv", U, factor)
         if self.columns:
             row = [n, *([self.stage] if self.staged else []), factor]
-            F_int = None
-            if self._read_trial:
+            # En un integrador lineal en el tiempo, la evaluación del instante
+            # (o ninguna, si la historia sólo lee desplazamientos).
+            F_int = F_lin
+            if self._linearized:
+                pass
+            elif self._read_trial:
                 # Análisis sin estado confirmado (lineal): las magnitudes de
-                # elemento se leen del estado de prueba, que deja este
-                # ensamblaje en U.
-                _, F_int = self.assembler.assemble_non_linear_system(U)
+                # elemento se leen del estado de prueba, en U y con la
+                # linealización de los elementos de cinemática no lineal (spec
+                # Quad4TL Q4): la evaluación que dejó el análisis, sin
+                # reensamblar si U es la confirmada (ADR 0040).
+                F_int = self.assembler.internal_forces_at(U, linearized=True)
             elif any(c["kind"] in ("reaction", "energy") for c in self.columns):
                 # La F_int del paso confirmado, sin reensamblar (ADR 0040).
                 F_int = self.assembler.internal_forces_at(U)
@@ -930,6 +969,21 @@ class OutputWriter:
                 csv.writer(f).writerow(row)
         if self.export_text:
             self.text_data.append(self._text_step(n, U, factor))
+
+    def _evaluate_linearized(self, n, U):
+        """En un integrador lineal en el tiempo, evalúa los elementos en ``U``
+        con su linealización (``compute_linearized_state``) una vez por
+        instante que lee su estado, sin confirmarlo, y devuelve ``F_int(U)``;
+        en otro análisis, ``None``. Sus pasos no evalúan los elementos: sin
+        esto la salida leería el estado inicial (decisión del usuario del
+        2026-11-30, spec ``Quad4TL`` Q13). Ensambla siempre: el registro de
+        :meth:`Assembler.internal_forces_at` es el del estado confirmado."""
+        if not self._linearized:
+            return None
+        if self._linearized_step != n:
+            self._F_lin = self.assembler.assemble_non_linear_system(U, linearized=True)[1]
+            self._linearized_step = n
+        return self._F_lin
 
     def _energies(self, U, F_int) -> dict:
         U = np.asarray(U, dtype=float)
@@ -981,7 +1035,11 @@ class OutputWriter:
             self.step(1, U_final, 1.0)
         if self.last is None:
             return
-        _, U, factor = self.last
+        n, U, factor = self.last
+        # Siempre de nuevo: después del último instante escrito pudo ensamblar
+        # otro análisis (una etapa modal) o un step_callback (A2 del arquitecto).
+        self._linearized_step = None
+        self._evaluate_linearized(n, U)
         if self.pvd:
             # También con un solo instante: el .pvd es el índice factor → archivo
             # que usan las figuras (ADR 0039).
@@ -990,7 +1048,8 @@ class OutputWriter:
             _write_pvd(self.base + "_puntos.pvd", self.pvd_points)
         VtkExporter(self.domain).export(self.base + "_final.vtu", U, self._applied(factor),
                                         self.n_vars, self.e_vars,
-                                        element_forces=self._vtk_forces(U, factor))
+                                        element_forces=self._vtk_forces(U, factor),
+                                        trial=self._read_trial)
         if self.integration_points:
             VtkExporter(self.domain).export_integration_points(
                 self.base + "_puntos_final.vtu", U, trial=self._read_trial)
@@ -1049,9 +1108,11 @@ class OutputWriter:
                 continue
             entry = {}
             if not e_vars or "Von_Mises" in e_vars:
-                entry["Von_Mises"] = von_mises(element_average_stress(el, U))
+                entry["Von_Mises"] = von_mises(element_average_stress(el, U, trial=self._read_trial))
             if not e_vars or "Internal_State" in e_vars:
-                svs = getattr(getattr(el, "state", None), "vars", None) or getattr(el, "state_vars", None)
+                svs = (getattr(getattr(el, "state", None),
+                               "vars_trial" if self._read_trial else "vars", None)
+                       or getattr(el, "state_vars", None))
                 val = 0.0
                 if svs and svs[0] is not None:
                     key = getattr(getattr(el, "material", None), "PRIMARY_STATE_VAR", None)
@@ -1217,14 +1278,14 @@ class _ElementProbe:
                                      "sólo se registran en análisis estáticos: en el tiempo "
                                      "faltarían la inercia y el amortiguamiento repartidos.")
             return
-        if self.var in ("stress", "strain"):
+        if self.var in _POINT_VARS:
             dims = {point_quantity(el).dim for el in ok}
             if len(dims) != 1:
                 raise ValueError(f"{ctx}: elementos con distinto número de componentes {sorted(dims)}.")
             self.n_sigma = dims.pop()
             comps = _VOIGT[self.n_sigma]
             allowed = set(comps) | set(_DERIVED[self.var]) | (
-                {"zz"} if self.var == "stress" and self.n_sigma == 3 else set())
+                {"zz"} if self.var in STRESS_VARS and self.n_sigma == 3 else set())
             if self.component not in allowed:
                 raise ValueError(f"{ctx}: component {self.component!r} no existe con "
                                  f"{self.n_sigma} componentes; se admiten {sorted(allowed)}.")
@@ -1236,8 +1297,9 @@ class _ElementProbe:
     def _what(self) -> str:
         if self.var in FORCE_COMPONENTS:
             return f"la fuerza interna {self.var!r}"
-        if self.var in ("stress", "strain"):
-            return f"{'esfuerzos' if self.var == 'stress' else 'deformaciones'} por punto de integración"
+        if self.var in _POINT_VARS:
+            return (f"{'esfuerzos' if self.var in STRESS_VARS else 'deformaciones'} por punto "
+                    f"de integración")
         if self.var in INTERFACE_VARS:
             word = "el salto" if self.var == "jump" else "la tracción"
             return (f"{word} de interfaz con la componente {self.component!r} (las interfaces de "
@@ -1271,9 +1333,9 @@ class _ElementProbe:
         state = getattr(el, "state", None)
         if not mechanical or state is None or not len(getattr(state, "stresses", None) or ()):
             return False
-        if self.var == "stress":
+        if self.var in STRESS_VARS:
             return True
-        if self.var == "strain":
+        if self.var in STRAIN_VARS:
             return hasattr(el, "compute_gauss_state")
         schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
         return tuple(schema.get(self.var, (None,))) == ()
@@ -1295,9 +1357,12 @@ class _ElementProbe:
                         ef, U, self.at, self.writer.line_samples_checked(el.id, factor))
                     out.append(float(along.components[self.var][0]))
             return np.array(out)
-        if self.var == "strain":
-            eps = np.vstack([np.atleast_2d(el.compute_gauss_state(U)["strain"])
-                             for el in self.elements])
+        if self.var in STRAIN_VARS:
+            # Cinemática de U. Un elemento que convierte su estado (ADR 0046)
+            # da Almansi y Green-Lagrange; en los demás, las dos son ε.
+            eps = np.vstack([np.atleast_2d(
+                el.point_output(U, trial=trial)[self.var] if converts_own_state(el)
+                else el.compute_gauss_state(U)["strain"]) for el in self.elements])
             return _component(eps, self.component, strain=True)
         if self.var in INTERFACE_VARS:
             # El salto, de U (cinemática, como la deformación); la tracción,
@@ -1322,7 +1387,7 @@ class _ElementProbe:
             st = fam.state
             S = st.S_trial if trial else st.S_committed
             sig = (st.sig_trial if trial else st.sig_committed)[rows]
-            if self.var == "stress":
+            if self.var in STRESS_VARS:
                 parts_sig.append(sig)
                 need_szz = self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal")
                 parts_out.append(np.asarray(fam.material.batch_out_of_plane_stress(sig, S[rows]))
@@ -1332,11 +1397,21 @@ class _ElementProbe:
                 parts_out.append(S[rows, fam.schema.offsets[k]])
         loose_sig, loose_out = [], []
         for el in loose:
+            if self.var in STRESS_VARS and converts_own_state(el):
+                # Cauchy o PK2 completos desde el estado guardado (ADR 0046).
+                full = np.asarray(el.point_output(U, trial=trial)[self.var], dtype=float)
+                if self.n_sigma == 3:
+                    loose_sig.extend(full[:, [0, 1, 3]])
+                    loose_out.extend(full[:, 2])
+                else:
+                    loose_sig.extend(full)
+                    loose_out.extend(np.zeros(full.shape[0]))
+                continue
             st = el.state
             stresses = st.stresses_trial if trial else st.stresses
             vars_ = st.vars_trial if trial else st.vars
             for g in range(len(stresses)):
-                if self.var == "stress":
+                if self.var in STRESS_VARS:
                     sig = np.atleast_1d(np.asarray(stresses[g], dtype=float))
                     loose_sig.append(sig)
                     szz = 0.0
@@ -1347,7 +1422,7 @@ class _ElementProbe:
                     loose_out.append(float(vars_[g][self.var]))
         out = np.concatenate([*(np.asarray(p, dtype=float).reshape(-1) for p in parts_out),
                               np.asarray(loose_out, dtype=float)])
-        if self.var != "stress":
+        if self.var not in STRESS_VARS:
             return out
         sig = np.vstack([*(np.atleast_2d(p) for p in parts_sig),
                          *(np.atleast_2d(r) for r in loose_sig)])
@@ -1413,12 +1488,15 @@ class _ZoneEnergy:
                getattr(type(el), "BATCH_KINEMATICS", None) is None
                or getattr(el, "points", None) is None or _has_own_state(type(el))
                or {"rx", "ry", "rz", "T"} & set(getattr(el, "DOF_NAMES", ())))]
-        large = [el.id for el in elements
-                 if _is_interface(el) and getattr(el, "GEOMETRICALLY_NONLINEAR", False)]
+        large = [el.id for el in elements if getattr(el, "GEOMETRICALLY_NONLINEAR", False)]
         if large:
-            raise ValueError(f"{ctx}: las energías por zona usan la matriz G_e de "
-                             f"desplazamientos pequeños de las interfaces; con desplazamientos "
-                             f"grandes no están disponibles (elementos {large[:10]}).")
+            # ADR 0046 punto 7: hasta que la zona calcule el trabajo con
+            # nodal_forces, f_e = G_e·σ es la de desplazamientos pequeños.
+            raise ValueError(f"{ctx}: las energías por zona usan las fuerzas internas de "
+                             f"desplazamientos pequeños (f_e = G_e·σ); con elementos de "
+                             f"cinemática no lineal darían trabajo y disipación falsos y todavía "
+                             f"no están disponibles (elementos {large[:10]}). Las energías del "
+                             f"modelo completo sí lo están.")
         if bad:
             raise ValueError(f"{ctx}: la energía por zona necesita sólidos isoparamétricos (fuerza "
                              f"interna ∫Bᵀσ) o elementos de interfaz; no lo son los elementos "

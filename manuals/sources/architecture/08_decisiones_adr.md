@@ -448,6 +448,16 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 **Consecuencia.** Bit a bit los mismos resultados; un 10–12 % más de tiempo en modelos grandes dentro de alcance y nada fuera de él. Todo elemento nuevo declara sus medidas; un material con tangente no consistente lo declara. Límites: tangentes de punto de silla por construcción (multiplicadores, mixtos u–p) sin atender hasta el primer caso real; la dinámica no entra.
 
+## ADR 0046 — Lagrangiano total de los sólidos (N1)
+
+**Fecha**: 2026-11-29 · **Estado**: aceptado; paso 1 implementado el 2026-11-30.
+
+**Contexto.** Ningún sólido tenía Green-Lagrange ni Piola-Kirchhoff: con giros grandes, la cinemática lineal da deformaciones y esfuerzos falsos. El usuario decidió el nivel N1 (giros grandes, deformaciones pequeñas) en Lagrangiano total en (E, S), con la que los materiales se reutilizan sin cambio.
+
+**Decisión.** (1) Una clase `<Padre>TL(TotalLagrangianSolid, <Padre>)` por sólido, con cinco declaraciones en su cuerpo (`GEOMETRICALLY_NONLINEAR`, `SMALL_STRAIN_MEASURES`, `BATCH_KINEMATICS`, `BATCH_GRADIENT`, `BATCH_FORMULATION`) y la opción de malla `kinematics: total_lagrangian`, que encuentra la variante por la clase; una barra o un marco sin variante es error, con su corrotacional (`LINEARIZATION`) o `kinematics: small_strain` como salida (spec Q14). (2) Un integrador compilado común desde `dN/dX` y `u` (nunca restando posiciones), con los integrandos del padre: K(0) es la del padre bit a bit. (3) El almacén guarda S; la salida convierte desde él con un solo punto (`finite_strain.py`, contrato `point_output`): Cauchy y Almansi en la deformada, PK2 y Green-Lagrange en la referencia, el ángulo de la grieta en los dos ejes. (4) Elemento invertido: `ElementInversionError`, intento fallido y bisección. (5) Análisis lineal: `compute_linearized_state` (la linealización en u = 0; también los corrotacionales), en los solvers de rigidez fija (`FIXED_STIFFNESS`), con la cinemática anotada en el estado; en los integradores lineales en el tiempo, también su salida, evaluada en cada instante escrito sin confirmar el estado (spec Q13). (6) Guardas mientras faltan piezas: presión sobre caras TL salvo `follower: false`, Rayleigh β con cinemática no lineal en dinámica, interfaces y adherencia con TL, energías por zona, arco por disipación, soluciones manufacturadas. (7) Kernel por lotes, salida, rango y energía por familia y la presión seguidora (ADR 0047), en los pasos 2 a 4.
+
+**Consecuencia.** Los análisis existentes no cambian (los sólidos de cinemática lineal ni su kernel); los corrotacionales en un análisis lineal dan ahora los resultados de su elemento lineal (antes, energía disipada falsa con desplazamientos grandes). Hasta el paso 2 los TL van por elemento.
+
 ## Evolución de esta lista
 
 Cada decisión de arquitectura de gran calado — refactor transversal, subsistema nuevo, ruptura de contratos — produce un ADR adicional. Los siguientes ADR se prevén en las fases de diseño futuras:

@@ -29,17 +29,30 @@ from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.math.solvers.stages import make_stage
 
 
-def _tangent_and_force(elem, u_e: np.ndarray):
+def _tangent_and_force(elem, u_e: np.ndarray, linearized: bool = False):
     """``(K_e, f_e)`` del elemento en ``u_e`` sin dejar huella en su estado
-    trial: es la evaluación de un estado ya comprometido, no un iterado."""
+    trial: es la evaluación de un estado ya comprometido, no un iterado. Con
+    ``linearized`` (la etapa base fue un análisis lineal), la linealización
+    en ``u = 0`` del elemento (spec Quad4TL Q4)."""
+    evaluate = elem.compute_linearized_state if linearized else elem.compute_element_state
     state = getattr(elem, "state", None)
     if state is not None and hasattr(state, "snapshot_trial"):
         snapshot = state.snapshot_trial()
         try:
-            return elem.compute_element_state(u_e)
+            return evaluate(u_e)
         finally:
             state.restore_trial(snapshot)
-    return elem.compute_element_state(u_e)
+    return evaluate(u_e)
+
+
+def _base_is_linearized(domain) -> bool:
+    """La etapa base fue un análisis lineal: sus elementos de cinemática no
+    lineal guardan el estado de su linealización en ``u = 0``. La perturbación
+    sigue con la misma cinemática, así que lineal(F₁) + perturbación(F₂) es
+    lineal(F₁ + F₂)."""
+    large = [el for el in domain.elements.values()
+             if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and getattr(el, "state", None)]
+    return bool(large) and all(el.state.linearized for el in large)
 
 
 def linear_perturbation(domain, assembler, solver, F_applied, previous):
@@ -53,7 +66,9 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     ensure_no_unilateral_interfaces(domain, name, "static")
     stage = make_stage(assembler, previous.U, previous.F_applied, name)
     u_b = stage.U0
-    K_t, F_int_b = assembler.assemble_non_linear_system(u_b)
+    linearized = _base_is_linearized(domain)
+    K_t, F_int_b = (assembler.assemble_non_linear_system(u_b, linearized=True) if linearized
+                    else assembler.assemble_non_linear_system(u_b))
     dF = np.asarray(F_applied, dtype=float).reshape(-1)
 
     # Δg: los valores impuestos del modelo menos los del estado base.
@@ -86,7 +101,7 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         if not _defines_from_nodal(elem):
             continue
         idx = elem.get_global_dof_indices()
-        K_e, f_e = _tangent_and_force(elem, u_b[idx])
+        K_e, f_e = _tangent_and_force(elem, u_b[idx], linearized)
         ef = elem.internal_forces_from_nodal(f_e + K_e @ dU[idx], u_b, eq_loads.get(elem_id))
         if ef is None:
             continue

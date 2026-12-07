@@ -662,6 +662,32 @@ def _instant_files(files: ResultFiles, at) -> list[tuple[str, float | None, Path
     return out
 
 
+def _geometrically_nonlinear(mesh) -> bool:
+    """El VTK tiene elementos de cinemática no lineal (campo por celda que
+    escribe el exportador; los archivos anteriores no lo tienen: no)."""
+    from solidum.utils.vtk_exporter import GEOMETRICALLY_NONLINEAR_FIELD
+    blocks = (getattr(mesh, "cell_data", None) or {}).get(GEOMETRICALLY_NONLINEAR_FIELD) or []
+    return any(np.any(np.asarray(b) > 0.5) for b in blocks)
+
+
+def deformed_scale(meshes, sc) -> float:
+    """Factor de la deformada: ``sc`` si es un número; con ``"auto"``, la
+    escala real si algún VTK tiene elementos de cinemática no lineal
+    (decisión del usuario del 2026-11-30, spec Quad4TL Q7: amplificar
+    dibujaría un giro como un estiramiento y encoger escondería la
+    deformada); si no, el mayor desplazamiento dibujado mide el 5 % del
+    tamaño del modelo."""
+    if sc != "auto":
+        return float(sc)
+    if any(_geometrically_nonlinear(m) for m in meshes):
+        return 1.0
+    ref = np.asarray(meshes[0].points[:, :2], dtype=float)
+    size = float(np.max(ref.max(axis=0) - ref.min(axis=0)))
+    umax = max(float(np.max(np.linalg.norm(np.asarray(m.point_data["Displacements"])[:, :2], axis=1)))
+               for m in meshes)
+    return 0.05 * size / umax if umax > 0 else 1.0
+
+
 def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
     plt = _pyplot()
     from matplotlib.collections import LineCollection, PolyCollection
@@ -669,13 +695,9 @@ def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
     chosen = _instant_files(files, spec.get("at", ["final"]))
     meshes = [_read_vtu(p) for _, _, p in chosen]
     field = spec.get("field")
-    # Escala común: el mayor desplazamiento dibujado mide el 5 % del tamaño.
+    # Escala común (deformed_scale).
     ref = np.asarray(meshes[0].points[:, :2], dtype=float)
-    size = float(np.max(ref.max(axis=0) - ref.min(axis=0)))
-    umax = max(float(np.max(np.linalg.norm(np.asarray(m.point_data["Displacements"])[:, :2], axis=1)))
-               for m in meshes)
-    sc = spec.get("scale", "auto")
-    scale = (0.05 * size / umax if umax > 0 else 1.0) if sc == "auto" else float(sc)
+    scale = deformed_scale(meshes, spec.get("scale", "auto"))
     geo = [_polygons(m, np.asarray(m.point_data["Displacements"], dtype=float), scale) for m in meshes]
     values = None
     norm, cmap = None, None

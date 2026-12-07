@@ -65,6 +65,7 @@ MEASURES = {
     "fiber": ("range", "deformación de fibra"),
     "fiber_lower_bound": ("range", "deformación de fibra, cota inferior con r = √(I/A)"),
     "chord_rotation": ("mesh", "giro de las secciones respecto de la cuerda"),
+    "green_lagrange": ("range", "deformación principal de Green-Lagrange"),
 }
 
 #: Lo que el monitor pide al problema de Newton además del protocolo del

@@ -1360,6 +1360,8 @@ class FixedSmearedCrack2D(CrackBandMixin, Material):
     STATE_SCHEMA = STATE_SCHEMA_FSC
     # θ es una dirección (sin grieta vale 0): no se promedia por celda.
     STATE_ANGLES = ('theta',)
+    # θ es el ángulo de la normal de la grieta (spec Quad4TL §14, Q11).
+    STATE_ANGLE_KINDS = {'theta': 'normal'}
 
     def __init__(self, E: float, nu: float, f_t: float, G_f: float,
                  hypothesis: str = 'plane_stress',

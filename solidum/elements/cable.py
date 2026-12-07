@@ -99,7 +99,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         # exacto si L0 es la geométrica).
         self._initial_elongation = self._L_geo - self.L0
 
-    def _current_geometry(self, u_e: np.ndarray):
+    def _corotational_geometry(self, u_e: np.ndarray):
         """Longitud, cosenos directores y alargamiento ``l − L0`` en la
         configuración corriente, con coordenadas relativas
         (:func:`~solidum.math.geometry.chord_stretch`)."""
@@ -109,7 +109,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
             raise ValueError("Longitud corriente nula en Cable2DCorot.")
         return l, dx / l, dy / l, elongation + self._initial_elongation
 
-    def compute_element_state(self, u_e: np.ndarray):
+    def _evaluate_state(self, u_e: np.ndarray):
         l, c_t, s_t, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
@@ -129,7 +129,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        epsilon = self._current_geometry(u_e)[-1] / self.L0
+        epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
@@ -142,7 +142,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""
-        _, c_t, s_t, _ = self._current_geometry(u_e)
+        _, c_t, s_t, _ = self._current_geometry(u_e, self._kinematics_flag(False))
         return np.array([c_t, s_t])
 
     def internal_forces(self, U_global: np.ndarray,
@@ -161,7 +161,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)
-            _, F_int = self.compute_element_state(u_e)
+            _, F_int = self._evaluate_without_trace(u_e)
             N_i, N_j = axial_end_forces(
                 F_int - np.asarray(equivalent_load, dtype=float),
                 self._axis_direction(u_e),
@@ -292,7 +292,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         # ``L_geo − L0``: el alargamiento inicial (ver Cable2DCorot).
         self._initial_elongation = self._L_geo - self.L0
 
-    def _current_geometry(self, u_e: np.ndarray):
+    def _corotational_geometry(self, u_e: np.ndarray):
         """Longitud, cosenos directores y alargamiento ``l − L0`` en la
         configuración corriente, con coordenadas relativas
         (:func:`~solidum.math.geometry.chord_stretch`)."""
@@ -302,7 +302,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
             raise ValueError("Longitud corriente nula en Cable3DCorot.")
         return l, dx / l, dy / l, dz / l, elongation + self._initial_elongation
 
-    def compute_element_state(self, u_e: np.ndarray):
+    def _evaluate_state(self, u_e: np.ndarray):
         l, cx, cy, cz, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
@@ -328,7 +328,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
-        epsilon = self._current_geometry(u_e)[-1] / self.L0
+        epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
@@ -341,7 +341,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         """Cosenos directores unitarios del eje ``i → j``."""
-        _, cx, cy, cz, _ = self._current_geometry(u_e)
+        _, cx, cy, cz, _ = self._current_geometry(u_e, self._kinematics_flag(False))
         return np.array([cx, cy, cz])
 
     def internal_forces(self, U_global: np.ndarray,
@@ -359,7 +359,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)
-            _, F_int = self.compute_element_state(u_e)
+            _, F_int = self._evaluate_without_trace(u_e)
             N_i, N_j = axial_end_forces(
                 F_int - np.asarray(equivalent_load, dtype=float),
                 self._axis_direction(u_e),

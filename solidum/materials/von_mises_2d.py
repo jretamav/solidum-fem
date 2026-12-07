@@ -579,6 +579,17 @@ class VonMises2D(Material):
                 f"en este iterado."
             )
 
+    def out_of_plane_strain(self, sigma, state_vars=None) -> float:
+        """``ε_zz = −ν/E·(σ_xx + σ_yy) + ε^p_zz`` en plane stress (la elástica
+        más la plástica, ``ε^p_zz = −(ε^p_xx + ε^p_yy)``); ``0`` en plane
+        strain."""
+        if self.hypothesis != 'plane_stress':
+            return 0.0
+        eps_p_zz = 0.0 if state_vars is None else float(
+            state_vars.get('eps_p', np.zeros(4))[2]
+        )
+        return float(-self.nu / self.E * (sigma[0] + sigma[1]) + eps_p_zz)
+
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """``σ_zz`` en plane strain a partir de ``σ`` en plano y de ``ε^p_zz``
         (ver ``solidum.materials._plane_strain``); ``0`` en plane stress."""

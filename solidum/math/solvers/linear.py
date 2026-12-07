@@ -53,6 +53,7 @@ class LinearSolver:
         self._T = None
         self._g_full = None
         self._F_dir = None
+        self._F_int0 = None
         self._n_free = None
         # Número de condición estimado de la K reducida y escalada por la
         # diagonal (capa 4 del ADR 0019); ``None`` hasta factorizar, con el
@@ -72,6 +73,7 @@ class LinearSolver:
         self._T = None
         self._g_full = None
         self._F_dir = None
+        self._F_int0 = None
         self._n_free = None
         self.condition_estimate = None
         # Las cachés del Assembler (topología, restricciones, masa) también.
@@ -158,6 +160,16 @@ class LinearSolver:
         self._T = T
         self._g_full = g_full
         self._F_dir = F_dir
+        # Fuerzas internas en u = 0 (decisión del usuario del 2026-11-30, spec
+        # Quad4TL Q12): el análisis lineal es la linealización completa en
+        # u = 0, K₀·U = F − F_int(0), la primera iteración de Newton desde
+        # u = 0. Con fuerzas iniciales que no se equilibran (cables
+        # pretensados en V) omitirlas daba el desplazamiento con el signo
+        # contrario y reacciones que no equilibraban la carga. Sin fuerzas
+        # iniciales es cero y el resultado no cambia.
+        F_int0 = self.assembler.assemble_non_linear_system(
+            np.zeros(self.assembler.ndof), linearized=True)[1]
+        self._F_int0 = F_int0 if np.any(F_int0) else None
         self._n_free = K_red.shape[0]
 
     def solve(self, F_ext_global: np.ndarray) -> np.ndarray:
@@ -167,7 +179,8 @@ class LinearSolver:
             _log.info("--- LINEARSOLVER · reusando factorización cacheada ---")
 
         # F_red = T.T · (F − K · g) = T.T · F − F_dir, con F_dir cacheado.
-        F_red = self._T.T @ F_ext_global - self._F_dir
+        F_red = self._T.T @ (F_ext_global if self._F_int0 is None
+                             else F_ext_global - self._F_int0) - self._F_dir
         u_red = self._factor.solve(F_red)
         # Red de seguridad, capa 2 (ADR 0019): la solución resuelve el
         # sistema (error hacia atrás normado, desde el 2026-10-20; antes el

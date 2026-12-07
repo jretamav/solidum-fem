@@ -22,6 +22,7 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.constants import BATCH_MEMORY_BUDGET_BYTES, BATCH_PARALLEL_DEFAULT
+from solidum.core.element import SMALL_STRAIN
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.logging import get_logger
 from solidum.math.batch.kernels import (
@@ -73,6 +74,11 @@ def element_is_batchable(elem) -> bool:
     """El elemento declara cinemática compilada, no tiene estado propio y su
     material es batchable."""
     if getattr(type(elem), "BATCH_KINEMATICS", None) is None:
+        return False
+    # El kernel por lotes es el de pequeñas deformaciones (ε = B·u). Los
+    # sólidos en Lagrangiano total siguen el camino por elemento hasta que
+    # exista su kernel (ADR 0046, paso 2).
+    if getattr(type(elem), "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN:
         return False
     if _has_own_state(type(elem)):
         return False
@@ -365,11 +371,11 @@ class Family:
             out["stress"] = sig
         return out
 
-    def state_average(self, name: str | None):
+    def state_average(self, name: str | None, trial: bool = False):
         """Promedio sobre los puntos de Gauss de la variable interna escalar
-        ``name`` del estado committed, ``(N,)``. Si ``name`` no es una
-        variable escalar del esquema se toma la primera escalar; si no hay
-        ninguna, ceros. Es la versión por arreglos del promedio de la
+        ``name`` del estado committed (o del de prueba), ``(N,)``. Si ``name``
+        no es una variable escalar del esquema se toma la primera escalar; si
+        no hay ninguna, ceros. Es la versión por arreglos del promedio de la
         ``PRIMARY_STATE_VAR`` que exporta el VTK."""
         schema = self.schema
         col = None
@@ -384,7 +390,8 @@ class Family:
                     break
         if col is None:
             return np.zeros(self.n_elements)
-        return self.state.S_committed[:, col].reshape(self.n_elements, self.n_gp).mean(axis=1)
+        S = self.state.S_trial if trial else self.state.S_committed
+        return S[:, col].reshape(self.n_elements, self.n_gp).mean(axis=1)
 
 
 def build_families(elements: list, dof_indices: list[list[int]],

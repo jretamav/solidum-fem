@@ -253,6 +253,28 @@ elements:
   - {id: 4, type: Tet10, material: 1, nodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
 ```
 
+## Sólidos con desplazamientos grandes (Lagrangiano total): `<Padre>TL`
+
+`Tri3TL`, `Tri6TL`, `Quad4TL`, `Quad8TL`, `Quad9TL`, `Tet4TL`, `Tet10TL`, `Hex8TL`, `Hex20TL` y `Hex27TL` son los diez sólidos anteriores con **giros y desplazamientos arbitrariamente grandes y deformaciones pequeñas** (nivel N1; spec `Quad4TL`, ADR 0046). Cada uno es su elemento padre (mismos nodos, interpolación, cuadratura, parámetros, cargas muertas y masa) con la cinemática de Lagrangiano total: todo se escribe en la configuración inicial, el material recibe la deformación de Green-Lagrange $\mathbf E = \tfrac12(\mathbf F^\top\mathbf F - \mathbf I)$ y devuelve el segundo esfuerzo de Piola-Kirchhoff $\mathbf S$, con la misma firma que en pequeñas deformaciones (Bathe §6.6.1). Todos los materiales sirven sin cambios.
+
+- **Cómo se eligen**: con el nombre (`element: Quad8TL`, `type: Hex8TL`) o, en una malla, con `mesh_kinematics: total_lagrangian` (o `kinematics: total_lagrangian` en un grupo de `mesh_physical_groups`), que cambia cada sólido por su versión TL, también el elemento por omisión de cada celda de Gmsh. Una barra o un marco de desplazamientos pequeños en esa malla es error, para que ninguna parte del modelo quede en desplazamientos pequeños sin que se note: el mensaje propone su corrotacional, si existe (`Truss2DCorot`, `Truss3DCorot`, `Frame2DEulerCorot`; no lo hay para `Frame2DTimoshenko`, `Frame3D` ni las barras cuadráticas), o `kinematics: small_strain` en su grupo.
+- **Parámetros de esfuerzo del material** (fluencia, resistencias, cohesión): se interpretan sobre $\mathbf S$, como en DIANA. Con plasticidad la fluencia uniaxial en esfuerzo de Cauchy es $\sigma_y\lambda^2/J \approx \sigma_y(1 \pm 2\varepsilon)$: una asimetría aparente tracción/compresión de ±2 % con 1 % de deformación.
+- **Esfuerzo plano**: el espesor se mantiene constante (error del orden de la deformación).
+- **Con desplazamiento cero** la rigidez es exactamente la del padre; en un **análisis lineal** (`LinearSolver`) el elemento se comporta como su padre (su linealización en $\mathbf u = \mathbf 0$), aun con desplazamientos grandes. Lo mismo vale para los corrotacionales.
+- **Elemento invertido** ($\det\mathbf F \le 0$ en un punto): el intento del paso no se acepta y el paso se repite más corto.
+- **Rango de validez**: el aviso de rango (capítulo de solvers, `small_strain_limit`, 1 % por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (`Elastic2D` y `VonMises2D`; con los demás materiales, sólo las del plano).
+- **Salida**: `Sigma_*` y `Von_Mises` son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; `S_*` y `Von_Mises_S`, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen σ). En la historia, `var: stress` (Cauchy) con `var: strain` (Almansi), y `var: pk2_stress` con `var: green_lagrange_strain`. El ángulo de la grieta fija se escribe en los dos ejes: `theta` (el del material, en la configuración inicial) y `theta_current` (el de la deformada). La deformada se dibuja a escala real con `scale: auto`.
+- **Todavía no disponible**: la presión seguidora (una `pressure` sobre una cara TL es error salvo `follower: false`, la presión muerta), el kernel por lotes (los TL van por elemento), el amortiguamiento de Rayleigh con β en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
+
+```yaml
+mesh: viga.geo
+mesh_material: 1
+mesh_kinematics: total_lagrangian        # Quad8 → Quad8TL, Tri6 → Tri6TL, ...
+tractions_by_group:
+  extremo: {t: [0.0, -1.0e3]}            # carga de dirección fija (muerta)
+solver: {type: NonlinearSolver, num_steps: 20}
+```
+
 ## Elementos de interfaz de espesor nulo
 
 Unen dos caras A y B por pares de nodos y transmiten entre ellas la tracción de un **material de interfaz de superficie** (`interface_materials`): contacto (`ContactPenalty`) o grieta cohesiva con trayectoria conocida (`CohesiveDamageIsotropic`, `CohesiveDamageMixedMode`). Goodman, Taylor y Brekke (1968); como los elementos cohesivos de Abaqus (COH2D4, COH3D6, COH3D8) y los de interfaz de ANSYS (INTER202, INTER203) y DIANA. No se declaran a mano: los crea el bloque `interfaces` a partir de dos grupos de contorno (`pair`) o de un grupo interior cuyos nodos se duplican (`split`), con el tipo que corresponde a las caras de la malla (capítulo *Archivo de Entrada YAML*).

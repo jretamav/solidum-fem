@@ -81,20 +81,20 @@ class TestDctlRedDeSeguridad(unittest.TestCase):
                 self.assertTrue(cm.exception.initial_tangent)
                 self.assertIn("DissipationArcLengthSolver", str(cm.exception))
 
-    def test_corrotacional_solo_avisa(self):
-        for la in DIRECT:
-            with self.subTest(backend=la):
-                dom, F = armadura(sin_diagonal=True, carga="horizontal",
+    def test_rechaza_elementos_de_desplazamientos_grandes(self):
+        """La restricción de disipación supone cinemática lineal: con giros
+        grandes daría una disipación falsa (ADR 0046 punto 8, hallazgo M8)."""
+        for sin_diagonal in (True, False):
+            with self.subTest(sin_diagonal=sin_diagonal):
+                dom, F = armadura(sin_diagonal=sin_diagonal, carga="horizontal",
                                   elemento=Truss2DCorot)
-                with _avisos() as registros:
-                    _solver(Assembler(dom), la).solve(F)
-                aviso = [r for r in registros if AVISO_TANGENTE in r]
-                self.assertEqual(len(aviso), 1, registros)
-                self.assertIn("DissipationArcLengthSolver", aviso[0])
-                self.assertIn("Truss2DCorot", aviso[0])
+                with self.assertRaises(ValueError) as cm:
+                    _solver(Assembler(dom), "lu").solve(F)
+                self.assertIn("Truss2DCorot", str(cm.exception))
+                self.assertIn("ArcLengthSolver", str(cm.exception))
 
     def test_bien_planteado_no_avisa(self):
-        for elemento in (Truss2D, Truss2DCorot):
+        for elemento in (Truss2D,):
             for la in DIRECT:
                 with self.subTest(elemento=elemento.__name__, backend=la):
                     dom, F = armadura(sin_diagonal=False, carga="horizontal",

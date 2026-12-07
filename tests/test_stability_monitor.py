@@ -1159,6 +1159,18 @@ class TestBarridoDeElementos(unittest.TestCase):
             dom.add_element(cls(1, [n1, n2], mat, **kw))
             dom.generate_equation_numbers(verbose=False)
             return dom, dom.elements[1]
+        def solido(cls):
+            # Sólido en Lagrangiano total (ADR 0046) sobre su celda de
+            # referencia escalada y trasladada.
+            from solidum.materials.elastic_2d import Elastic2D
+            from solidum.materials.elastic_3d import Elastic3D
+            ref = np.asarray(cls.REFERENCE_NODES, dtype=float)
+            dom = Domain()
+            nodes = [dom.add_node(i + 1, list(1.3 * r + 0.7)) for i, r in enumerate(ref)]
+            mat = Elastic2D(3e10, 0.2) if ref.shape[1] == 2 else Elastic3D(3e10, 0.2)
+            dom.add_element(cls(1, nodes, mat))
+            dom.generate_equation_numbers(verbose=False)
+            return dom, dom.elements[1]
         from solidum.elements.cable import Cable3DCorot
         from solidum.elements.truss import Truss3DCorot
         steel = Elastic1D(E=2e11)
@@ -1172,6 +1184,10 @@ class TestBarridoDeElementos(unittest.TestCase):
             "Frame2DEulerCorot": [lambda: barra(Frame2DEulerCorot, 2, steel, A=1e-2, I=2e-5),
                                   lambda: (lambda d: (d, d.elements[1]))(
                                       columna(2, imperfeccion=1e-3, section=sec)[0])],
+            **{name: [lambda name=name: solido(ElementRegistry.get(name))]
+               for name in ElementRegistry.names()
+               if ElementRegistry.get(name).BATCH_FORMULATION == "total_lagrangian"
+               and not ElementRegistry.get(name).__module__.startswith("solidum.user.")},
         }
 
     def test_las_medidas_son_puras_y_declaradas(self):

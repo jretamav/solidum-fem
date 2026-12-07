@@ -78,7 +78,7 @@ import numpy as np
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import solidum  # noqa: F401  — dispara el autodiscover que puebla el registro
-from solidum.core.element import SUPPORTED_LUMPING, Element
+from solidum.core.element import SUPPORTED_LUMPING, TOTAL_LAGRANGIAN, Element
 from solidum.core.node import Node
 from solidum.core.point_quantity import FLUX, JUMP, point_quantity
 from solidum.materials.cable_1d import CableMaterial1D
@@ -211,6 +211,14 @@ FABRICAS = {
     'Interface3D6': (lambda c: c(1, nodos(INTERFAZ_3D6), MAT_INTERFAZ), None),
     'Interface3D8': (lambda c: c(1, nodos(INTERFAZ_3D8), MAT_INTERFAZ), None),
 }
+# Sólidos en Lagrangiano total (ADR 0046): los construye la fábrica de su
+# padre (mismos nodos, parámetros y volumen). Se derivan del registro: la
+# clase declara la formulación y hereda directamente del padre.
+FABRICAS.update({
+    nombre: FABRICAS[ElementRegistry.get(nombre).__bases__[-1].__name__]
+    for nombre in ElementRegistry.names()
+    if ElementRegistry.get(nombre).BATCH_FORMULATION == TOTAL_LAGRANGIAN
+    and not ElementRegistry.get(nombre).__module__.startswith("solidum.user.")})
 
 
 # --- Arnés de la batería --------------------------------------------------
@@ -475,6 +483,30 @@ class TestContratoDeclarativo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     f"{nombre}: GEOMETRICALLY_NONLINEAR="
                     f"{elemento.GEOMETRICALLY_NONLINEAR}, pero su rigidez "
                     f"{'cambia' if cambia else 'no cambia'} con un giro rígido")
+
+    def test_linealizacion_declarada_dice_la_verdad(self):
+        """``LINEARIZATION`` decide qué elemento sugiere el error de
+        ``kinematics: total_lagrangian`` a quien declaró una barra o un marco
+        sin variante (spec Quad4TL Q14): el sugerido debe ser la versión de
+        desplazamientos grandes del declarado. Se comprueba que el elemento
+        nombrado existe, es de pequeños desplazamientos con los mismos grados
+        de libertad, y que su rigidez es la linealizada en ``u = 0`` del que
+        lo declara, construidos con los mismos argumentos."""
+        for nombre in self.nombres_barrido():
+            lineal = ElementRegistry.get(nombre).LINEARIZATION
+            if lineal is None:
+                continue
+            with self.subTest(elemento=nombre):
+                clase_lineal = ElementRegistry.get(lineal)
+                self.assertTrue(ElementRegistry.get(nombre).GEOMETRICALLY_NONLINEAR)
+                self.assertFalse(clase_lineal.GEOMETRICALLY_NONLINEAR)
+                self.assertEqual(ElementRegistry.get(nombre).DOF_NAMES, clase_lineal.DOF_NAMES)
+                elemento = self.construir(nombre)
+                referencia = self.fabricas_barrido()[nombre][0](clase_lineal)
+                u0 = np.zeros(len(elemento.DOF_NAMES) * len(elemento.nodes))
+                K = np.asarray(elemento.compute_linearized_state(u0)[0], float)
+                K_ref = np.asarray(referencia.compute_element_state(u0)[0], float)
+                np.testing.assert_allclose(K, K_ref, rtol=0.0, atol=1e-12 * np.abs(K_ref).max())
 
     def test_solo_los_preparados_aceptan_material_unilateral(self):
         """Un material unilateral (cable) en un elemento no preparado degenera

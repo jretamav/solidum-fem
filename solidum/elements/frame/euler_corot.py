@@ -10,6 +10,7 @@ from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.section import Section
+from solidum.elements._corot import CorotLinearizationMixin
 from solidum.elements.frame._section import DEFAULT_N_IP, FrameSectionMixin
 from solidum.math.geometry import chord_stretch
 from solidum.elements.frame._shared import (
@@ -24,7 +25,7 @@ from solidum.results import ElementForces
 
 
 @ElementRegistry.register
-class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
+class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin, Element):
     """Marco/viga 2D Euler-Bernoulli corotacional (Updated Lagrangian).
 
     Dos nodos, 3 DOFs por nodo (ux, uy, rz). Captura grandes desplazamientos
@@ -74,6 +75,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
     N_INTEGRATION_POINTS = 1
     GEOMETRICALLY_NONLINEAR = True
+    LINEARIZATION = "Frame2DEuler"
     REFERENCE_KWARGS = {"material": MaterialRegistry, "section": SectionRegistry}
     SECTION_DIM = 2
     SECTION_RESPONSE = "response_2d"
@@ -118,7 +120,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         """Lleva un ángulo al intervalo (-π, π]."""
         return math.atan2(math.sin(angle), math.cos(angle))
 
-    def _current_geometry(self, u_e):
+    def _corotational_geometry(self, u_e):
         """Longitud, cosenos directores, giro de la cuerda ``α_e ∈ (−π, π]``
         y alargamiento ``l − L0`` en la configuración corriente, con
         coordenadas relativas (:func:`~solidum.math.geometry.chord_stretch`).
@@ -135,9 +137,65 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         alpha_e = math.atan2(dX * du_y - dY * du_x, dX * dx + dY * dy)
         return l, dx / l, dy / l, alpha_e, elongation
 
-    def _basic_deformations(self, u_e):
-        """Geometría corriente y deformaciones básicas ``v = [Δl, θ̄₁, θ̄₂]``."""
-        l, c, s, alpha_e, u_elong = self._current_geometry(u_e)
+    def _reference_geometry(self, u_e):
+        """La geometría de ``_current_geometry`` linealizada en ``u = 0``
+        (análisis lineal, spec Quad4TL Q4): longitud y cosenos de la cuerda
+        inicial, giro ``α = (dX·Δu_y − dY·Δu_x)/L₀²`` y alargamiento
+        ``(dX·Δu_x + dY·Δu_y)/L₀``."""
+        du_x, du_y = u_e[3] - u_e[0], u_e[4] - u_e[1]
+        dX, dY = self._dX
+        L0 = self.L0
+        return (L0, dX / L0, dY / L0, (dX * du_y - dY * du_x) / (L0 * L0),
+                (dX * du_x + dY * du_y) / L0)
+
+    def _sigma_stiffness(self, q):
+        """``K_σ(q)`` en la cuerda inicial (la de ``_evaluate_state`` con
+        ``l = L₀``)."""
+        L0 = self.L0
+        c, s = self._dX[0] / L0, self._dX[1] / L0
+        r = np.array([-c, -s, 0, c, s, 0])
+        z = np.array([-s, c, 0, s, -c, 0])
+        N, M1, M2 = q
+        return (N / L0) * np.outer(z, z) - ((M1 + M2) / L0 ** 2) * (np.outer(r, z) + np.outer(z, r))
+
+    def _basic_matrix_reference(self):
+        L0 = self.L0
+        c, s = self._dX[0] / L0, self._dX[1] / L0
+        return np.array([
+            [  -c,   -s, 0,    c,    s, 0],
+            [-s/L0, c/L0, 1, s/L0, -c/L0, 0],
+            [-s/L0, c/L0, 0, s/L0, -c/L0, 1],
+        ])
+
+    def _geometric_stiffness_pair(self, f, u_e):
+        """``(K_σ(q₀), K_σ(q_lin))`` en la cuerda inicial: ``q₀`` de las
+        fuerzas básicas en ``v = 0`` con el estado confirmado (nulas en el
+        caso corriente) y ``q_lin`` de ``f = B₀ᵀ·q`` (con ``f = None``, sólo
+        la primera)."""
+        if self.section is not None:
+            _, s0 = self._section_forces_at(self._B_basic, np.zeros(3))
+            q0 = np.zeros(3)
+            for g in range(self.n_ip):
+                q0 += self._wL[g] * (self._B_basic[g].T @ np.asarray(s0[g], dtype=float))
+        else:
+            sigma0 = float(self.material.compute_state(0.0, self.state.vars[0])[0])
+            q0 = np.array([sigma0 * self.A, 0.0, 0.0])
+        if f is None:
+            return self._sigma_stiffness(q0), None
+        B0 = self._basic_matrix_reference()
+        q_lin = np.linalg.lstsq(B0.T, np.asarray(f, dtype=float), rcond=None)[0]
+        return self._sigma_stiffness(q0), self._sigma_stiffness(q_lin)
+
+    def _basic_deformations(self, u_e, linearized: bool | None = None):
+        """Geometría corriente y deformaciones básicas ``v = [Δl, θ̄₁, θ̄₂]``,
+        con la cinemática del estado de prueba o la indicada."""
+        if linearized is None:
+            linearized = bool(self.state.linearized_trial)
+        l, c, s, alpha_e, u_elong = self._current_geometry(u_e, linearized)
+        if linearized:
+            # Linealización en u = 0: θ̄ = θ − α sin envolver, como el marco
+            # lineal (el giro no es un ángulo a reducir).
+            return l, c, s, u_elong, u_e[2] - alpha_e, u_e[5] - alpha_e
         theta_bar_1 = self._unwrap(u_e[2] - alpha_e)
         theta_bar_2 = self._unwrap(u_e[5] - alpha_e)
         return l, c, s, u_elong, theta_bar_1, theta_bar_2
@@ -199,7 +257,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
             out["fiber_lower_bound"] = math.hypot(eps0, max(abs(k) for k in kappas) * r)
         return out
 
-    def compute_element_state(self, u_e):
+    def _evaluate_state(self, u_e):
         l, c, s, u_elong, theta_bar_1, theta_bar_2 = self._basic_deformations(u_e)
         F_l, K_ll = self._basic_response(u_elong, theta_bar_1, theta_bar_2)
         N, M1, M2 = F_l[0], F_l[1], F_l[2]
@@ -233,7 +291,7 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         sólo admite elásticos lineales (ADR 0021), así que no depende del
         estado."""
         u_e = self.get_local_displacements(U_global)
-        l, c, s, u_elong, t1, t2 = self._basic_deformations(u_e)
+        l, c, s, u_elong, t1, t2 = self._basic_deformations(u_e, self._kinematics_flag(trial))
         v = np.array([u_elong, t1, t2])
         stresses = self.state.stresses_trial if trial else self.state.stresses
         if self.section is not None:
@@ -258,13 +316,19 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         «Enmienda del 2026-11-29»); con sección es ``½·Σ_g w_g·L₀·s_g·e_g``.
         ``½·u_e·f_e`` contaría además el movimiento de cuerpo rígido."""
         _, v, q = self._basic_state(U_global, trial)
-        return 0.5 * float(q @ v)
+        u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
+        return 0.5 * float(q @ v) + self._initial_force_energy(u_e, trial)
 
     def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """``f_e = Bᵀ·q`` con la geometría corriente en ``U_global`` y ``q``
         del estado confirmado (o de prueba)."""
         B, _, q = self._basic_state(U_global, trial)
-        return B.T @ q
+        f = B.T @ q
+        if self._kinematics_flag(trial):
+            # Término de las fuerzas iniciales de la linealización (q₀ ≠ 0).
+            G0, _ = self._geometric_stiffness_pair(None, self.get_local_displacements(U_global))
+            f = f + G0 @ np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
+        return f
 
     def compute_internal_forces(self, U_global):
         """Diccionario legado de post-proceso (no es el contrato del ADR 0002).
@@ -275,7 +339,8 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
         ``(n_ip, 2)`` en los puntos de Gauss.
         """
         u_e = self.get_local_displacements(U_global)
-        l, c, s, u_elong, theta_bar_1, theta_bar_2 = self._basic_deformations(u_e)
+        l, c, s, u_elong, theta_bar_1, theta_bar_2 = self._basic_deformations(
+            u_e, self._kinematics_flag(False))
         epsilon = u_elong / self.L0
 
         _, F_int = self._evaluate_without_trace(u_e)
@@ -378,7 +443,8 @@ class Frame2DEulerCorot(Frame2DLine, FrameSectionMixin, Element):
     def internal_force_axes(self, U_global):
         """Ejes de la cuerda corriente y su longitud ``l`` (spec §11): los de
         ``internal_forces_from_nodal``."""
-        l, c, s, _, _ = self._current_geometry(self.get_local_displacements(U_global))
+        l, c, s, _, _ = self._current_geometry(self.get_local_displacements(U_global),
+                                               self._kinematics_flag(False))
         return np.array([[c, s], [-s, c]]), float(self.L0), float(l)
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:

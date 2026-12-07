@@ -302,9 +302,22 @@ class DissipationArcLengthSolver(ArcLengthSolver):
                 "proporcional a λ. Para un análisis por etapas use ArcLengthSolver o "
                 "IndirectDisplacementSolver."
             )
+        domain = self.assembler.domain
+        # Cinemática lineal (ADR 0046 punto 8, hallazgo M8 del arquitecto): la
+        # restricción mide la energía disipada del paso como
+        # ½·(λ_n·F·ΔU − Δλ·F·U_n) (Gutiérrez 2004, ec. 13), que supone que la
+        # energía elástica es ½·U·F_int: falso con giros grandes (el giro de
+        # cuerpo rígido no almacena energía).
+        large = sorted({type(el).__name__ for el in domain.elements.values()
+                        if getattr(el, "GEOMETRICALLY_NONLINEAR", False)})
+        if large:
+            raise ValueError(
+                f"DissipationArcLengthSolver no admite elementos de desplazamientos grandes "
+                f"({', '.join(large)}): su restricción mide la energía disipada suponiendo "
+                f"cinemática lineal (la energía elástica ½·u·F_int), y con giros grandes "
+                f"daría una disipación falsa. Use ArcLengthSolver.")
         # Estado del trazado anterior fuera (contrato del padre, ADR 0025).
         self._begin_trace()
-        domain = self.assembler.domain
         ndof = domain.total_dofs
         U_current = np.zeros(ndof)
         lambda_curr = 0.0

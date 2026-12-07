@@ -184,7 +184,11 @@ class TestCinematicaDeElementos(unittest.TestCase):
             with self.subTest(elemento=nombre):
                 elem = ARNES_PROGRAMA_PRINCIPAL().construir(nombre)
                 q = point_quantity(type(elem))
-                esperado = (q.kind == STRAIN and q.dim in (3, 6)) or q.kind == FLUX
+                # Los sólidos en Lagrangiano total siguen el camino por
+                # elemento hasta que exista su kernel (ADR 0046, paso 2).
+                esperado = ((q.kind == STRAIN and q.dim in (3, 6)
+                             and type(elem).BATCH_FORMULATION == "small_strain")
+                            or q.kind == FLUX)
                 self.assertEqual(element_is_batchable(elem), esperado)
 
     def test_cinematica_integra_el_volumen_y_anula_traslaciones(self):

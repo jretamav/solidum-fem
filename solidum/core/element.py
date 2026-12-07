@@ -42,6 +42,41 @@ def validate_lumping_kwarg(lumping: str, elem_class_name: str) -> None:
         )
 
 
+#: Formulaciones cinemáticas del camino por lotes (``BATCH_FORMULATION``,
+#: ADR 0046 punto 3): conjunto cerrado; el paso 2 lo convierte en la tabla de
+#: kernels de ``family.py``.
+SMALL_STRAIN = "small_strain"
+TOTAL_LAGRANGIAN = "total_lagrangian"
+BATCH_FORMULATIONS = (SMALL_STRAIN, TOTAL_LAGRANGIAN)
+
+
+def converts_own_state(elem) -> bool:
+    """El elemento convierte su propio estado para la salida: define
+    ``point_output(U, trial)`` (contrato de la docstring de :class:`Element`;
+    ADR 0046 punto 5). Lo consultan la salida VTK y la historia."""
+    return callable(getattr(elem, "point_output", None))
+
+
+class ElementInversionError(Exception):
+    """Un elemento de cinemática no lineal se invirtió: ``det F ≤ 0`` en un
+    punto de integración (spec ``Quad4TL`` §13, ADR 0046 punto 4).
+
+    No es un error del modelo (no deriva de ``ValueError``): la configuración
+    del iterado no es admisible. El corrector la trata como un intento no
+    convergido y biseca el paso; la búsqueda en línea, como residuo infinito.
+    El ``det J₀`` de la referencia no la detecta: ése es un error de malla.
+    """
+
+    def __init__(self, element_id, element_type: str, point: int, det_F: float):
+        self.element_id = element_id
+        self.element_type = element_type
+        self.point = point
+        self.det_F = float(det_F)
+        super().__init__(
+            f"{element_type}(id={element_id}) invertido: det F = {self.det_F:.4g} ≤ 0 en su "
+            f"punto de integración {point}. La configuración del iterado no es admisible.")
+
+
 class Element(ABC):
     """Clase base abstracta para todos los elementos finitos de Solidum FEM.
 
@@ -86,6 +121,16 @@ class Element(ABC):
         inicial lo es en todo el análisis. Lo consulta la red de seguridad de
         los solvers estáticos no lineales (ADR 0019, 2026-09-30) para decidir
         si un pivote nulo de la tangente inicial es un error o sólo un aviso.
+    LINEARIZATION : ClassVar[str | None], default=None
+        Nombre del elemento registrado de pequeños desplazamientos que es la
+        linealización en ``u = 0`` de este elemento geométricamente no lineal,
+        construido con los mismos argumentos (``Truss2DCorot`` → ``Truss2D``,
+        ``Frame2DEulerCorot`` → ``Frame2DEuler``). Con él, la opción de malla
+        ``kinematics: total_lagrangian`` sugiere este elemento cuando el
+        declarado no tiene variante de Lagrangiano total (spec ``Quad4TL``
+        Q14). Las variantes de Lagrangiano total no lo declaran: su
+        linealización es su padre directo. Lo comprueba un barrido (misma
+        rigidez en ``u = 0``).
     SMALL_STRAIN_MEASURES : ClassVar[tuple[str, ...]], default=()
         Medidas del rango de pequeñas deformaciones que el elemento vigila
         en los análisis estáticos no lineales (ADR 0045): el nombre de cada
@@ -118,6 +163,20 @@ class Element(ABC):
         usa ``compute_element_state``, para que ambos caminos coincidan a
         precisión de máquina. Un elemento sin ella (o cuyo material no
         declara kernel) sigue el camino por elemento.
+    BATCH_FORMULATION : ClassVar[str], default="small_strain"
+        Formulación cinemática del camino por lotes (ADR 0046, punto 3):
+        ``"small_strain"`` (``ε = B·u`` con la ``B`` de ``BATCH_KINEMATICS``)
+        o ``"total_lagrangian"`` (Green-Lagrange con ``B_L(F)`` a partir de
+        ``BATCH_GRADIENT``). Un elemento con ``GEOMETRICALLY_NONLINEAR`` y
+        ``BATCH_KINEMATICS`` no puede declarar ``"small_strain"``: el kernel
+        lineal le daría resultados falsos.
+    BATCH_GRADIENT : ClassVar[callable | None], default=None
+        Gradiente compilado de las funciones de forma, firma ``KIN_SIG``:
+        ``detJ = grad(pt, coords, dN_dx)`` con ``dN_dx`` ``(d, n_nodos)``
+        respecto de las coordenadas de referencia. Lo declaran los sólidos en
+        Lagrangiano total, cuyo integrador forma ``F`` con él (ADR 0046, punto
+        2); los elementos térmicos usan la misma función como su
+        ``BATCH_KINEMATICS``.
     BATCH_SCALE : ClassVar[str | None], default=None
         Nombre del atributo escalar por elemento que multiplica el
         diferencial de volumen en el camino por lotes (``"thickness"`` en
@@ -196,6 +255,23 @@ class Element(ABC):
         Cargas distribuidas consistentes. Opcionales según el tipo. En los
         sólidos 2D la carga es una constante o un campo de la posición
         (``b(x)``, ``t(x, n)``; ADR 0022).
+    compute_linearized_state(u_e)
+        ``(K_e, F_int_e)`` del elemento linealizado en ``u = 0``: la evaluación
+        de los análisis de rigidez fija (``FIXED_STIFFNESS``, el lineal; spec
+        ``Quad4TL`` Q4). Por omisión, ``compute_element_state``; todo elemento
+        con ``GEOMETRICALLY_NONLINEAR`` la redefine (lo exige un barrido) y
+        anota en ``state.linearized_trial`` con qué cinemática calculó sus
+        esfuerzos.
+    point_output(U, trial=False)
+        Contrato por pato de los elementos que convierten su estado para la
+        salida (``converts_own_state``; ADR 0046 punto 5): ``{"stress",
+        "pk2_stress"}`` ``(n_g, 6)`` en ``[xx, yy, zz, xy, yz, xz]`` (Cauchy y
+        PK2), ``{"strain", "green_lagrange_strain"}`` ``(n_g, n_v)`` (Almansi y
+        Green-Lagrange, Voigt *engineering*) y ``"F"`` ``(n_g, d, d)``, desde
+        el estado guardado y sin evaluar el material. Lo define todo sólido
+        (deformación con 3 ó 6 componentes) de cinemática no lineal (lo exige
+        un barrido); sin él, la salida escribiría el esfuerzo guardado (PK2)
+        rotulado como Cauchy.
     compute_self_weight(g)
         Peso propio consistente para la aceleración ``g``. La base lo
         deriva de ``compute_body_load(ρ·g)`` con la densidad del material
@@ -219,9 +295,12 @@ class Element(ABC):
     PRESERVES_SYMMETRY: ClassVar[bool] = True
     ACCEPTS_UNILATERAL: ClassVar[bool] = False
     GEOMETRICALLY_NONLINEAR: ClassVar[bool] = False
+    LINEARIZATION: ClassVar[str | None] = None
     SMALL_STRAIN_MEASURES: ClassVar[tuple[str, ...]] = ()
     REFERENCE_KWARGS: ClassVar[dict] = {"material": MaterialRegistry}
     BATCH_KINEMATICS: ClassVar = None
+    BATCH_FORMULATION: ClassVar[str] = SMALL_STRAIN
+    BATCH_GRADIENT: ClassVar = None
     BATCH_SCALE: ClassVar[str | None] = None
     BATCH_SHAPE_FUNCTIONS: ClassVar = None
     REFERENCE_CELL: ClassVar[str | None] = None
@@ -491,6 +570,23 @@ class Element(ABC):
         K_e      : ndarray (ndof_e × ndof_e)
         F_int_e  : ndarray (ndof_e,)
         """
+
+    def compute_linearized_state(self, u_e: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """``(K_e, F_int_e)`` del elemento linealizado en ``u = 0``: la
+        evaluación de un **análisis lineal** (``LinearSolver``).
+
+        Decisión del usuario del 2026-11-30 (spec ``Quad4TL``, Q4; ADR 0046
+        punto 10): en un análisis lineal, un elemento de cinemática no lineal
+        (``GEOMETRICALLY_NONLINEAR``) se comporta como su linealización en el
+        estado base ``u = 0``: rigidez, deformación ``B·u``, esfuerzo y energía
+        idénticos a los del elemento de cinemática lineal. Así el balance de
+        energía y las reacciones de un análisis lineal son exactos. Por
+        omisión, la evaluación de siempre (en un elemento de cinemática lineal
+        las dos coinciden); lo redefinen los de cinemática no lineal, que anotan
+        en su estado (``state.linearized_trial``) con qué cinemática calcularon
+        sus esfuerzos, para la salida.
+        """
+        return self.compute_element_state(u_e)
 
     # ------------------------------------------------------------------
     # Gancho de inicio de paso (ADR 0020, P5)

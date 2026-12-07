@@ -192,6 +192,21 @@ class {{Name}}(Element):
     #     # TODO: decidir con el estado convergido; idempotente para el mismo U_committed.
 ```
 
+**Su variante de desplazamientos grandes** (Lagrangiano total, ADR 0046): todo sólido isoparamétrico nuevo del programa principal lleva su `<Nombre>TL` en `solidum/elements/solid_tl/solid_2d.py` o `solid_3d.py`, sin código propio salvo las cinco declaraciones en su cuerpo (lo exige `tests/test_solid_tl.py`), más una spec corta de extensión de `Quad4TL` (`docs/specs/<Nombre>TL.md`) y su entrada en `__all__` del paquete. El padre debe declarar `BATCH_KINEMATICS` y tener su gradiente `_batch_grad_<snake>` (firma `KIN_SIG`, `dN/dX` de `(d, n)`) junto a su `_batch_kin_<snake>`:
+
+```python
+@ElementRegistry.register
+class {{Name}}TL(TotalLagrangianSolid, {{Name}}):
+    """{{descripción}} en Lagrangiano total (spec ``{{Name}}TL``)."""
+    GEOMETRICALLY_NONLINEAR = True
+    SMALL_STRAIN_MEASURES = ("green_lagrange",)
+    BATCH_KINEMATICS = _batch_kin_{{snake}}
+    BATCH_GRADIENT = _batch_grad_{{snake}}
+    BATCH_FORMULATION = "total_lagrangian"
+```
+
+`TotalLagrangianSolid` no define `__init__` (el lector valida los argumentos por la firma del padre). La opción de malla `mesh_kinematics: total_lagrangian` encuentra la variante por la clase, sin tablas.
+
 ### element de línea (barra o marco) — `solidum/elements/<snake>.py` o `solidum/elements/frame/<snake>.py`
 
 Una barra o un marco de dos nodos hereda `LineElementMixin` (`solidum/elements/_line.py`; ADR 0022 fase 4 y ADR 0044) antes de `Element`: con eso recibe la fuerza de cuerpo como campo, el bloque YAML `line_loads` y las fuerzas internas a lo largo del elemento (historia con `at`, archivo de diagramas, figura `diagram`) **sin tocar el lector ni la salida**. Lo que declara:
@@ -227,6 +242,8 @@ class {{Name}}(LineElementMixin, Element):
 - `internal_forces` devuelve un `ElementForces` de una familia de `_ALONG_TERMS` (`truss`, `frame2d`, `frame3d`, en `solidum/core/element_forces.py`): ahí viven los signos de las fuerzas internas a lo largo del elemento; una familia nueva es una fila de esa tabla y es física (spec y `teorico-solidum`).
 - `internal_forces_from_nodal` usa los ejes de `internal_force_axes` (un solo lugar para los ejes).
 - Hoy el mixin es capacidad del programa principal (ruta privada): un elemento de línea en un módulo de usuario necesita antes publicarlo como pieza del ADR 0020 (ADR 0044 §1).
+
+**Si es corrotacional** (`GEOMETRICALLY_NONLINEAR = True`): hereda primero `CorotLinearizationMixin` (o `CorotAxialMixin`, de `solidum/elements/_corot.py`), pone su evaluación en `_evaluate_state(u_e)` y su geometría corriente en `_corotational_geometry(u_e)`, y define `_reference_geometry(u_e)` (la misma tupla linealizada en `u = 0`) y `_geometric_stiffness_pair(f, u_e)` (`K_σ(q₀)`, `K_σ(q_lin)`, o `(None, None)` sin fuerzas iniciales). Así un análisis lineal lo evalúa como su linealización (ADR 0046 punto 10, `tests/test_corot_linear_analysis.py`). Toda salida pasa por `_current_geometry`. Si existe el elemento de pequeños desplazamientos del que es versión (mismos argumentos y misma rigidez en `u = 0`), lo declara en `LINEARIZATION = "<Lineal>"`: la opción `kinematics: total_lagrangian` lo propone cuando alguien declara el lineal (spec `Quad4TL` Q14; un barrido compara las dos rigideces).
 
 ### element de interfaz de espesor nulo — `solidum/elements/interface/<snake>.py`
 

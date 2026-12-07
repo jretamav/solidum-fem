@@ -93,6 +93,10 @@ class TestGaussStatePorFamilia(unittest.TestCase):
             cls = ElementRegistry.get(nombre)
             if getattr(cls, 'BATCH_KINEMATICS', None) is None or nombre.endswith('Thermal'):
                 continue
+            # Los sólidos en Lagrangiano total siguen el camino por elemento
+            # hasta que exista su kernel (ADR 0046, paso 2).
+            if cls.BATCH_FORMULATION != 'small_strain':
+                continue
             materiales = _materials_for(cls.STRAIN_DIM)
             for etiqueta, material in materiales.items():
                 with self.subTest(elemento=nombre, material=etiqueta):

@@ -55,6 +55,12 @@ class Elastic2D(Material):
     def batch_matrix(self) -> np.ndarray:
         return self.C
 
+    def out_of_plane_strain(self, sigma, state_vars=None) -> float:
+        """``ε_zz = −ν/E·(σ_xx + σ_yy)`` en plane stress; ``0`` en plane strain."""
+        if self.hypothesis != 'plane_stress':
+            return 0.0
+        return float(-self.nu / self.E * (sigma[0] + sigma[1]))
+
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """``σ_zz = ν·(σ_xx + σ_yy)`` en plane strain; ``0`` en plane stress."""
         if self.hypothesis != 'plane_strain':
