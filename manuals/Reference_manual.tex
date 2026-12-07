@@ -594,6 +594,7 @@ references:
   \item \textbf{2026-11-29} \ensuremath{\cdot} Aviso de equilibrio inestable o fuera de rango (pedido del 2026-11-28, arriba). Decisiones del usuario del 2026-11-29: alcance general por la tangente (spec \texttt{NonlinearSolver}, Diálogo) y longitud de arco (spec \texttt{ArcLengthSolver}, Diálogo). \textbf{Medida del rango de pequeñas deformaciones («la 1»)}: cada elemento compara con el umbral una medida propia. Barras (\texttt{Truss2DCorot}, \texttt{Truss3DCorot}): |\ensuremath{\varepsilon}| axial. Cables (\texttt{Cable2DCorot}, \texttt{Cable3DCorot}): sólo \ensuremath{\varepsilon} \textgreater{} 0, porque un cable flojo puede acortarse cualquier cantidad con N = 0 y es legítimo. Marco (\texttt{Frame2DEulerCorot}): deformación de la fibra extrema, |\ensuremath{\varepsilon}\ensuremath{_{0}}| + |\ensuremath{\kappa}|\ensuremath{\cdot}c, con las curvaturas de extremo \ensuremath{\kappa}\ensuremath{_{1}} = (−4\ensuremath{\theta}̄\ensuremath{_{1}} − 2\ensuremath{\theta}̄\ensuremath{_{2}})/L\ensuremath{_{0}} y \ensuremath{\kappa}\ensuremath{_{2}} = (2\ensuremath{\theta}̄\ensuremath{_{1}} + 4\ensuremath{\theta}̄\ensuremath{_{2}})/L\ensuremath{_{0}}; c sale de las fibras con \texttt{FiberSection} y, con sólo A e I, se usa r = \ensuremath{\surd}(I/A), cota inferior (c = \ensuremath{\surd}3\ensuremath{\cdot}r en un rectángulo, 2r en un círculo macizo, 1.1--1.2 r en perfiles I): el aviso llega tarde, nunca en falso. Razón (\textit{medido} por el teórico): en una columna con imperfección L/1000 a 2\ensuremath{\cdot}P\_cr, |\ensuremath{\varepsilon}\ensuremath{_{0}}| = 0.05 \% y la deformación de fibra 4.4 \%, igual con 8 y 32 elementos. \textbf{Umbral por omisión («ok la 1»): 1 \%}, el rango de validez que ya declaran las specs de los cuatro elementos (\texttt{|\ensuremath{\varepsilon}| \ensuremath{\lesssim} 1e-2}); a esa deformación las medidas ingenieril, logarítmica y de Green difieren en 0.5 \% (\textit{calculado} por el teórico). El usuario lo cambia en el YAML; con 2 \% (Bathe, \textit{Finite Element Procedures}, 2.ª ed., Fig. 6.1) Solidum callaría entre 1 y 2 \%, donde sus specs dicen que el modelo no está validado. Consecuencia aceptada: en el postpandeo moderado de una columna esbelta el aviso sale (con L/r = 182 e imperfección L/1000, la fibra pasa de 1 \% desde 1.2\ensuremath{\cdot}P\_cr, \textit{medido} por el teórico). Aviso de malla del marco (\ensuremath{\theta}̄\ensuremath{^{2}}/6, mismo umbral): spec \texttt{Frame2DEulerCorot}, Diálogo de la misma fecha.
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Cota de la fibra del marco con A e I, decisión del usuario del 2026-11-29 («la 1»)}, que corrige la medida de la entrada anterior: \texttt{fiber\_\allowbreak{}lower\_\allowbreak{}bound} = \ensuremath{\surd}(\ensuremath{\varepsilon}\ensuremath{_{0}}\ensuremath{^{2}} + (\ensuremath{\kappa}\ensuremath{\cdot}r)\ensuremath{^{2}}), con r = \ensuremath{\surd}(I/A) y la mayor |\ensuremath{\kappa}| de los extremos, en vez de |\ensuremath{\varepsilon}\ensuremath{_{0}}| + |\ensuremath{\kappa}|\ensuremath{\cdot}r. La verificación teórica (\texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}2026-11-29\_\allowbreak{}aviso\_\allowbreak{}estabilidad.\allowbreak{}md}, hallazgo 3) mostró que |\ensuremath{\varepsilon}\ensuremath{_{0}}| + |\ensuremath{\kappa}|\ensuremath{\cdot}r sólo es cota inferior en secciones simétricas respecto del eje de flexión: con \ensuremath{\int}y dA = 0 vale I \ensuremath{\le} c\_sup\ensuremath{\cdot}c\_inf\ensuremath{\cdot}A, y en una T la fibra corta queda más cerca del eje que r (T 300\ensuremath{\times}30 + alma 20\ensuremath{\times}270 con \ensuremath{\varepsilon}\ensuremath{_{0}} = 0.8 \% y |\ensuremath{\kappa}|\ensuremath{\cdot}r = 0.2 \%: real 0.963 \%, «cota» 1.000 \%). Minimizando máx|\ensuremath{\varepsilon}\ensuremath{_{0}} − y\ensuremath{\cdot}\ensuremath{\kappa}| con c\_sup\ensuremath{\cdot}c\_inf \ensuremath{\ge} r\ensuremath{^{2}} sale \ensuremath{\surd}(\ensuremath{\varepsilon}\ensuremath{_{0}}\ensuremath{^{2}} + (\ensuremath{\kappa}\ensuremath{\cdot}r)\ensuremath{^{2}}), alcanzada por dos patines desiguales: cota inferior en toda sección, llega tarde y nunca en falso, el principio de la primera decisión. \textit{Calculado} sobre 200 000 secciones aleatorias: la anterior pasaba del valor real en 12 \% (hasta +41 \%); la nueva, en ninguna. Precio: en una sección simétrica con axial y flexión parecidos avisa más tarde (rectángulo con \ensuremath{\varepsilon}\ensuremath{_{0}} = \ensuremath{\kappa}\ensuremath{\cdot}r: 52 \% de la fibra real, antes 73 \%); en columnas, donde domina la flexión, casi no cambia. Con \texttt{FiberSection} la medida es exacta (\texttt{fiber}).
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Energía almacenada, decisión del usuario del 2026-11-29 («la 1»)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, «Enmienda del 2026-11-29»). La energía elástica de la historia tomaba $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$, que con giros grandes cuenta el movimiento de cuerpo rígido de la barra (\textit{medido}: con $\varepsilon = 10^{-3}$, 1.15 veces la energía con 1\ensuremath{^{\circ}}, 16 con 10\ensuremath{^{\circ}}, 1001 con 90\ensuremath{^{\circ}}). El elemento entrega ahora $E_e = \tfrac12\,\sigma\,\varepsilon\,A\,L_0 = \tfrac12\,N\,(l - L_0)$ con la $\sigma$ del estado que equilibró el paso, y \texttt{nodal\_\allowbreak{}forces(U, trial)} $= N\,[-\mathbf e;\ \mathbf e]$. Sin giro es la misma cifra que antes; la regla de admisión de las energías no cambia (materiales de la secante). Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}stored\_\allowbreak{}energy.\allowbreak{}py}.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Rayleigh con \ensuremath{\beta} en dinámica no lineal, decisión del usuario del 2026-11-30 («la 1»)}, para los cinco elementos corrotacionales. Los integradores dinámicos no lineales arman $\mathbf C = \alpha\mathbf M + \beta\mathbf K_0$ con la rigidez de $\mathbf u = \mathbf 0$, constante (\textit{leído en el código}), y $\mathbf K_0$ no anula la velocidad de un giro rígido finito. \textit{Medido}: esta barra, articulada y girando libre a una vuelta por segundo con \ensuremath{\beta} para \ensuremath{\xi} = 5 \% en su frecuencia axial, se detiene a los 17.2\ensuremath{^{\circ}} (17.16\ensuremath{^{\circ}} analítico); en una columna de marcos corrotacionales con \ensuremath{\xi} = 2 \% en el modo 1, \ensuremath{\beta} da 2.14 y 2.73 \% con derivas de 2 y 5 \% (L/r = 52) y 2.51 y 3.80 \% (L/r = 104). Decisión: con elementos corrotacionales, \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error (el mensaje sugiere \ensuremath{\alpha}), la misma regla que con los sólidos TL, hasta la forma objetiva $\beta\,\mathbf K_M(\mathbf u)\,\mathbf v$, pieza propia con su spec. Se programa con las guardas del paso 1 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}; los integradores lineales no cambian (linealización en $\mathbf u = \mathbf 0$). Detalle y cifras: spec \hyperref[spec:Quad4TL]{Quad4TL}, Diálogo del 2026-11-30.
 \end{itemize}
 
 
@@ -997,6 +998,7 @@ references:
   \item \textbf{2026-11-27} \ensuremath{\cdot} Diagrama de una perturbación lineal (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0031-analisis-lineales-sobre-el-estado-de-una-etapa.md}{ADR 0031}, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0044-cargas-de-linea-y-diagramas-de-fuerzas-internas.md}{ADR 0044} §2; decisión del usuario del 2026-11-27, spec Frame2DEulerCorot §11): N a lo largo del elemento sobre el eje y con la longitud del \textbf{estado base}, como las fuerzas de extremo de la perturbación; sin término geométrico (la componente sobre la cuerda del estado base es exacta al primer orden). Antes usaba el eje de u\_b + \ensuremath{\Delta}U y, con carga transversal, no cerraba (Truss2DCorot en V invertida con peso repartido: N(1) − N\_j = −0.111 con un giro de la cuerda de −0.0109 rad, \textit{medido} por el teórico). En 3D, trípode con carga transversal: cierre \ensuremath{\le} 3\ensuremath{\cdot}10\ensuremath{^{-}}¹⁶ y error de N frente al no lineal de orden 1.87 y 1.93 (\textit{medido} por el teórico el 2026-11-28; prueba \texttt{test\_\allowbreak{}line\_\allowbreak{}loads.\allowbreak{}py::TestDiagramaDePerturbacion}, caso \texttt{tripode\_3d}).
   \item \textbf{2026-11-28} \ensuremath{\cdot} Fuerzas internas de una perturbación lineal (decisión del usuario del 2026-11-28, opción B): como en \hyperref[spec:Truss2DCorot]{Truss2DCorot}, N es la linealización de la que reporta el análisis no lineal, sobre el eje que gira. Con $\Delta\mathbf e = (\mathbf I - \mathbf e_b\mathbf e_b^\top)\,\Delta\mathbf d / l_b$ (en 3D, perpendicular al eje en cualquier dirección del plano normal), $\Delta N_i = -\mathbf F_{i,b}\cdot\Delta\mathbf e$, $\Delta N_j = \mathbf F_{j,b}\cdot\Delta\mathbf e$ y, a lo largo del elemento, $-L_0\int_0^\xi \tilde{\mathbf q}_b\cdot\Delta\mathbf e\,d\xi'$. \textit{Medido} en el trípode: orden 2.0; con los ejes del estado base, 1.82 y 1.59 (la carga transversal de este caso es pequeña frente a N: la diferencia de primer orden apenas asoma sobre la de segundo).
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Energía almacenada, decisión del usuario del 2026-11-29 («la 1»)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, «Enmienda del 2026-11-29»). La energía elástica de la historia tomaba $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$, que con giros grandes cuenta el movimiento de cuerpo rígido de la barra (\textit{medido}: con $\varepsilon = 10^{-3}$, 1.15 veces la energía con 1\ensuremath{^{\circ}}, 16 con 10\ensuremath{^{\circ}}, 1001 con 90\ensuremath{^{\circ}}). El elemento entrega ahora $E_e = \tfrac12\,\sigma\,\varepsilon\,A\,L_0 = \tfrac12\,N\,(l - L_0)$ con la $\sigma$ del estado que equilibró el paso, y \texttt{nodal\_\allowbreak{}forces(U, trial)} $= N\,[-\mathbf e;\ \mathbf e]$. Sin giro es la misma cifra que antes; la regla de admisión de las energías no cambia (materiales de la secante). Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}stored\_\allowbreak{}energy.\allowbreak{}py}.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} Como \hyperref[spec:Truss2DCorot]{Truss2DCorot} (decisión del usuario del 2026-11-30, «la 1»): Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error hasta la forma objetiva del amortiguamiento; se programa en el paso 1 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}.
 \end{itemize}
 
 
@@ -1596,6 +1598,7 @@ references:
   \item \textbf{2026-10-27} \ensuremath{\cdot} Una fuerza de cuerpo como campo \texttt{b(x)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}, fase 4) se rechaza con un mensaje claro: el cable reparte la carga con su longitud sin tensión \texttt{L\ensuremath{_{0}}}, y el campo no está implementado; la constante sigue igual.
   \item \textbf{2026-11-28} \ensuremath{\cdot} Fuerzas internas de una perturbación lineal (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0031-analisis-lineales-sobre-el-estado-de-una-etapa.md}{ADR 0031}; decisión del usuario del 2026-11-28, opción B; spec Frame2DEulerCorot §11): N es la linealización de la que reporta el análisis no lineal, sobre el eje que gira. Con $\Delta\mathbf e = (\mathbf I - \mathbf e_b\mathbf e_b^\top)\,\Delta\mathbf d / l_b$, $\Delta N_i = -\mathbf F_{i,b}\cdot\Delta\mathbf e$ y $\Delta N_j = \mathbf F_{j,b}\cdot\Delta\mathbf e$, con las fuerzas nodales netas del estado base (código compartido con las armaduras corrotacionales, \texttt{solidum/\allowbreak{}elements/\allowbreak{}\_\allowbreak{}corot.\allowbreak{}py}). Sólo cuenta el peso que el cable pasa a los nodos, perpendicular al eje. \textit{Medido} en un cable en V pesado: error de N frente al no lineal en el mismo $U$ de orden 2; con los ejes del estado base, 1.06 y 1.03 (prueba \texttt{test\_\allowbreak{}linear\_\allowbreak{}perturbation.\allowbreak{}py::TestGiroDeLaCuerda::test\_\allowbreak{}cable\_\allowbreak{}pesado\_\allowbreak{}n\_\allowbreak{}de\_\allowbreak{}segundo\_\allowbreak{}orden}).
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Energía almacenada, decisión del usuario del 2026-11-29 («la 1»)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, «Enmienda del 2026-11-29»). La energía elástica de la historia tomaba $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$, que con giros grandes cuenta el movimiento de cuerpo rígido de la barra (\textit{medido}: con $\varepsilon = 10^{-3}$, 1.15 veces la energía con 1\ensuremath{^{\circ}}, 16 con 10\ensuremath{^{\circ}}, 1001 con 90\ensuremath{^{\circ}}). El elemento entrega ahora $E_e = \tfrac12\,\sigma\,\varepsilon\,A\,L_0 = \tfrac12\,N\,(l - L_0)$ con la $\sigma$ del estado que equilibró el paso; en un cable pretensado incluye el alargamiento inicial, y \texttt{nodal\_\allowbreak{}forces(U, trial)} $= N\,[-\mathbf e;\ \mathbf e]$. Sin giro es la misma cifra que antes; la regla de admisión de las energías no cambia (materiales de la secante). Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}stored\_\allowbreak{}energy.\allowbreak{}py}.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} Como \hyperref[spec:Truss2DCorot]{Truss2DCorot} (decisión del usuario del 2026-11-30, «la 1»): Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error hasta la forma objetiva del amortiguamiento; se programa en el paso 1 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}.
 \end{itemize}
 
 
@@ -1839,6 +1842,7 @@ references:
   \item \textbf{2026-10-27} \ensuremath{\cdot} Como \texttt{Cable2DCorot}: una fuerza de cuerpo como campo \texttt{b(x)} se rechaza con un mensaje claro (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}, fase 4).
   \item \textbf{2026-11-28} \ensuremath{\cdot} Como \texttt{Cable2DCorot} (decisión del usuario del 2026-11-28, opción B): N de una perturbación lineal es la linealización de la que reporta el análisis no lineal, con el giro del eje $\Delta\mathbf e = (\mathbf I - \mathbf e_b\mathbf e_b^\top)\,\Delta\mathbf d / l_b$ sobre las fuerzas nodales netas del estado base. La derivada se prueba frente a diferencias finitas (\texttt{test\_\allowbreak{}linear\_\allowbreak{}perturbation.\allowbreak{}py::TestGiroDeLaCuerda}); el caso con peso, en \texttt{Cable2DCorot}.
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Energía almacenada, decisión del usuario del 2026-11-29 («la 1»)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, «Enmienda del 2026-11-29»). La energía elástica de la historia tomaba $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$, que con giros grandes cuenta el movimiento de cuerpo rígido de la barra (\textit{medido}: con $\varepsilon = 10^{-3}$, 1.15 veces la energía con 1\ensuremath{^{\circ}}, 16 con 10\ensuremath{^{\circ}}, 1001 con 90\ensuremath{^{\circ}}). El elemento entrega ahora $E_e = \tfrac12\,\sigma\,\varepsilon\,A\,L_0 = \tfrac12\,N\,(l - L_0)$ con la $\sigma$ del estado que equilibró el paso; en un cable pretensado incluye el alargamiento inicial, y \texttt{nodal\_\allowbreak{}forces(U, trial)} $= N\,[-\mathbf e;\ \mathbf e]$. Sin giro es la misma cifra que antes; la regla de admisión de las energías no cambia (materiales de la secante). Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}stored\_\allowbreak{}energy.\allowbreak{}py}.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} Como \hyperref[spec:Truss2DCorot]{Truss2DCorot} (decisión del usuario del 2026-11-30, «la 1»): Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error hasta la forma objetiva del amortiguamiento; se programa en el paso 1 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}.
 \end{itemize}
 
 
@@ -2570,6 +2574,7 @@ references:
   \item \textbf{2026-11-28} \ensuremath{\cdot} \textbf{Decisión del usuario («si»): opción B} de la consulta al teórico. $N$ y $V$ de una perturbación son la linealización con la cuerda que gira, como los reporta el análisis no lineal, en vez de las componentes sobre la cuerda del estado base. Formulación en §11: $N = N^{(b)} - \Delta\alpha\,V_b$ y $V = V^{(b)} + \Delta\alpha\,N_b$ en los extremos, y en el diagrama los términos $-\Delta\alpha\,Q_{y',b}$ y $-\Delta\alpha\,Q_{x',b}$ de la carga del estado base. $M$ no cambia: del término geométrico sale la parte $\xi\,l_b\,\Delta\alpha\,N_{i,b}$, que ahora va en $V_i$. Cambia \texttt{element\_forces} de la perturbación en los elementos corrotacionales (también en armaduras y cables, ver sus specs). Implementación: \texttt{Element.\allowbreak{}internal\_\allowbreak{}forces\_\allowbreak{}axes\_\allowbreak{}rate} (derivada direccional de la proyección con las fuerzas fijas) y la perturbación la suma con las fuerzas netas del estado base. \textit{Medido}: orden 2 de $N$, $V$ y $M$ frente al no lineal en el mismo $U$ y frente a un análisis no lineal completo (marco en L rígido y axialmente blando, armadura en V, trípode); con el código anterior, órdenes 1.0 a 1.8. Columna del marco en L: $V$ = 23.58, 22.57 y 21.57 en \ensuremath{\xi} = 0, ½ y 1 (no lineal completo: 23.69, 22.69 y 21.69; con la opción (a) sola, 22.67, 21.69 y 20.70). Mutaciones: 11/11 detectadas (\texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-27/\allowbreak{}cargas\_\allowbreak{}linea/\allowbreak{}perturbacion/\allowbreak{}opcion\_\allowbreak{}b/\allowbreak{}}). \textbf{Verificada} por \texttt{teorico-solidum} (\texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}2026-11-28\_\allowbreak{}opcion\_\allowbreak{}b.\allowbreak{}md}, «sí al commit»): coincide con su deducción independiente en 16 casos (marco con cargas uniformes, trapeciales, peso propio, base en dos etapas, sólo desplazamiento impuesto, sección por fibras, giros de 2 rad; armaduras 2D y 3D; cables 2D y 3D, uno flojo), orden 2 frente al no lineal completo en todos, columna P-\ensuremath{\Delta} con $V_i = H + P\,\Delta\alpha_e$, superposición a redondeo, elementos lineales bit a bit sin cambio y 13/13 mutantes. Atendida su observación sobre el equilibrio de nudo (frase en §11 y en el manual de usuario).
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Aviso de malla del marco, decisión del usuario del 2026-11-29 («la 1»)}, dentro del aviso de equilibrio inestable o fuera de rango (spec \texttt{Truss2DCorot}, Diálogo de la misma fecha, donde están también la medida de rango del marco, deformación de fibra |\ensuremath{\varepsilon}\ensuremath{_{0}}| + |\ensuremath{\kappa}|\ensuremath{\cdot}c, y el umbral por omisión de 1 \%). El elemento mide el alargamiento sobre la cuerda y desprecia el acortamiento por flexión, que equivale a una deformación axial espuria \ensuremath{\theta}̄\ensuremath{^{2}}/6 con curvatura uniforme (\textit{calculado} por el teórico: 1 − sen \ensuremath{\theta}̄/\ensuremath{\theta}̄ = 1 \% a 0.245 rad, 4.5 \% a 30\ensuremath{^{\circ}}). Es un indicador de malla, no de rango: en la columna con imperfección a 2\ensuremath{\cdot}P\_cr, \ensuremath{\theta}̄ = 0.479 rad con 8 elementos y 0.123 con 32 (\textit{medido}). Mensaje aparte del de rango, con el mismo umbral: si \ensuremath{\theta}̄\ensuremath{^{2}}/6 supera el umbral de pequeñas deformaciones (con el 1 \% por omisión, |\ensuremath{\theta}̄| \textgreater{} 0.245 rad \ensuremath{\approx} 14\ensuremath{^{\circ}}), «el giro de las secciones respecto de la cuerda es grande: refine la malla». El límite de \texttt{validity} baja de 30\ensuremath{^{\circ}} a 14\ensuremath{^{\circ}} por coherencia con el 1 \% (con 30\ensuremath{^{\circ}} se admitía un error de 4.5 \%). Implementación pendiente (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045}).
   \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Energía almacenada, decisión del usuario del 2026-11-29 («la 1»)} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, «Enmienda del 2026-11-29»). La energía elástica de la historia tomaba $\tfrac12\,\mathbf u_e\cdot\mathbf f_e$, que con giros grandes cuenta el movimiento de cuerpo rígido (\textit{medido}: 927 veces la energía con 90\ensuremath{^{\circ}} de giro; en el voladizo de Mattiasson, $D = -1.25\,W$, negativa). El elemento entrega ahora $E_e = \tfrac12\,\mathbf q\cdot\mathbf v = \tfrac12\,(N\,\Delta l + M_1\,\bar\theta_1 + M_2\,\bar\theta_2)$ en el sistema básico, con $N$ de la $\sigma$ guardada y los momentos de la forma cerrada (con sección, $\tfrac12\sum_g w_g\,L_0\,\mathbf s_g\cdot\mathbf e_g$ con las $\mathbf s_g$ guardadas), y \texttt{nodal\_\allowbreak{}forces(U, trial)} $= \mathbf B^\top\mathbf q$. Sin giro es la misma cifra que antes; con sección por fibras las energías siguen siendo un error, como antes. Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}stored\_\allowbreak{}energy.\allowbreak{}py} (voladizo de Mattiasson elástico sin disipación desde el YAML).
+  \item \textbf{2026-11-30} \ensuremath{\cdot} Como \hyperref[spec:Truss2DCorot]{Truss2DCorot} (decisión del usuario del 2026-11-30, «la 1»): Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error hasta la forma objetiva del amortiguamiento; se programa en el paso 1 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Las cifras de la columna en voladizo (\ensuremath{\xi} de 2 \% sube a 2.73 y 3.80 \% con 5 \% de deriva) son de este elemento.
 \end{itemize}
 
 
@@ -3802,6 +3807,85 @@ references:
 
 \newpage
 
+\section{Tri3TL}
+\label{spec:Tri3TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Tri3]{\texttt{Tri3}}, triángulo lineal de 3 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: 1 punto (centroide), la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Deformación plana o esfuerzo plano según el material, con espesor constante $t_0$ (familia, §2 y §14).
+  \item F, E y S son constantes en el elemento (un punto).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Tri3TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy]
+  n_nodes: 3
+  strain_dim: 3                 # Voigt de Green-Lagrange [E_11, E_22, 2E_12]
+  n_integration_points: 1
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 2D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 12] con 2E_12 (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}2d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Tri3TL(TotalLagrangianSolid, Tri3)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
+\end{itemize}
+
+
+\newpage
+
 \section{Quad4}
 \label{spec:Quad4}
 
@@ -4054,6 +4138,430 @@ references:
 
 \newpage
 
+\section{Quad4TL}
+\label{spec:Quad4TL}
+
+
+
+\textit{Spec principal de la \textbf{familia} de sólidos en Lagrangiano total: la formulación (cinemática, forma débil, matrices, presión seguidora, salida) vale para los diez elementos \texttt{Tri3TL}, \texttt{Tri6TL}, \texttt{Quad4TL}, \texttt{Quad8TL}, \texttt{Quad9TL}, \texttt{Tet4TL}, \texttt{Tet10TL}, \texttt{Hex8TL}, \texttt{Hex20TL} y \texttt{Hex27TL}. Las otras nueve specs serán extensiones cortas de ésta (sólo lo que cambia: nodos, funciones de forma y cuadratura del elemento padre), como \texttt{Interface3D6} e \texttt{Interface3D8} frente a \texttt{Interface2D4}. Arquitectura: \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046} (elementos, salida, energía, rango) y ADR 0047 (presión seguidora, por escribir antes del paso 4).}
+
+
+\textit{Base: \texttt{informes/\allowbreak{}analisis/\allowbreak{}alcance\_\allowbreak{}no\_\allowbreak{}linealidad\_\allowbreak{}geometrica\_\allowbreak{}2026-11-29.\allowbreak{}md}, \texttt{informes/\allowbreak{}bibliotecario/\allowbreak{}busqueda\_\allowbreak{}no\_\allowbreak{}linealidad\_\allowbreak{}geometrica\_\allowbreak{}2026-11-29.\allowbreak{}md} y \texttt{informes/\allowbreak{}arquitecto/\allowbreak{}inventario\_\allowbreak{}pequenas\_\allowbreak{}deformaciones\_\allowbreak{}2026-11-29.\allowbreak{}md}.}
+
+
+
+\subsection{Especificación física}
+
+\phantomsection
+\subsubsection*{0. Descripción general}
+\addcontentsline{toc}{subsubsection}{0. Descripción general}
+
+\begin{itemize}
+  \item \textbf{Nivel N1} (decisión del usuario del 2026-11-29): giros y desplazamientos arbitrariamente grandes con \textbf{deformaciones pequeñas}. Referencias del orden de magnitud (\textit{leído} por el bibliotecario): Abaqus AUG §22.1.1 limita la elasticidad lineal a deformaciones elásticas de menos del 5 \%; Code\_Aster U2.04.01 §5 da «menos de \ensuremath{\approx} 5 \%» para su formulación de pequeñas deformaciones. Ninguna de las dos es un límite de una formulación TL. Las deformaciones grandes (N2: hiperelásticos, plasticidad finita) quedan para un bloque aparte.
+  \item \textbf{Formulación: Lagrangiano total en (E, S)} (decisión del usuario del 2026-11-29). Todo se escribe en la configuración de referencia $\Omega_0$, que no se actualiza nunca. El material recibe la deformación de Green-Lagrange $\mathbf E$ y devuelve el segundo esfuerzo de Piola-Kirchhoff $\mathbf S$ con la \textbf{misma firma} de pequeñas deformaciones (Bathe §6.6.1, p. 584: «cualquier descripción de material desarrollada para desplazamientos infinitesimales puede emplearse directamente\ldots{} si se usan S y E», \textit{leído}). Los 19 materiales de Solidum se reutilizan sin cambio.
+  \item Cada elemento TL es el elemento padre (\texttt{Quad4}, \ldots{}) con la misma interpolación, los mismos nodos y la misma cuadratura; sólo cambia la cinemática. Se elige en la malla con el nombre del elemento (\texttt{element: Quad8TL}), como \texttt{Truss2DCorot} frente a \texttt{Truss2D}.
+  \item Con desplazamientos pequeños los resultados coinciden con los del padre a primer orden en $\lVert\nabla_0\mathbf u\rVert$; en $\mathbf u = \mathbf 0$ la rigidez es \textbf{exactamente} la del padre (§9).
+\end{itemize}
+
+\phantomsection
+\subsubsection*{1. Cinemática de desplazamientos}
+\addcontentsline{toc}{subsubsection}{1. Cinemática de desplazamientos}
+
+Interpolación isoparamétrica del padre, en la referencia:
+\[
+\mathbf X(\boldsymbol\xi) = \sum_a N_a(\boldsymbol\xi)\,\mathbf X_a,\qquad \mathbf u(\boldsymbol\xi) = \sum_a N_a(\boldsymbol\xi)\,\mathbf u_a,\qquad \mathbf x = \mathbf X + \mathbf u.
+\]
+Las coordenadas de los nodos son siempre las de referencia; la posición actual no se guarda.
+
+\phantomsection
+\subsubsection*{2. Cinemática de deformaciones}
+\addcontentsline{toc}{subsubsection}{2. Cinemática de deformaciones}
+
+Con $\nabla_0$ el gradiente respecto de $\mathbf X$:
+\[
+\mathbf H = \nabla_0\mathbf u = \sum_a \mathbf u_a\otimes\nabla_0 N_a,\qquad \mathbf F = \mathbf I + \mathbf H,\qquad J = \det\mathbf F,
+\]
+\[
+\mathbf E = \tfrac12(\mathbf F^\top\mathbf F - \mathbf I) = \tfrac12\,(\mathbf H + \mathbf H^\top + \mathbf H^\top\mathbf H).
+\]
+
+\begin{itemize}
+  \item \textbf{Forma numérica obligatoria}: $\mathbf H$ se forma con $\nabla_0 N_a$ y $\mathbf u_a$, nunca como $\nabla_0\mathbf x - \mathbf I$ ni restando posiciones (lección del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0007-tolerancias-convergencia-solvers.md}{ADR 0007}: el redondeo de restar coordenadas grandes crecía con $\lVert\mathbf X\rVert$ en los corrotacionales).
+  \item \textbf{Voigt} (Reglas §5), con cortante \textit{engineering}: 2D $[E_{11}, E_{22}, 2E_{12}]$; 3D $[E_{11}, E_{22}, E_{33}, 2E_{12}, 2E_{23}, 2E_{13}]$.
+  \item \textbf{Deformación plana}: $F_{33} = 1$, $E_{33} = 0$, $J = \det\mathbf F_{2\times2}$.
+  \item \textbf{Esfuerzo plano}: el material impone $S_{33} = 0$ como hoy impone $\sigma_{33} = 0$. El espesor se mantiene el de referencia, $t = t_0$: la variación de espesor es $O(\varepsilon)$ y se desprecia en N1 (hipótesis de nivel, \textit{leído}: Code\_Aster declara GREEN\_LAGRANGE incompatible con esfuerzo plano en deformaciones grandes; dSN §13.3 pide iteración anidada para ellas).
+  \item \textbf{Giro rígido}: si $\mathbf F = \mathbf R$ ortogonal, $\mathbf E = \mathbf 0$; si $\mathbf F = \mathbf R\mathbf U$, $\mathbf E = \tfrac12(\mathbf U^2 - \mathbf I)$ no depende de $\mathbf R$ (\textit{calculado}).
+\end{itemize}
+
+\phantomsection
+\subsubsection*{3. Ecuación constitutiva}
+\addcontentsline{toc}{subsubsection}{3. Ecuación constitutiva}
+
+\begin{itemize}
+  \item $\mathbf S = \mathbf S(\mathbf E, \text{estado})$ y $\mathbb C_t = \partial\mathbf S/\partial\mathbf E$ con \texttt{compute\_\allowbreak{}state(strain, state\_\allowbreak{}vars)} sin cambios: \texttt{strain} es $\mathbf E$ en Voigt y el esfuerzo devuelto es $\mathbf S$.
+  \item \textbf{Los parámetros de esfuerzo} (fluencia, resistencia a tracción y compresión, cohesión) \textbf{se interpretan sobre $\mathbf S$}, como en DIANA (Teoría §63.2, «Diana interpreta todos los parámetros de esfuerzo, como el de fluencia, como PK2», \textit{leído}). Decisión del usuario del 2026-11-29.
+  \item \textbf{Direcciones guardadas} (ángulo de la grieta fija, ejes de ortotropía, \texttt{STATE\_ANGLES}): quedan en el marco material de la referencia y giran solas con el cuerpo. No hace falta girar ninguna variable interna.
+  \item \textbf{Elástico lineal en (E, S)} = material de St. Venant-Kirchhoff (SVK). Inestable en compresión fuerte (máximo de la fuerza con un estiramiento de $1/\sqrt3 \approx 0.577$, \textit{calculado} por el bibliotecario), lejos del rango de N1; el aviso de rango (§14) avisa mucho antes.
+  \item \textbf{Plasticidad y daño} con la descomposición aditiva de pequeñas deformaciones aplicada a $\mathbf E$: válida en N1 (deformaciones pequeñas, giros grandes), objetiva por construcción porque $\mathbf E$ y $\mathbf S$ no ven el giro.
+  \item Consecuencia de la fluencia sobre $\mathbf S$: la fluencia uniaxial en esfuerzo de Cauchy es $\sigma_y\lambda^2/J \approx \sigma_y(1 \pm 2\varepsilon)$, una asimetría aparente tracción/compresión de \ensuremath{\pm}2 \% con \ensuremath{\varepsilon} = 1 \% (\textit{calculado} por el teórico). Está dentro de N1; va una línea en el manual de usuario.
+\end{itemize}
+
+\phantomsection
+\subsubsection*{4. Equilibrio --- forma fuerte (referencia)}
+\addcontentsline{toc}{subsubsection}{4. Equilibrio --- forma fuerte (referencia)}
+
+\[
+\nabla_0\cdot\mathbf P + \rho_0\,\mathbf b_0 = \rho_0\,\ddot{\mathbf u}\ \text{en}\ \Omega_0,\qquad \mathbf P = \mathbf F\mathbf S,
+\]
+\begin{itemize}
+  \item $\mathbf u = \bar{\mathbf u}$ en $\Gamma_0^u$;
+  \item \textbf{tracción muerta} (dirección fija, por unidad de área de referencia): $\mathbf P\mathbf N = \bar{\mathbf t}_0$ en $\Gamma_0^t$;
+  \item \textbf{presión seguidora} (por omisión en N1, decisión del usuario del 2026-11-29): $\boldsymbol\sigma\mathbf n = -p\,\mathbf n$ sobre la cara deformada $\gamma^p$, con $\mathbf n$ la normal exterior actual y $p > 0$ compresión (Reglas §5, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0023-cargas-distribuidas-y-expresiones-en-el-yaml.md}{ADR 0023});
+  \item \textbf{presión muerta} (\texttt{follower: false}): $\mathbf P\mathbf N = -p\,\mathbf N$ en $\Gamma_0^p$ (lo de hoy).
+\end{itemize}
+
+$\mathbf b_0$ es la fuerza de cuerpo por unidad de masa de referencia, en ejes globales y de dirección fija (peso propio): carga muerta, como hoy.
+
+\phantomsection
+\subsubsection*{5. Equilibrio --- forma débil (Lagrangiano total)}
+\addcontentsline{toc}{subsubsection}{5. Equilibrio --- forma débil (Lagrangiano total)}
+
+Para todo $\delta\mathbf u$ admisible:
+\[
+\int_{\Omega_0}\rho_0\,\ddot{\mathbf u}\cdot\delta\mathbf u\,dV_0 + \int_{\Omega_0}\mathbf S:\delta\mathbf E\,dV_0 = \int_{\Omega_0}\rho_0\mathbf b_0\cdot\delta\mathbf u\,dV_0 + \int_{\Gamma_0^t}\bar{\mathbf t}_0\cdot\delta\mathbf u\,dA_0 - \int_{\gamma^p} p\,\mathbf n\cdot\delta\mathbf u\,da,
+\]
+con $\delta\mathbf E = \tfrac12(\mathbf F^\top\nabla_0\delta\mathbf u + \nabla_0\delta\mathbf u^\top\mathbf F)$. El último término se lleva a la referencia con la fórmula de Nanson, $\mathbf n\,da = J\,\mathbf F^{-\top}\mathbf N\,dA_0$, pero se calcula directamente sobre la cara actual (§12).
+
+Referencias: Bathe §6.2.3 (Tabla 6.2); ZT vol. 2 §5.3.1; BLM §4.7--4.9; dBCRV §3.4.1.
+
+
+\subsection{Formulación numérica (FEM)}
+
+\phantomsection
+\subsubsection*{6. Discretización}
+\addcontentsline{toc}{subsubsection}{6. Discretización}
+
+$\nabla_0 N_a = \mathbf J_0^{-\top}\,\partial N_a/\partial\boldsymbol\xi$ con $\mathbf J_0 = \partial\mathbf X/\partial\boldsymbol\xi$ el jacobiano de la \textbf{referencia}, calculado como hoy (mismos núcleos y misma tolerancia relativa de jacobiano degenerado). $dV_0 = \det\mathbf J_0\,w_g$ (por el espesor $t_0$ en 2D).
+
+\phantomsection
+\subsubsection*{7. Funciones de forma}
+\addcontentsline{toc}{subsubsection}{7. Funciones de forma}
+
+Las del elemento padre, sin cambio.
+
+\phantomsection
+\subsubsection*{8. Matriz deformación-desplazamiento $\mathbf B_L(\mathbf F)$}
+\addcontentsline{toc}{subsubsection}{8. Matriz deformación-desplazamiento $\mathbf B_L(\mathbf F)$}
+
+De $\delta E_{IJ} = \tfrac12\sum_a\sum_k (F_{kI}\,N_{a,J} + F_{kJ}\,N_{a,I})\,\delta u_{ka}$, con $N_{a,I} = \partial N_a/\partial X_I$: la columna del grado de libertad $k$ del nodo $a$ tiene, en las filas normales, $F_{kI}\,N_{a,I}$ (sin suma) y, en las de cortante $(IJ)$, $F_{kI}\,N_{a,J} + F_{kJ}\,N_{a,I}$.
+
+En 2D, bloque del nodo $a$ ($3\times2$):
+\[
+\mathbf B_{L,a} = \begin{bmatrix} F_{11}N_{a,1} & F_{21}N_{a,1}\\ F_{12}N_{a,2} & F_{22}N_{a,2}\\ F_{11}N_{a,2} + F_{12}N_{a,1} & F_{21}N_{a,2} + F_{22}N_{a,1}\end{bmatrix}.
+\]
+En 3D el bloque es $6\times3$ con las filas en el orden de Voigt de §2. Con $\mathbf F = \mathbf I$ se reduce a la $\mathbf B$ del padre (Bathe: $\mathbf B_L = \mathbf B_{L0} + \mathbf B_{L1}$).
+
+\phantomsection
+\subsubsection*{9. Rigidez tangente}
+\addcontentsline{toc}{subsubsection}{9. Rigidez tangente}
+
+\[
+\mathbf K_e = \underbrace{\int_{\Omega_0^e}\mathbf B_L^\top\,\mathbb C_t\,\mathbf B_L\,dV_0}_{\mathbf K_M} + \underbrace{\int_{\Omega_0^e}\mathbf G^\top\,\hat{\mathbf S}\,\mathbf G\,dV_0}_{\mathbf K_\sigma},\qquad (\mathbf K_\sigma)_{ak,bl} = \delta_{kl}\int_{\Omega_0^e}\nabla_0N_a\cdot\mathbf S\,\nabla_0N_b\,dV_0,
+\]
+con $\mathbf S$ el tensor completo ($2\times2$ en el plano: $S_{33}$ no entra porque $N_{a,3} = 0$). $\mathbb C_t$ es la tangente consistente del material, en la misma convención de Voigt que hoy.
+
+\begin{itemize}
+  \item $\mathbf K_e$ es simétrica si $\mathbb C_t$ lo es.
+  \item En $\mathbf u = \mathbf 0$ sin esfuerzo inicial: $\mathbf F = \mathbf I$, $\mathbf S = \mathbf 0$, $\mathbf B_L = \mathbf B$ y $\mathbf K_\sigma = \mathbf 0$: $\mathbf K_e(\mathbf 0)$ es \textbf{exactamente} la del padre.
+  \item \textbf{Análisis lineal} (decisión del usuario del 2026-11-30, Q4): en un paso lineal el elemento se comporta como su linealización en el estado base $\mathbf u_0$: rigidez $\mathbf K_e(\mathbf u_0)$, deformación $\delta\mathbf E = \mathbf B_L(\mathbf u_0)\,\delta\mathbf u$ y esfuerzo $\delta\mathbf S = \mathbb C_t:\delta\mathbf E$. Con $\mathbf u_0 = \mathbf 0$ los resultados son idénticos a los del padre ($\boldsymbol\varepsilon = \mathbf B\mathbf u$, $\boldsymbol\sigma = \mathbf S$, energía $\tfrac12\mathbf u^\top\mathbf K\mathbf u$, balance exacto). La misma regla vale para los elementos corrotacionales. Ningún análisis lineal avisa hoy cuando los giros son grandes, tampoco con el padre: el aviso de rango del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045} es de los análisis no lineales (\textit{leído en el código}). Con base $\mathbf u_0 \neq \mathbf 0$ (perturbación lineal sobre una etapa) ver Q6 en el Diálogo.
+\end{itemize}
+
+\phantomsection
+\subsubsection*{10. Fuerzas internas}
+\addcontentsline{toc}{subsubsection}{10. Fuerzas internas}
+
+\[
+\mathbf f^e_{\text{int}} = \int_{\Omega_0^e}\mathbf B_L^\top\,\mathbf S\,dV_0,\qquad \text{es decir}\quad \mathbf f^e_{\text{int},a} = \int_{\Omega_0^e}\mathbf P\,\nabla_0N_a\,dV_0.
+\]
+Con un giro rígido de un cuerpo sin esfuerzo, $\mathbf f_{\text{int}} = \mathbf 0$ para cualquier ángulo; con $\mathbf F = \mathbf R\mathbf U$ homogéneo, $\mathbf f_{\text{int}}$ es la del estado $\mathbf U$ girada por $\mathbf R$ (\textit{calculado}).
+
+\phantomsection
+\subsubsection*{11. Cuadratura}
+\addcontentsline{toc}{subsubsection}{11. Cuadratura}
+
+La del padre y sus opciones (\texttt{quadrature}), con los mismos avisos de las reglas reducidas. En no linealidad geométrica hay que usar al menos el orden de la integración lineal (Bathe §6.8.4, p. 637, \textit{leído}). Con las reglas reducidas los modos de reloj de arena pueden crecer con giros grandes (ANSYS SOLID186, \textit{leído}): no se añade estabilización en N1.
+
+\phantomsection
+\subsubsection*{12. Cargas}
+\addcontentsline{toc}{subsubsection}{12. Cargas}
+
+\textbf{Fuerza de cuerpo, tracción \texttt{t} y presión muerta}: sin cambio, integradas en la referencia ($\int N_a\rho_0\mathbf b_0\,dV_0$, $\int N_a\bar{\mathbf t}_0\,dA_0$, $-\int N_a p\,\mathbf N\,dA_0$). En Lagrangiano total son exactamente las cargas muertas.
+
+\textbf{Presión seguidora} (por omisión en los elementos TL, decisión del usuario del 2026-11-29). Actúa sobre la cara \textbf{deformada}, con su normal y su área actuales; $p$ es fuerza por unidad de área actual. El vector nodal y su rigidez de carga $\mathbf K_L = -\partial\mathbf f_{\text{ext}}/\partial\mathbf u$ (se suma a la tangente; su signo deja $\mathbf K_T = \partial(\mathbf f_{\text{int}} - \mathbf f_{\text{ext}})/\partial\mathbf u$):
+
+\begin{itemize}
+  \item \textbf{2D} (borde de parámetro $\xi$, recorrido antihorario como \texttt{EDGE\_NODES}, espesor $t_0$): $\mathbf n\,da = t_0\,\mathbf Q\,\mathbf x_{,\xi}\,d\xi$ con $\mathbf Q = \begin{bmatrix}0 & 1\\ -1 & 0\end{bmatrix}$ (tangente girada −90\ensuremath{^{\circ}}, la convención de \texttt{edge\_load}).
+\end{itemize}
+\[
+\mathbf f_a = -t_0\int p\,N_a\,\mathbf Q\,\mathbf x_{,\xi}\,d\xi,\qquad \mathbf K_{L,ab} = t_0\left(\int p\,N_a\,N_{b,\xi}\,d\xi\right)\mathbf Q.
+\]
+\begin{itemize}
+  \item \textbf{3D} (cara de parámetros $(s, r)$, antihoraria vista desde fuera como \texttt{FACE\_NODES}): $\mathbf n\,da = \mathbf x_{,s}\times\mathbf x_{,r}\,ds\,dr$.
+\end{itemize}
+\[
+\mathbf f_a = -\int p\,N_a\,(\mathbf x_{,s}\times\mathbf x_{,r})\,ds\,dr,\qquad \mathbf K_{L,ab} = \int p\,N_a\left(N_{b,r}\,[\mathbf x_{,s}]_\times - N_{b,s}\,[\mathbf x_{,r}]_\times\right)ds\,dr,
+\]
+con $[\mathbf v]_\times\mathbf w = \mathbf v\times\mathbf w$.
+\begin{itemize}
+  \item Las dos se escalan con el factor de carga $\lambda$: $\mathbf f_{\text{ext}} = \lambda\,\mathbf f(\mathbf U)$ y $\lambda\,\mathbf K_L$. En la longitud de arco, $\partial\mathbf R/\partial\lambda = -\mathbf f(\mathbf U)$ en la configuración actual. Las reacciones usan $\mathbf f(\mathbf U)$ final.
+  \item \textbf{Cuadratura exacta obligatoria} (\textit{calculado} por el teórico): el integrando de $\mathbf f_a$ y de $\mathbf K_L$ es de grado $2p-1$ en un borde, $3p-1$ por variable en una cara cuadrilátera y $3p-2$ en una triangular ($p$ el grado de la interpolación). Las reglas de borde y de cara de hoy (\texttt{2x2}, \texttt{3x3}, \texttt{tri\_3}, \texttt{tri\_6}) lo integran exacto. Una regla más baja rompe la simetría de §12 aunque la superficie sea cerrada (asimetría relativa 0.24 con Quad9 y 2\ensuremath{\times}2; 1.14 con Tri6 y 3 puntos), así que la presión seguidora no admite bajar la regla.
+  \item \textbf{Forma numérica}: $\mathbf x_{,\xi} = \sum_a N_{a,\xi}(\mathbf X_a + \mathbf u_a)$ resta coordenadas grandes; se forma con coordenadas relativas a un nodo de la cara, $\sum_a N_{a,\xi}\,[(\mathbf X_a - \mathbf X_1) + \mathbf u_a]$, que da lo mismo porque $\sum_a N_{a,\xi} = 0$ (lección del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0007-tolerancias-convergencia-solvers.md}{ADR 0007}).
+  \item \textbf{Signo}: ZT (5.129) escribe $\mathbf t = \bar p\,\mathbf n$ con $\bar p > 0$ tracción, contrario a Reglas §5; BLM (6.4.26) coincide con Solidum (\textit{leído} por el bibliotecario). Las fórmulas de arriba están en la convención de Solidum ($p > 0$ empuja hacia el sólido; signos comprobados por el teórico).
+  \item \textbf{Tangente completa} (decisión del usuario del 2026-11-29): $\mathbf K_L$ se usa tal cual, no simétrica en general.
+  \item \textbf{Parte antisimétrica} (\textit{deducido} por el teórico, consecuencias \textit{calculadas}). En 2D, $\mathbf K_{L,ab} - \mathbf K_{L,ba}^\top = t_0\,p\,[N_aN_b]_{\text{extremos}}\,\mathbf Q$: sólo queda un bloque $2\times2$ en cada nodo, proporcional a la suma orientada de $p\,t_0$ de los bordes cargados que llegan a él menos la de los que salen; no depende de la geometría. En 3D, $\mathbf K_{L,ab} - \mathbf K_{L,ba}^\top = p\oint_{\partial\text{cara}}N_aN_b\,[\mathbf x_{,\ell}]_\times\,d\ell$: en cada arista queda la suma orientada de $p$ de las caras que la comparten, por una integral de línea que sí depende de la geometría.
+  \item \textbf{Cuándo es simétrica} la $\mathbf K_L$ reducida a los grados de libertad libres (condición estructural, sin tolerancia):
+  \item 2D: en cada nodo de la curva cargada, la suma orientada de $\lambda\,p\,t_0$ (bordes entrantes menos salientes) es cero, o el nodo tiene menos de dos grados de libertad libres; y $p$ es constante en cada borde.
+  \item 3D (suficiente): en cada arista de las caras cargadas, la suma orientada de $\lambda\,p$ es cero; o todos los nodos de la arista están fijos; o la arista está en un plano con el desplazamiento normal a ese plano fijo en todos sus nodos (plano de simetría).
+  \item Con restricciones multipunto o desplazamientos impuestos en ejes no globales: no simétrica (lado seguro).
+  \item Incluye la superficie cerrada con $p$ uniforme (ZT p. 155, \textit{leído} por el bibliotecario) y los modelos con planos de simetría y rodillos (un cuarto de anillo, un medio cilindro). Excluye, aunque «parezcan cerrados», el espesor escalonado entre elementos en 2D, dos elementos que se tocan en un vértice con los dos bordes salientes, $p$ constante por tramos, un campo $p(\mathbf X)$ y presiones de etapas distintas en caras vecinas (\textit{calculado} por el teórico: asimetrías de 0.07 a 2.0).
+  \item Si se cumple, el aviso de estabilidad del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045} se evalúa; si no, queda «sin evaluar».
+  \item \textbf{Campo de presión} $p(\cdot)$: en este borrador se evalúa en la posición de \textbf{referencia} del punto (la presión viaja con el punto material) y $\mathbf K_L$ no tiene término de $\partial p/\partial\mathbf x$. Es la forma que necesita el momento puro que sigue a la sección del voladizo de N1.1. Una presión hidrostática con la profundidad actual es otra carga (pregunta Q1 del Diálogo).
+  \item La presión seguidora sólo existe en las caras de los elementos TL. En cinemática lineal la presión es siempre muerta (Reglas §5).
+\end{itemize}
+
+\phantomsection
+\subsubsection*{13. Elemento invertido}
+\addcontentsline{toc}{subsubsection}{13. Elemento invertido}
+
+Si $J = \det\mathbf F \le 0$ en algún punto de integración, la configuración no es admisible: la evaluación falla y el paso se trata como no convergido (bisección del corrector, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0015-corrector-de-newton-compartido.md}{ADR 0015}), con un mensaje que nombra el elemento. El $\det\mathbf J_0$ de la referencia no lo detecta.
+
+\phantomsection
+\subsubsection*{14. Salida (decisiones del usuario del 2026-11-29)}
+\addcontentsline{toc}{subsubsection}{14. Salida (decisiones del usuario del 2026-11-29)}
+
+\begin{itemize}
+  \item \textbf{Cauchy} $\boldsymbol\sigma = J^{-1}\mathbf F\,\mathbf S\,\mathbf F^\top$, en ejes globales y en la configuración deformada: \texttt{Sigma\_*} en el VTK y \texttt{var: stress} en la historia. Deformación plana: $\sigma_{33} = S_{33}/J$ ($F_{33} = 1$), con $S_{33}$ dado por el material con su fórmula de fuera del plano aplicada a su propia medida, $\mathbf S$ (no al Cauchy del plano: con la fórmula aplicada a $\boldsymbol\sigma$ el error es 1.4 \% con 1 \% de estiramiento girado 90\ensuremath{^{\circ}}, \textit{calculado} por el arquitecto); esfuerzo plano: $\sigma_{33} = 0$. \textbf{En esfuerzo plano, $J = \det\mathbf F_{2\times2}$} (decisión del usuario del 2026-11-30, Q9, opción (a)); las dos opciones que se compararon: (a) $J = \det\mathbf F_{2\times2}$, coherente con el espesor constante de §2 y con la presión seguidora, que usa $t_0$ (las resultantes $\sigma\cdot$longitud actual$\cdot t_0$ son exactas); o (b) $J = \det\mathbf F_{2\times2}\,\lambda_3$ con $\lambda_3 = \sqrt{1 + 2E_{33}}$ del material. Difieren $O(\varepsilon)$ (\textit{calculado} por el teórico, tracción uniaxial con $S_{11} = 250$ y 2 \% de alargamiento isócoro: 3D o deformación plana 260.10; esfuerzo plano (a) 257.54, (b) 260.10).
+  \item \textbf{PK2} $\mathbf S$, en los ejes de la referencia: \texttt{S\_*} en el VTK y \texttt{var: pk2\_stress} en la historia.
+  \item \textbf{Von Mises de cada uno}: \texttt{Von\_Mises} de $\boldsymbol\sigma$ (con $\sigma_{33}$) y \texttt{Von\_Mises\_S} de $\mathbf S$ (con $S_{33}$). El segundo es el que el material compara con la fluencia. Difieren $O(\varepsilon)$ (\textit{calculado}: 2 \% de alargamiento plástico, 250 frente a 260 MPa en 3D y en deformación plana; en esfuerzo plano, con el $J$ de Q9 (a), 250 frente a 257.5).
+  \item \textbf{Deformación reportada} (decisión del usuario del 2026-11-30, Q3): las dos medidas, cada una con su esfuerzo. \textbf{Almansi} $\mathbf e = \tfrac12(\mathbf I - \mathbf F^{-\top}\mathbf F^{-1}) = \mathbf F^{-\top}\mathbf E\,\mathbf F^{-1}$, en ejes globales y en la configuración deformada, pareja de Cauchy: \texttt{var: strain} en la historia, junto a \texttt{var: stress}. \textbf{Green-Lagrange} $\mathbf E$, en los ejes de la referencia, pareja de PK2: \texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}, junto a \texttt{var: pk2\_stress}. Las dos en el Voigt del proyecto ($\gamma = 2\varepsilon$), con \texttt{max\_principal}; en los elementos de cinemática lineal las dos son la $\boldsymbol\varepsilon$ de hoy. Deformación plana: $E_{33} = e_{33} = 0$; esfuerzo plano: la componente 33 sigue a Q9 y Q10. Como hoy, la deformación no se escribe en el VTK. Con giros grandes y deformación pequeña $\mathbf e \approx \mathbf R\,\mathbf E\,\mathbf R^\top$: la diferencia práctica son los ejes; en valor difieren en una fracción $\approx 2\varepsilon$ (en tracción uniaxial $\mathbf e = \mathbf E/\lambda^2$: 2 \% con 1 \% de alargamiento, \textit{calculado}).
+  \item \textbf{Posiciones de los puntos} (selectores \texttt{at}, archivo por puntos): las de referencia, el punto material, como hoy.
+  \item \textbf{Ángulos guardados} (\texttt{STATE\_ANGLES}; decisión del usuario del 2026-11-30, Q11): los dos. El que guarda el material, en la referencia (\texttt{theta} de la grieta fija, pareja de $\mathbf S$ y $\mathbf E$), y el de la deformada (pareja de $\boldsymbol\sigma$ y $\mathbf e$), que es el ángulo de $\mathbf F^{-\top}\mathbf n_0$ si el ángulo es el de una normal, como el de la grieta (fórmula de Nanson), o de $\mathbf F\,\mathbf d_0$ si es el de una línea material; con deformación pequeña, \ensuremath{\theta} más el giro de la pieza. En los elementos de cinemática lineal coinciden.
+  \item \textbf{Figura de la deformada} (decisión del usuario del 2026-11-30, Q7): en un modelo con elementos de cinemática no lineal (TL y corrotacionales), \texttt{scale: auto} es la escala real (1); en los demás sigue la regla de hoy (el mayor desplazamiento dibujado mide el 5 \% del tamaño). Con giros grandes, amplificar dibuja un giro como un estiramiento inexistente, y encoger esconde la deformada (flecha de 80 \% de L dibujada como 5 \%, 16 veces menor, \textit{calculado}).
+  \item \textbf{Rango de pequeñas deformaciones} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045}): medida \texttt{green\_lagrange} $= \max_g\max_i|\lambda_i(\mathbf E_g)|$, la mayor deformación principal de Green-Lagrange en valor absoluto en los puntos del elemento; en 2D, los valores principales del tensor del plano ($E_{33} = 0$ en deformación plana). En esfuerzo plano $E_{33}$ no es cinemático y \textbf{entra en la medida cuando el material lo da} (decisión del usuario del 2026-11-30, Q10): el aviso es el que dice cuándo deja de valer el espesor constante de N1 (Q9). Sin él: la cota $\max|E_{33}| \le$ la mayor del plano sólo vale para un elástico con $\nu \le 1/3$ (el cociente máximo es $2\nu/(1-\nu)$: 1.33 con \ensuremath{\nu} = 0.4, 1.92 con \ensuremath{\nu} = 0.49); con flujo plástico isócoro $E_{33} \approx -(E_{11} + E_{22})$ llega a 2 veces la mayor del plano en estado biaxial (\textit{calculado} por el teórico). Se compara con el mismo \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit} de los corrotacionales, 1 \% por omisión (decisión del usuario del 2026-11-29).
+  \item \textbf{Energía almacenada} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}): $\mathcal E_e = \int_{\Omega_0^e}\tfrac12\,\mathbf S:\mathbf E\,dV_0$, con la misma regla de admisión de la enmienda del 2026-11-29 (materiales de descarga secante; con plasticidad la columna no se admite). Para el elástico es la energía de SVK, $\tfrac12\mathbf E:\mathbb C:\mathbf E$, exacta.
+\end{itemize}
+
+\phantomsection
+\subsubsection*{15. Masa y dinámica}
+\addcontentsline{toc}{subsubsection}{15. Masa y dinámica}
+
+$\mathbf M = \int\rho_0\,\mathbf N^\top\mathbf N\,dV_0$ en la referencia, constante y exacta en Lagrangiano total (la del padre). El amortiguamiento de Rayleigh con $\beta\,\mathbf K_0$ fija produce fuerzas de amortiguamiento con un giro rígido grande: $\mathbf K_0$ anula las rotaciones infinitesimales de la referencia, no la velocidad $\boldsymbol\omega\times\mathbf x$ de un giro finito. Precisión del teórico (\textit{calculado}): con un giro \ensuremath{\theta}, $\mathbf K_0\mathbf v = -\omega\,\mathrm{sen}\,\theta\,\mathbf K_0\mathbf X$ (las fuerzas de una dilatación uniforme) y la potencia disipada es $\omega^2\mathrm{sen}^2\theta\,\mathbf X^\top\mathbf K_0\mathbf X$; con E = 3e10, \ensuremath{\nu} = 0.2, \ensuremath{\rho} = 2400, radio de giro 1 m, \ensuremath{\beta} = 1e-4 s y \ensuremath{\theta} = 90\ensuremath{^{\circ}}, el giro se frena a razón de 3125 s\ensuremath{^{-}}¹. La forma objetiva es el amortiguamiento de tasa de deformación, $\mathbf S_v = \beta\,\mathbb C:\dot{\mathbf E}$ ($\mathbf f_d = \beta\,\mathbf K_M(\mathbf u)\,\mathbf v$), que anula el giro rígido y coincide con $\beta\mathbf K_0$ en $\mathbf u = \mathbf 0$; $\beta\,\mathbf K_T$ completa tampoco sirve. $\alpha\,\mathbf M$ no cambia. \textbf{Decisión del usuario del 2026-11-30 (Q5)}: con elementos TL, \ensuremath{\beta} \ensuremath{\neq} 0 es error hasta que exista la forma objetiva, como pieza propia con su spec; \ensuremath{\alpha} se admite. Los corrotacionales tienen el mismo defecto (\textit{medido}) y la misma regla en los análisis dinámicos no lineales (decisión del usuario del 2026-11-30, Diálogo); la forma objetiva levantará las dos.
+
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Quad4TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy]
+  n_nodes: 4
+  strain_dim: 3                 # Voigt de Green-Lagrange [E_11, E_22, 2E_12]
+  n_integration_points: 4       # 2×2, la del padre
+
+admission:                # criterio de admisión al programa principal (Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S)); (6.83)–(6.84), p. 527 (presión seguidora)"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total); §5.7, pp. 154–155 (presión seguidora y su rigidez de carga)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total); §5.4.1, p. 237 (pequeñas deformaciones con giros grandes en (E, S)); §6.4.5 (rigidez de carga)"
+    - de_borst_crisfield: "§3.4.1 (Lagrangiano total)"
+    - de_souza_neto: "§4.3.6 (presión seguidora)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2, parámetros de esfuerzo sobre PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6); presión seguidora con rigidez de carga (R3.03.04)"
+    - abaqus: "presión seguidora con rigidez de carga no simétrica (AUG §34.4.3)"
+    - ansys: "SOLID185/PLANE182: rigidez de carga de la presión; matriz no simétrica con NROPT,UNSYM"
+
+parameters:
+  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: quadrature, type: tuple, required: false, default: "2x2" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 2D de Green-Lagrange [E_11, E_22, 2E_12]; el esfuerzo es PK2"
+
+conventions:
+  sign: "presión p > 0 compresión (t = −p·n, Reglas §5); presión seguidora sobre la cara deformada"
+  voigt: "[11, 22, 12] con 2E_12 (engineering); 3D [11, 22, 33, 12, 23, 13]"
+  node_orientation: "la del padre (antihoraria)"
+
+validity:
+  - "giros y desplazamientos arbitrarios; deformaciones pequeñas (aviso con small_strain_limit, 1 % por omisión; ≈ 5 % según los manuales)"
+  - "esfuerzo plano con espesor constante (error O(ε))"
+  - "cargas de cuerpo y tracciones muertas; presión seguidora o muerta"
+
+out_of_scope:
+  - "deformaciones grandes (N2): hiperelásticos, plasticidad multiplicativa o logarítmica, cambio de espesor"
+  - "casi incompresibilidad: formulaciones mixtas u/p, B-bar o F-bar"
+  - "estabilización de reloj de arena con integración reducida"
+  - "presión hidrostática con la profundidad actual (Q1) y fuerzas de cuerpo seguidoras"
+  - "elementos de interfaz, adherencia barra–sólido y contacto con ejes actuales (Q2)"
+  - "reconstrucción de la malla"
+
+acceptance:
+  verification:
+    - name: giro rígido finito (N1.0; Bathe Ej. 6.13)
+      setup: "los diez elementos, sin esfuerzo inicial, u = (R(θ) − I)·X con θ ∈ {10°, 90°, 180°, 300°}; elástico, VonMises2D/3D con deformación plástica previa y un daño con daño previo"
+      expect: "f_int = 0 y E = S = 0 (sin estado previo), con escala absoluta tol·E·t₀·L; con estado previo, S y las variables internas iguales a las de antes del giro y σ = R·σ₀·Rᵀ"
+      tol_rel: 1.0e-12
+    - name: fuerzas internas objetivas y derivadas de la energía
+      setup: "los diez elementos, F = R·U con U ≠ I, R = 60° (en 3D sobre un eje oblicuo); elástico"
+      expect: "f_int(R·U) = R·f_int(U), K(R·U) = T·K(U)·Tᵀ y f_int = ∂(∫½S:E dV₀)/∂u por diferencias centradas"
+      tol_rel: 1.0e-9
+    - name: parche de F constante (Jetteur–Cescotto)
+      setup: "malla distorsionada con nodos interiores; campo exacto u = (F − I)·X impuesto en todos los nodos; 2D F = R(60°)·diag(1.02, 0.99); 3D F general (tres estiramientos distintos, cortantes y giro sobre un eje oblicuo); elástico y un material ortótropo"
+      expect: "residuo nulo en los nodos interiores; E = ½(FᵀF − I) en todos los puntos (con F general detecta una permutación 23↔13 hecha a la vez en B_L y en E)"
+      tol_rel: 1.0e-10
+    - name: tangente consistente por diferencias finitas
+      setup: "los diez elementos en un estado con giro de 45° y 1 % de deformación; elástico y un material no lineal; presión seguidora en una cara (2D recta y curva, 3D triangular y cuadrilátera)"
+      expect: "‖K − K_DF‖/‖K‖ y ‖K_L − K_L,DF‖/‖K_L‖ al nivel del error de las diferencias centradas"
+      tol_rel: 1.0e-6
+    - name: reducción al padre
+      setup: "u = 0 y u pequeño escalado por 1/2 sucesivamente"
+      expect: "K(0) = K del padre; f_int − f_int,padre = O(‖∇₀u‖²) (el cociente al reducir u a la mitad tiende a 1/4)"
+      tol_rel: 1.0e-13
+    - name: por lotes = por elemento (ADR 0014)
+      setup: "barrido de tests/test_batch_assembly.py con los diez elementos TL en estados con giro grande"
+      expect: "K, f_int y estado por punto iguales"
+      tol_rel: 1.0e-13
+  specific:
+    - name: presión seguidora sobre superficie cerrada
+      setup: "anillo 2D (lineal y cuadrático) y caja 3D (Quad4, Quad9, Tri3, Tri6) cerrados con p uniforme, deformados y girados"
+      expect: "resultante y momento de las fuerzas de presión nulos (escala tol·Σ|f|); K_L ensamblada simétrica; con la superficie abierta, no simétrica"
+      tol_rel: 1.0e-12
+    - name: criterio estructural de simetría de K_L
+      setup: "casos de las dos tablas del hallazgo 2 del teórico: espesor escalonado, vértice con dos bordes salientes, p por tramos, campo p(X), etapas distintas (no simétricos); plano de simetría, rodillos, lazos con un nodo común, saltos de p con nodos fijos (simétricos); mallas aleatorias"
+      expect: "el veredicto estructural coincide con ‖K_L − K_Lᵀ‖ medido en los grados de libertad libres"
+      tol_rel: 1.0e-12
+    - name: presión seguidora girada
+      setup: "cuerpo presurizado en equilibrio y después girado rígidamente"
+      expect: "las fuerzas de presión giran con el cuerpo (siguen a la cara)"
+      tol_rel: 1.0e-12
+    - name: escalado con parámetros ≠ 1 (Reglas §6)
+      setup: "espesor t₀ = 0.3, E = 3e10, p = 2.5e5; en 2D, espesores distintos en bordes vecinos"
+      expect: "f_int, f y K_L proporcionales a t₀ (borde a borde); f y K_L proporcionales a p"
+      tol_rel: 1.0e-12
+    - name: elemento invertido
+      setup: "un elemento comprimido hasta det F < 0 en un punto"
+      expect: "el paso falla con el mensaje del elemento y el corrector biseca"
+    - name: salida en un estado homogéneo
+      setup: "estiramiento uniaxial λ girado θ"
+      expect: "Sigma_* = J⁻¹·F·S·Fᵀ, S_*, Von_Mises y Von_Mises_S con sus valores cerrados"
+      tol_rel: 1.0e-12
+    - name: energía almacenada
+      setup: "elástico con cargas muertas, estado homogéneo y voladizo"
+      expect: "elastic = ∫½S:E dV₀ en forma cerrada; W = E a la tolerancia del trapecio"
+      tol_rel: 1.0e-10
+    - name: aviso de rango
+      setup: "estado homogéneo con E principal 1.2 % y 0.8 %"
+      expect: "aviso con la medida green_lagrange sólo en el primero"
+    - name: piso de redondeo con coordenadas desplazadas (ADR 0007)
+      setup: "el mismo problema con X y con X + 1e6, sin y con presión seguidora"
+      expect: "el mismo número de iteraciones y la misma solución a la tolerancia del criterio"
+  validation:
+    # Escalera N1 del bibliotecario; la corre validador-solidum después de implementar.
+    - "N1.1 voladizo con momento en el extremo (presión seguidora lineal en la cara del extremo): punta en (L·senθ/θ, L(1−cosθ)/θ); con θ = 2π cierra el círculo; diferencia O((h/L)²); con ν = 0 (la cara cambia de longitud O(νε) y con ella el momento)"
+    - "N1.2 voladizo con carga de dirección fija (Mattiasson 1981): PL²/EI = 10 → u/L = −0.55500, v/L = 0.81061 (calculado por el bibliotecario)"
+    - "N1.3 anillo con presión exterior seguidora: q_cr = 3EI/R³ (Timoshenko–Gere §7.4, Ec. 7-13, p. 291, leído; supone presión normal a la forma deformada, deducido por el teórico de la Ec. (a), p. 290); q por unidad de longitud de la línea media (con p en la cara exterior, q = p·R_ext/R); tubo largo con E/(1−ν²) e I = h³/12. Contraprueba, calculada por el teórico: presión dirigida al centro 4.5·EI/R³ y muerta 4.0·EI/R³ (esta última con el giro rígido impedido). Un cuarto de anillo con simetrías da K_L simétrica (§12)"
+    - "N1.4 puntos límite con longitud de arco (arcos, marco de Lee), cifras por verificar"
+
+references:
+  - "Bathe K.-J., Finite Element Procedures, 2.ª ed. (2014), §6.2.3, §6.6.1, §6.8.3–6.8.4"
+  - "Zienkiewicz O.C., Taylor R.L., Fox D.D., The Finite Element Method for Solid and Structural Mechanics, 6.ª ed. (2005), §5.3.1, §5.7, §6.2.1"
+  - "Belytschko T., Liu W.K., Moran B., Elkhodary K., Nonlinear Finite Elements for Continua and Structures, 2.ª ed. (2014), §4.7–4.9, §5.4.1, §6.4.5"
+  - "de Borst R., Crisfield M.A., Remmers J.J.C., Verhoosel C.V., Nonlinear Finite Element Analysis of Solids and Structures, 2.ª ed. (2012), §3.4.1"
+  - "de Souza Neto E.A., Perić D., Owen D.R.J., Computational Methods for Plasticity (2008), §4.3.6"
+  - "Schweizerhof K., Ramm E. (1984), Displacement dependent pressure loads in nonlinear finite element analyses, Comput. Struct. 18(6), 1099–1114, doi:10.1016/0045-7949(84)90154-8"
+  - "Hibbitt H.D. (1979), Some follower forces and load stiffness, IJNME 14(6), 937–941, doi:10.1002/nme.1620140613"
+  - "Mattiasson K. (1981), Numerical results from large deflection beam and frame problems analysed by means of elliptic integrals, IJNME 17(1), 145–153, doi:10.1002/nme.1620170113"
+  - "Timoshenko S.P., Gere J.M., Theory of Elastic Stability, 2.ª ed., §7.4"
+  - "DIANA, Theory Manual, §63.2; Code_Aster U4.51.11 §4.6 y R3.03.04; Abaqus Analysis User's Guide §34.4.3"
+
+\end{lstlisting}
+
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item \textbf{Paso 1 implementado (2026-11-30)}, sin presión seguidora ni kernel por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}, «Implementado: paso 1»). Código: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}} (\texttt{\_shared.py}: núcleos y base \texttt{TotalLagrangianSolid}; \texttt{solid\_2d.py}, \texttt{solid\_3d.py}), \texttt{solidum/\allowbreak{}math/\allowbreak{}finite\_\allowbreak{}strain.\allowbreak{}py} (salida), \texttt{core/element.py} (\texttt{ElementInversionError}, \texttt{compute\_\allowbreak{}linearized\_\allowbreak{}state}), corrector, salida VTK e historia, guardas.
+  \item Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}solid\_\allowbreak{}tl.\allowbreak{}py} (los diez elementos: K(0) = padre bit a bit, giro rígido finito con y sin estado previo plástico o de daño, objetividad y derivada de la energía, parche de F constante con aristas rectas, tangente por diferencias finitas, reducción al padre, elemento invertido, salida en un estado homogéneo, energía, rango con E\ensuremath{_{3}}\ensuremath{_{3}}, análisis lineal = padre, voladizo de Mattiasson corto, redondeo lejos del origen), \texttt{tests/\allowbreak{}test\_\allowbreak{}solid\_\allowbreak{}tl\_\allowbreak{}guards.\allowbreak{}py}, \texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}linear\_\allowbreak{}analysis.\allowbreak{}py}.
+  \item Verificación: \texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}2026-11-30\_\allowbreak{}quad4tl\_\allowbreak{}paso1.\allowbreak{}md} («sí al commit»).
+  \item Pendiente: pasos 2--4 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}; escalera de validación N1 con \texttt{validador-solidum}.
+\end{itemize}
+
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textbf{2026-11-29} \ensuremath{\cdot} Decisiones del usuario que fijan esta spec (alcance: \texttt{informes/\allowbreak{}analisis/\allowbreak{}alcance\_\allowbreak{}no\_\allowbreak{}linealidad\_\allowbreak{}geometrica\_\allowbreak{}2026-11-29.\allowbreak{}md}):
+\end{itemize}
+\begin{enumerate}
+  \item \textbf{N1 primero}, N2 después como bloque aparte («Ok tu recomendación»).
+  \item \textbf{Lagrangiano total en (E, S)} («tu recomendación, la 1»): los materiales reciben $\mathbf E$ y devuelven $\mathbf S$; los parámetros de esfuerzo se interpretan sobre $\mathbf S$, como en DIANA; las direcciones guardadas quedan en el marco material. Descartado el Lagrangiano actualizado hipoelástico (obliga a girar el estado de cada material; DIANA lo prohíbe con grieta, anisotropía y refuerzo embebido).
+  \item Energía de los corrotacionales corregida antes de N1 («la 1»; \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0038-energias-y-magnitudes-de-elemento-en-la-historia.md}{ADR 0038}, enmienda del 2026-11-29).
+  \item \textbf{Esfuerzo reportado: los dos} («ok la 1»): Cauchy como \texttt{Sigma\_*}/\texttt{var: stress}, PK2 como \texttt{S\_*}/\texttt{var: pk2\_stress}. \textbf{Von Mises de cada uno} («tu recomendación»): \texttt{Von\_Mises} de Cauchy, \texttt{Von\_Mises\_S} de PK2.
+  \item \textbf{Umbral del aviso de rango} («la 1»): el mismo \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit} para todos los elementos, 1 \% por omisión, con la mayor deformación principal de Green-Lagrange en valor absoluto en los sólidos.
+  \item \textbf{Presión seguidora en N1}, como último paso («la 1»); \textbf{tangente completa}, no simétrica en general («la 1»); \textbf{seguidora por omisión en N1}, \texttt{follower: false} para la muerta, \texttt{t} para una carga de dirección fija («la 1»; Reglas §5 actualizado).
+\end{enumerate}
+\begin{itemize}
+  \item \textbf{2026-11-29} \ensuremath{\cdot} Nota de admisión. El elástico en (E, S) es el material de St. Venant-Kirchhoff, que el bibliotecario clasificó como caso límite (los textos lo tratan; ningún código lo ofrece \textbf{con ese nombre} para sólidos). Lo usa DIANA en su análisis TOTAL con elasticidad lineal (\textit{deducido} por el bibliotecario) y queda cubierto por la decisión 2: no se pregunta aparte. Si el usuario quiere revisarlo, se reabre aquí.
+  \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Revisión del teórico antes de programar} (\texttt{informes/\allowbreak{}teorico/\allowbreak{}revision\_\allowbreak{}spec\_\allowbreak{}quad4tl\_\allowbreak{}2026-11-29.\allowbreak{}md}; guiones en \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-29/\allowbreak{}quad4tl\_\allowbreak{}teorico/\allowbreak{}}). Veredicto: «sí, programar los pasos 1--3 con retoques menores; cambios antes del paso 4». Verificado por cálculo: $\mathbf B_L$ 2D y 3D, $\mathbf f_{\text{int}}$, $\mathbf K_\sigma$, la tangente (4e-11 por diferencias finitas), $\mathbf K(\mathbf 0)$ = padre, el giro rígido (\ensuremath{\le} 4e-16), la objetividad, la conversión a Cauchy, $\mathbf f$ y $\mathbf K_L$ de la presión seguidora en 2D y 3D con sus signos, y que el 3EI/R\ensuremath{^{3}} del anillo supone presión seguidora (con 4.5 para la dirigida al centro y 4.0 para la muerta). Aplicado en esta spec: la condición de simetría de $\mathbf K_L$ (la primera versión, «superficie cerrada o contorno fijo», no era exacta: la cumplían casos no simétricos y la incumplían los planos de simetría y los rodillos, §12), la cuadratura exacta obligatoria y las coordenadas relativas de la presión seguidora (§12), el signo de ZT, la redacción del 5 \% (§0), la asimetría aparente de la fluencia (§3), la precisión de Rayleigh (§15), el signo del contrato y las pruebas de aceptación (escala de los ceros, objetividad de $\mathbf f_{\text{int}}$ y derivada de la energía, F general en 3D con ortótropo, residuo del parche, criterio de simetría, espesores distintos, redondeo con presión seguidora, contraprueba del anillo).
+  \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Revisión del plan por el arquitecto} (\texttt{informes/\allowbreak{}arquitecto/\allowbreak{}revision\_\allowbreak{}plan\_\allowbreak{}adr0046\_\allowbreak{}2026-11-29.\allowbreak{}md}): «cambios antes de programar». Adoptado en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}: conversión de salida desde el almacén para las tres rutas (VTK por celda, nube de puntos, historia) con $S_{33}$ del material aplicado a $\mathbf S$ (§14); energías por zona por \texttt{nodal\_forces}; guardas desde el paso 1 para que ningún commit intermedio dé resultados falsos sin aviso; elemento invertido capturado en el corrector; opción de malla para mallas mixtas; la presión seguidora a un ADR propio (0047), porque 14 grupos de sitios suponen una carga fija. Pregunta nueva Q11 y textos nuevos en Q8.
+  \item \textbf{2026-11-29} \ensuremath{\cdot} \textbf{Preguntas para el usuario}, una a la vez (recomendación entre paréntesis; las de Q4--Q6 son del teórico). Orden propuesto: las que condicionan los pasos 1--3 primero (Q4, Q5, Q2, Q6, Q3, Q9, Q10, Q11, Q7), Q1 antes del paso 4 y los textos de Q8 con la implementación:
+  \item \textbf{Q1. Campo de presión}: ¿$p(\cdot)$ se evalúa en la posición de referencia del punto (la presión viaja con el material) o en la actual (presión hidrostática con la profundidad actual, con un término más en $\mathbf K_L$)? (Referencia en N1: es la que da el momento que sigue a la sección del voladizo de N1.1; la hidrostática actual, como carga aparte cuando haya un caso. El teórico está de acuerdo; con $p(\mathbf X)$ no uniforme $\mathbf K_L$ no es simétrica y el aviso de estabilidad queda «sin evaluar».)
+  \item \textbf{Q2. Interfaces, adherencia y contacto con elementos TL}: sus ejes son fijos en la referencia y con giros grandes darían salto normal y tangencial en ejes equivocados. ¿Error al combinarlos o se admiten? (Error con un mensaje claro hasta que exista su variante con ejes actuales.)
+  \item \textbf{Q3. Deformación reportada}: ¿$\mathbf E$ de Green-Lagrange, la que recibe el material y la del aviso de rango, u otra? ($\mathbf E$.)
+  \item \textbf{Q4. Análisis lineal con elementos de cinemática no lineal} (TL y corrotacionales; incluye el pendiente de los corrotacionales, energía disipada \ensuremath{\approx} −5 \% con \texttt{LinearSolver} y desplazamientos grandes). Hoy se resuelve lineal y se reporta con cinemática no lineal: en un voladizo de sólidos L/h = 20 da −18.5 \% de «energía disipada» con una flecha del 1 \% de L y −1854 \% con el 10 \%, y el residuo es 130 veces la carga (\textit{calculado} por el teórico). (El elemento se comporta en un paso lineal como su linealización en el estado base: con base u = 0, resultados idénticos a los del padre, balance de energía exacto; el aviso de rango dice cuándo el lineal no es creíble. Alternativa: rechazar la combinación.)
+  \item \textbf{Q5. Amortiguamiento de Rayleigh} $\beta\mathbf K_0$ con elementos TL: frena un giro rígido a razón de miles por segundo con valores corrientes (§15). (No admitirlo en silencio: rechazar \ensuremath{\beta} \ensuremath{\neq} 0 con TL hasta que exista la forma objetiva $\beta\,\mathbf K_M(\mathbf u)$, con su spec; un aviso no basta.)
+  \item \textbf{Q6. Perturbación lineal sobre una etapa TL}: ¿qué esfuerzo reporta? (Incrementos linealizados en el estado base: $\delta\mathbf E = \mathbf B_L(\mathbf u_0)\delta\mathbf u$, $\delta\mathbf S = \mathbb C_t:\delta\mathbf E$ y $\delta\boldsymbol\sigma$ linealizado; superponibles entre sí, no se suman al estado base como esfuerzo total; modal y pandeo con $\mathbf K_M + \mathbf K_\sigma + \lambda\mathbf K_L$ del estado base. Es la misma regla de Q4 con base $\mathbf u_0 \neq \mathbf 0$.)
+  \item \textbf{Q9. Cauchy en esfuerzo plano}: ¿$J = \det\mathbf F_{2\times2}$ (a) o $J = \det\mathbf F_{2\times2}\,\lambda_3$ con el $E_{33}$ del material (b)? (La (a), del teórico: coherente con el espesor constante de N1 y con la presión seguidora.)
+  \item \textbf{Q10. Aviso de rango en esfuerzo plano}: ¿la medida incluye el $E_{33}$ del material cuando lo expone? Sin él, con plasticidad el espesor puede deformarse 2 \% sin aviso con el umbral de 1 \% (§14). (Incluirlo.)
+  \item \textbf{Q7. Escala de la deformada} en las figuras: hoy «auto» = 5 \% del tamaño, que encoge la deformada con desplazamientos grandes. ¿Escala real (1) por omisión en los modelos con elementos TL? (Sí.)
+  \item \textbf{Q8. Textos} del elemento invertido, de \texttt{follower: true} en un elemento de cinemática lineal (error), de la presión sobre una cara TL antes del paso 4 (error salvo \texttt{follower: false}), de las combinaciones que se rechacen (Q2, Q4, Q5, Q6), de la zona de energía con elementos de cinemática no lineal antes del paso 3, del arco por disipación con TL o corrotacionales y de la herramienta de soluciones manufacturadas con TL: se presentan con la implementación, como los del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045}.
+  \item \textbf{Q11. Ejes de los ángulos guardados} (\texttt{STATE\_ANGLES}; hoy sólo el ángulo \ensuremath{\theta} de la normal de la grieta fija, \texttt{FixedSmearedCrack2D}, que se escribe en el archivo por puntos de integración; los ejes de ortotropía son datos de entrada, no salida): hoy se reportan en los ejes de la referencia; con giros grandes no coinciden con lo que se ve en la deformada. ¿Se reportan en la referencia, girados a la configuración deformada, o ambos? (Por decidir; el material los usa en la referencia.)
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Respuestas del usuario}:
+  \item \textbf{Q4 \ensuremath{\to} opción 1}: en un análisis lineal, los elementos de cinemática no lineal (TL y corrotacionales) se comportan como su linealización en el estado base; con base u = 0, idénticos al padre (§9; \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}, punto 10). Corrección dada al usuario después de su respuesta: la recomendación decía que el aviso de rango existente avisaría con giros grandes, y no es así: ese aviso sólo está en los análisis no lineales. La recomendación se mantiene (con el padre pasa lo mismo); un aviso de giros grandes en el análisis lineal queda como mejora posible, a decidir por el usuario.
+  \item \textbf{Q5 \ensuremath{\to} opción 1}: con elementos TL, Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 es error (el mensaje sugiere \ensuremath{\alpha}) hasta que exista la forma objetiva $\beta\,\mathbf K_M(\mathbf u)\,\mathbf v$, como pieza propia con su spec (§15). Los corrotacionales en dinámica usan hoy la misma $\beta\,\mathbf K_0$: el efecto es una \textit{hipótesis} por el mismo razonamiento; se mide antes de tocarlos y, si se confirma, va al usuario como pregunta aparte.
+  \item \textbf{Q2 \ensuremath{\to} opción 1}: un modelo que combina elementos TL con interfaces (cohesivas o de contacto con fricción) o con adherencia barra--sólido es error, hasta que exista la variante con ejes que giran con la junta, como pieza propia con su spec. Razón: con ejes fijos de la referencia, una junta girada 30\ensuremath{^{\circ}} con abertura \ensuremath{\delta} lee 0.87\ensuremath{\delta} de abertura y 0.5\ensuremath{\delta} de deslizamiento, y a 90\ensuremath{^{\circ}} todo deslizamiento (\textit{calculado}); con fricción, activa una fricción inexistente. La adherencia con barras corrotacionales tendría hoy el mismo defecto (\textit{hipótesis}): se mide con la de Rayleigh y, si se confirma, va al usuario aparte.
+  \item \textbf{Q6 \ensuremath{\to} aplazada} (orden de trabajo, 2026-11-30): una perturbación lineal sobre sólidos no reporta esfuerzos por ninguna ruta (\textit{medido}, \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}perturbacion\_\allowbreak{}solidos/\allowbreak{}}): en Python, su \texttt{SolveResult} sólo lleva fuerzas internas de elementos 1D; desde el YAML, la etapa de perturbación no escribe nada (historia, VTK y diagramas tienen sólo la etapa base, también con marcos), aunque el programa dice «resultados en \textless{}carpeta\textgreater{}». Lo que sí da sobre una etapa TL ya sigue la regla de Q4 con base $\mathbf u_0 \neq \mathbf 0$: desplazamientos y reacciones con $\mathbf K_T(\mathbf u_0) = \mathbf K_M + \mathbf K_\sigma$ (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0031-analisis-lineales-sobre-el-estado-de-una-etapa.md}{ADR 0031}), y el modal y el pandeo sobre una etapa usan esa misma tangente ($\lambda\mathbf K_L$ con la presión seguidora, paso 4). El esfuerzo de la perturbación (la recomendación del teórico de arriba) se decide cuando la etapa de perturbación escriba sus resultados, con el frente de la salida de los análisis dinámicos.
+  \item \textbf{Q3 \ensuremath{\to} opción 2} (contra la recomendación del teórico, que era sólo $\mathbf E$; la de la IA era la 2): se reportan las dos deformaciones, Almansi con Cauchy en ejes actuales (\texttt{var: strain}) y Green-Lagrange con PK2 en ejes de la referencia (\texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}) (§14). Razón: el usuario eligió los dos esfuerzos, y con sólo $\mathbf E$ la deformación y el esfuerzo de Cauchy de una misma fibra saldrían en componentes distintas tras un giro grande. Corrección dada al usuario: se le dijo que con deformaciones pequeñas las dos medidas difieren menos del 1 \%; difieren en una fracción \ensuremath{\approx} 2\ensuremath{\varepsilon}, 2 \% con 1 \% de alargamiento (\textit{calculado}).
+  \item \textbf{Q9 \ensuremath{\to} opción (a)}: en esfuerzo plano, $J = \det\mathbf F_{2\times2}$ con espesor constante (§14): coherente con la cinemática de N1 (§2) y con la presión seguidora, que usa $t_0$; \ensuremath{\sigma} \ensuremath{\times} longitud actual \ensuremath{\times} $t_0$ da la fuerza exacta. No es el Cauchy de la pieza adelgazada: difiere $O(\varepsilon)$ (257.54 frente a 260.10 con 2 \% de alargamiento isócoro, \textit{calculado} por el teórico). El espesor variable corresponde a N2, donde entra en la cinemática.
+  \item \textbf{Q10 \ensuremath{\to} opción 1}: en esfuerzo plano, la medida del aviso de rango incluye el $E_{33}$ del material cuando lo da (§14). Razón: sin él, con flujo plástico isócoro la placa puede adelgazarse 2 \% con 1 \% en el plano sin aviso (\textit{calculado} por el teórico), y el aviso es el que vigila el espesor constante que fija Q9.
+  \item \textbf{Q11 \ensuremath{\to} opción 3}: el ángulo de la grieta fija se reporta en los dos ejes, el de la referencia (el que usa el material) y el de la deformada ($\mathbf F^{-\top}\mathbf n_0$), por coherencia con Q3 (§14). Ejemplo: grieta vertical en la punta de un voladizo girado 90\ensuremath{^{\circ}}: 0\ensuremath{^{\circ}} en la referencia, 90\ensuremath{^{\circ}} en la deformada.
+  \item \textbf{Q7 \ensuremath{\to} opción 1}: \texttt{scale: auto} de la figura de la deformada es la escala real en los modelos con elementos de cinemática no lineal (TL y corrotacionales; también cambia la figura de los corrotacionales de hoy); los demás, la regla del 5 \% (§14). Con esto quedan respondidas todas las preguntas antes de programar, salvo Q1 (antes del paso 4) y los textos de Q8 (con la implementación).
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Las dos hipótesis de Q5 y Q2 sobre los elementos de hoy, medidas} (guiones en \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}giro\_\allowbreak{}rigido\_\allowbreak{}rayleigh/\allowbreak{}} y \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}adherencia\_\allowbreak{}corot/\allowbreak{}}):
+  \item \textbf{Rayleigh \ensuremath{\beta} con corrotacionales: confirmado.} \texttt{NewtonNewmarkSolver}, \texttt{NewtonHHTSolver} y \texttt{CentralDifferenceSolver} con \texttt{nonlinear: true} arman $\mathbf C = \alpha\mathbf M + \beta\mathbf K_0$ con la rigidez de $\mathbf u = \mathbf 0$, constante (\textit{leído en el código}). \textit{Medido}: una barra (\texttt{Truss2DCorot}) o un marco (\texttt{Frame2DEulerCorot}) articulado que gira libre a una vuelta por segundo, con \ensuremath{\beta} para \ensuremath{\xi} = 5 \% en su frecuencia axial, se detiene a los 17.2\ensuremath{^{\circ}} (17.16\ensuremath{^{\circ}} con la fórmula $\dot\theta(\theta) = \omega_0 - (c/m)(\theta/2 - \mathrm{sen}\,2\theta/4)$, \textit{calculado}); sin amortiguamiento da la vuelta (360.0\ensuremath{^{\circ}}) y con \ensuremath{\alpha} se frena lo que corresponde a \ensuremath{\alpha}. Con giros pequeños también pesa: una columna en voladizo de 8 marcos con \ensuremath{\beta} para \ensuremath{\xi} = 2 \% en el modo 1 mide 1.99 / 2.14 / 2.73 \% con derivas de 0.5 / 2 / 5 \% y L/r = 52, y 2.02 / 2.51 / 3.80 \% con L/r = 104, frente a 1.98 \% con marcos lineales; sin amortiguamiento los dos modelos coinciden. Ninguna prueba ni ejemplo combina corrotacionales con \ensuremath{\beta} en dinámica (\textit{medido}).
+  \item \textbf{Respuesta del usuario («la 1»)}: con elementos corrotacionales, Rayleigh con \ensuremath{\beta} \ensuremath{\neq} 0 en un análisis dinámico no lineal es error (el mensaje sugiere \ensuremath{\alpha}; su texto, con Q8), la misma regla que con TL, hasta la forma objetiva $\beta\,\mathbf K_M(\mathbf u)\,\mathbf v$, pieza propia con su spec, que levantará las dos. Se programa con las guardas del paso 1. Los integradores lineales (\texttt{NewmarkSolver}, \texttt{HHTSolver}, diferencia central lineal) no cambian: son la linealización en $\mathbf u = \mathbf 0$ (Q4), con la que $\beta\mathbf K_0$ es coherente. Alternativas que el usuario descartó: un aviso en lugar del error, o programar ya la forma objetiva.
+  \item \textbf{Adherencia con barras corrotacionales: el defecto existe, sin decisión nueva.} La interfaz de adherencia mide con los ejes de la referencia (\textit{leído}: \texttt{bond\_\allowbreak{}interface.\allowbreak{}py}, \texttt{R} fija al construir). \textit{Medido} con un campo impuesto (giro rígido \ensuremath{\theta} más 1 mm de deslizamiento real a lo largo del eje girado): deslizamiento leído s\ensuremath{\cdot}cos \ensuremath{\theta} y apertura normal espuria s\ensuremath{\cdot}sen \ensuremath{\theta} (0.017 mm con 1\ensuremath{^{\circ}}, 0.17 mm con 10\ensuremath{^{\circ}}). Pero el anfitrión de pequeñas deformaciones ya recibe con 1\ensuremath{^{\circ}} de giro rígido un esfuerzo espurio de 5.7 MPa en concreto de 30 GPa (\textit{calculado}, $\varepsilon = \cos\theta - 1$), por encima de su resistencia a tracción: el defecto de la adherencia sólo importaría con anfitriones TL, que Q2 ya hace error.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Q8, textos de los mensajes del paso 1: aprobados tal cual por el usuario} («los apruebo tal cual»). Elemento invertido (\texttt{ElementInversionError}: «\textless{}Elemento\textgreater{}(id=\ldots{}) invertido: det F = \ldots{} \ensuremath{\le} 0 en su punto de integración \ldots{}»; el paso se repite más corto); presión sobre cara TL sin \texttt{follower} (seguidora por omisión, todavía no disponible; \texttt{follower: false} o \texttt{t}); \texttt{follower: true} en un elemento de cinemática lineal (la presión es siempre muerta; quitar \texttt{follower}); Rayleigh con \ensuremath{\beta} y elementos de desplazamientos grandes (frena los giros de cuerpo rígido; usar sólo \ensuremath{\alpha}); TL con interfaces o adherencia (ejes fijos de la configuración inicial; «use los sólidos de cinemática lineal o quite las interfaces»); energía por zona con elementos de cinemática no lineal (no disponible; las del modelo completo sí); arco por disipación (supone cinemática lineal; «Use ArcLengthSolver»); soluciones manufacturadas (cinemática lineal; usar los padres). Quedan pendientes los textos de la presión seguidora (paso 4) y los de la linealización de los corrotacionales si los hubiera.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Verificación del paso 1 por el teórico} (\texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}2026-11-30\_\allowbreak{}quad4tl\_\allowbreak{}paso1.\allowbreak{}md}; guiones en \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}quad4tl\_\allowbreak{}paso1\_\allowbreak{}teorico/\allowbreak{}}): «sí al commit». Referencia tensorial independiente; K, f, E, S, energía y fuerzas nodales al redondeo en los 10 elementos; roturas a propósito detectadas (permutación 23\ensuremath{\leftrightarrow}13, K\_\ensuremath{\sigma}, F\ensuremath{^{\top}} en B\_L). Hallazgos menores: (1) ampliar las pruebas a los 10 elementos y al daño; (2) en el análisis lineal TL = padre al redondeo (3e-14 a 5e-12), no bit a bit, porque el padre va por lotes; (3) det F = 0 exacto puede no lanzar en Tri3TL (det F = +4.4e-16): se deja el criterio J \textgreater{} 0 de §13 (el teórico recomienda no añadir tolerancia); (4) sólo \texttt{Elastic2D} y \texttt{VonMises2D} dan E\ensuremath{_{3}}\ensuremath{_{3}} (Q10): con los demás de esfuerzo plano el aviso usa el plano; (5) preexistente: Tet10 con aristas curvas no pasa el parche con \texttt{tet\_4} (2e-3, igual el padre).
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Verificación de la linealización de los corrotacionales en el análisis lineal} (\texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}2026-11-30\_\allowbreak{}corot\_\allowbreak{}lineal.\allowbreak{}md}; guiones en \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}corot\_\allowbreak{}lineal\_\allowbreak{}teorico/\allowbreak{}}): «sí al commit, con cambios menores». Con base sin esfuerzos cada corrotacional da lo de su elemento lineal (U, R, N/V/M y diagramas \ensuremath{\le} 1.7e-14; balance de energía exacto) y los análisis no lineales, la perturbación y el modal no cambiaron ni un bit frente a \texttt{3fed784} (152 arreglos, \textit{medido}). Atendidos en el código: la rigidez linealizada es siempre K\_M + K\_\ensuremath{\sigma}(q\ensuremath{_{0}}); la energía de un cable pretensado incluye ½\ensuremath{\cdot}u\ensuremath{^{\top}}K\_\ensuremath{\sigma}(q\ensuremath{_{0}})\ensuremath{\cdot}u; el marco no envuelve \ensuremath{\theta}̄ en modo linealizado; la perturbación lineal sobre un análisis lineal sigue su cinemática (superponible); el marco suma K\_\ensuremath{\sigma}(q\ensuremath{_{0}})\ensuremath{\cdot}u en \texttt{nodal\_forces}. \textbf{Abiertas para el usuario} (no son regresiones; en orden):
+  \item \textbf{Q12. Fuerzas internas en u = 0 no equilibradas en un análisis lineal} (p. ej. cables pretensados en V): \texttt{LinearSolver} resuelve K\ensuremath{_{0}}\ensuremath{\cdot}U = F y omite F\_int(0); el desplazamiento sale con el signo contrario (\textit{medido}: u\_y = −2.8e-4 frente a +0.0140 de la linealización y +0.0143 del no lineal) y las reacciones no equilibran la carga (\ensuremath{\Sigma}R + F = 1.0e6 con F = 2e4). Opciones: (a) resolver K\ensuremath{_{0}}\ensuremath{\cdot}U = F − F\_int(0), la primera iteración de Newton desde u = 0 (recomendación del teórico y de la IA); (b) error o aviso cuando F\_int(0) no se equilibra en los grados de libertad libres.
+  \item \textbf{Q13. Integradores dinámicos lineales} (\texttt{NewmarkSolver}, \texttt{HHTSolver}, diferencia central lineal): reportan las fuerzas y esfuerzos con la cinemática no lineal (N 6.4 \% distinto del de \texttt{Truss2D} con los mismos desplazamientos, \textit{medido}). La decisión del 2026-11-30 dice que «son la linealización en u = 0»; ¿se aplica también a su salida (como en \texttt{LinearSolver})? Hoy, pendiente explícito.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Q12 \ensuremath{\to} opción 1} («opcion 1»): el análisis lineal resuelve K\ensuremath{_{0}}\ensuremath{\cdot}U = F − F\_int(0), la linealización completa en u = 0 (la primera iteración de Newton desde u = 0); sin fuerzas iniciales no cambia nada. Programado en \texttt{LinearSolver} (F\_int(0) se evalúa una vez, linealizada, al factorizar). \textit{Medido}: en los cables pretensados en V el nudo sube y el equilibrio en el nudo libre y el global son exactos (\texttt{tests/\allowbreak{}test\_\allowbreak{}corot\_\allowbreak{}linear\_\allowbreak{}analysis.\allowbreak{}py}). Descartada: error o aviso cuando F\_int(0) no se equilibra.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Revisión del diff por el arquitecto} (\texttt{informes/\allowbreak{}arquitecto/\allowbreak{}revision\_\allowbreak{}diff\_\allowbreak{}adr0046\_\allowbreak{}paso1\_\allowbreak{}2026-11-30.\allowbreak{}md}): «cambios antes del commit». Su A1 es Q13 con más alcance: los integradores lineales en el tiempo nunca evalúan los elementos, así que un TL reporta \ensuremath{\sigma} = 0 en todas las rutas de salida y el padre en la nube de puntos y la historia (defecto anterior, \textit{medido}). B5, para el usuario: con \texttt{kinematics: total\_\allowbreak{}lagrangian}, las barras y marcos sin variante TL siguen en pequeños desplazamientos sin aviso.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Q13 \ensuremath{\to} opción 1} («opcion 1»): los integradores lineales en el tiempo (\texttt{NewmarkSolver}, \texttt{HHTSolver}, diferencia central lineal) son la linealización en u = 0 también en su salida. Al empezar evalúan los elementos en $\mathbf u_0$ con \texttt{compute\_\allowbreak{}linearized\_\allowbreak{}state} y confirman sólo su cinemática, sin variables internas ni esfuerzos (lo que reevalúa desde el estado confirmado, las fuerzas internas de los corrotacionales y \texttt{element\_\allowbreak{}forces\_\allowbreak{}history}, usa así la cinemática linealizada; corrección tras la revisión del arquitecto, entrada siguiente); la salida del YAML evalúa los elementos linealizados en cada instante que escribe y lee el estado de prueba, sin confirmarlo, porque confirmar en cada instante escrito haría depender la salida de un material con historia de la frecuencia de escritura. Coste: un ensamblaje por instante escrito. Corrige también el defecto anterior del padre (\ensuremath{\sigma} = 0 en la nube de puntos y la historia). \textit{Medido} (\texttt{tests/\allowbreak{}test\_\allowbreak{}linear\_\allowbreak{}time\_\allowbreak{}integrators\_\allowbreak{}output.\allowbreak{}py}): TL = padre en celda VTK, nube de puntos, historia y archivo final con los tres integradores y en etapas; barra corrotacional = lineal en \texttt{element\_\allowbreak{}forces\_\allowbreak{}history}, su reconstrucción, la historia y las celdas VTK; con daño, la salida del instante 16 y del 24 es la misma escribiendo en cada paso o cada 8. Cada prueba falla al quitar la pieza que protege (cinco mutaciones).
+  \item \textbf{Q15. Fuerzas iniciales no equilibradas en los integradores lineales en el tiempo} (hallazgo al programar Q13): resuelven $\mathbf M\ddot{\mathbf u} + \mathbf C\dot{\mathbf u} + \mathbf K_0\mathbf u = \mathbf F$ sin $\mathbf F_{\text{int}}(\mathbf 0)$, como \texttt{LinearSolver} antes de Q12. \textit{Medido} (\texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}q15\_\allowbreak{}newmark\_\allowbreak{}fuerzas\_\allowbreak{}iniciales/\allowbreak{}}): cables pretensados en V con masa en el nudo y sin carga: \texttt{LinearSolver} sube el nudo 1.43 cm, \texttt{NewtonNewmarkSolver} lo sube 22.4 cm en 0.02 s y \texttt{NewmarkSolver} lo deja quieto. Pendiente de presentar al usuario.
+  \item \textbf{2026-11-30} \ensuremath{\cdot} \textbf{Revisión del arquitecto del arreglo de Q13} (\texttt{informes/\allowbreak{}arquitecto/\allowbreak{}revision\_\allowbreak{}a1\_\allowbreak{}q13\_\allowbreak{}2026-11-30.\allowbreak{}md}; guiones en \texttt{informes/\allowbreak{}prototipos\_\allowbreak{}2026-11-30/\allowbreak{}arquitecto\_\allowbreak{}a1/\allowbreak{}}): «cambios antes del commit», atendidos. (A1) Confirmar el estado entero en $\mathbf u_0$ hacía depender la salida de un material con historia de dónde se parte el análisis en etapas (hasta 70 \% del \ensuremath{\sigma} con daño, \textit{medido}) y, tras un estático no lineal con TL y plasticidad, escribía deformación plástica que nadie calculó (\ensuremath{\alpha} 0.064 \ensuremath{\to} 0.121, \textit{medido}): ahora se confirma sólo la cinemática (\texttt{Assembler.\allowbreak{}commit\_\allowbreak{}linearized\_\allowbreak{}kinematics}). Es la implementación de la opción 1 que aprobó el usuario («la salida evalúa con la linealización»), no una decisión nueva: confirmar las variables internas fue un detalle de la IA que no se le presentó. (A2) El archivo final vuelve a evaluar (una etapa modal posterior dejaba otra cinemática: 2358 \%). (M1) La confirmación de la cinemática está en un solo sitio, el instante 0 de la traza de todo solver de rigidez fija, con un barrido derivado del registro. (M2) La API de Python lo documenta en \texttt{run\_transient}. Pruebas: 13 en \texttt{tests/\allowbreak{}test\_\allowbreak{}linear\_\allowbreak{}time\_\allowbreak{}integrators\_\allowbreak{}output.\allowbreak{}py}, entre ellas «partir en etapas no cambia la salida» y «el archivo final es el último instante aunque siga una etapa modal»; cada arreglo, con su mutación detectada.
+  \item \textbf{Q16. Materiales con historia en los análisis de rigidez fija} (remitido por el arquitecto al teórico; comportamiento anterior, no lo introduce Q13): el estático lineal y los integradores lineales resuelven con la rigidez de $\mathbf u = \mathbf 0$, pero la salida evalúa el material (daño, plasticidad) en la deformación linealizada desde el estado inicial: el daño reportado sube y baja en el tiempo (0.60, 0.54, 0, 0, 0.31 a 8, 12, 16, 20 y 24 ms, \textit{medido}), y los esfuerzos y $\mathbf F_{\text{int}}$ reportados no equilibran $\mathbf M\ddot{\mathbf u} + \mathbf C\dot{\mathbf u} + \mathbf K_0\mathbf u$ (son el material evaluado en $\boldsymbol\varepsilon_{\text{lin}}$, no $\mathbb C_0:\boldsymbol\varepsilon$). Opciones a estudiar: reportar $\mathbb C_0:\boldsymbol\varepsilon$, rechazar materiales con historia en esos análisis, o dejarlo. Pendiente de presentar al usuario.
+  \item \textbf{2026-12-07} \ensuremath{\cdot} \textbf{Q14 (= B5 del arquitecto) \ensuremath{\to} opción 1} («Ok la 1»): con \texttt{mesh\_\allowbreak{}kinematics: total\_\allowbreak{}lagrangian} o \texttt{kinematics: total\_\allowbreak{}lagrangian} en un grupo, una barra o un marco de pequeños desplazamientos sin variante de Lagrangiano total es \textbf{error} al leer la malla, para que ninguna parte del modelo quede en desplazamientos pequeños sin que se note (antes se quedaba así sin aviso, \textit{leído en el código}). El mensaje nombra el elemento y propone su corrotacional, si existe (\texttt{Truss2D} \ensuremath{\to} \texttt{Truss2DCorot}, \texttt{Truss3D} \ensuremath{\to} \texttt{Truss3DCorot}, \texttt{Frame2DEuler} \ensuremath{\to} \texttt{Frame2DEulerCorot}; no lo hay para \texttt{Frame2DTimoshenko}, \texttt{Frame3D} ni las barras cuadráticas), o \texttt{kinematics: small\_\allowbreak{}strain} en su grupo; en la malla entera, \texttt{mesh\_element} y \texttt{mesh\_kinematics}. Los corrotacionales y las variantes TL no cambian; los térmicos quedan fuera de la regla (no tienen cinemática). Descartadas: un aviso, y la sustitución automática por el corrotacional (cambiaría la formulación sin que el usuario la elija, y no vale para todos). La alternativa se deriva del contrato \texttt{Element.\allowbreak{}LINEARIZATION} del corrotacional, y un barrido comprueba que su rigidez en u = 0 es la del elemento lineal. \textit{Medido}: \texttt{tests/\allowbreak{}test\_\allowbreak{}solid\_\allowbreak{}tl\_\allowbreak{}guards.\allowbreak{}py} (error con y sin alternativa, las dos salidas del mensaje construyen el modelo, barrido del registro) y \texttt{tests/\allowbreak{}test\_\allowbreak{}element\_\allowbreak{}contract\_\allowbreak{}sweep.\allowbreak{}py}; tres mutaciones detectadas.
+\end{itemize}
+
+
+\newpage
+
 \section{Tri6}
 \label{spec:Tri6}
 
@@ -4150,6 +4658,85 @@ acceptance:
   \item \textbf{2026-09-22} \ensuremath{\cdot} Ensamblaje por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014}): la cinemática del elemento pasa a un núcleo compilado compartido (\texttt{\_kin2d\_from\_dN}) y se expone como \texttt{BATCH\_KINEMATICS}; \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} no cambia de formulación. El \texttt{Assembler} agrupa los elementos en familias y los evalúa en un kernel único; equivalencia con el camino por elemento verificada a 1e-14 en \texttt{K} y \texttt{F\_int} sobre todos los materiales compatibles (\texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}assembly.\allowbreak{}py}).
   \item \textbf{2026-09-22} \ensuremath{\cdot} Cierre del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014} (§9): la cinemática por lotes (\texttt{BATCH\_KINEMATICS}) ya \textbf{no lanza} con jacobiano degenerado ---devuelve \texttt{det J \ensuremath{\le} 0} y el ensamblador lanza el \texttt{ValueError} con el id del elemento---, porque el kernel de familia tiene ahora variante paralela (\texttt{prange}, bit a bit igual a la serie) y una excepción dentro de la región paralela se pierde; el camino por elemento sigue lanzando como siempre. Declara las funciones de forma para el post-proceso por familia (\texttt{Family.\allowbreak{}gauss\_\allowbreak{}state}, mismo resultado que \texttt{compute\_\allowbreak{}gauss\_\allowbreak{}state}, verificado en \texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}postprocess.\allowbreak{}py}). Formulación sin cambios.
   \item \textbf{2026-10-27} \ensuremath{\cdot} Cargas variables y verificación por soluciones manufacturadas (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}). \texttt{compute\_\allowbreak{}body\_\allowbreak{}load} acepta un campo \texttt{b(x)} y \texttt{compute\_\allowbreak{}edge\_\allowbreak{}traction} un campo \texttt{t(x, n)}, con \texttt{n} la normal exterior unitaria del borde (una presión es \texttt{−p\ensuremath{\cdot}n}). La fuerza de cuerpo se integra con la regla de la masa (\texttt{tri\_6}; antes \texttt{tri\_3}); la de borde, sobre la geometría real del borde con Gauss de 3 puntos, lo que salda la deuda \#13. Declara \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES}. Nueva aceptación «soluciones manufacturadas»: orden 3 en L\ensuremath{^{2}} y 2 en energía en el cuadrado distorsionado y en la corona.
+\end{itemize}
+
+
+\newpage
+
+\section{Tri6TL}
+\label{spec:Tri6TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Tri6]{\texttt{Tri6}}, triángulo cuadrático de 6 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: \texttt{tri\_3} por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Deformación plana o esfuerzo plano según el material, con espesor constante $t_0$ (familia, §2 y §14).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Tri6TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy]
+  n_nodes: 6
+  strain_dim: 3                 # Voigt de Green-Lagrange [E_11, E_22, 2E_12]
+  n_integration_points: 3
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: quadrature, type: str, required: false, default: "tri_3" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 2D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 12] con 2E_12 (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}2d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Tri6TL(TotalLagrangianSolid, Tri6)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
 \end{itemize}
 
 
@@ -4350,6 +4937,85 @@ references:
 
 \newpage
 
+\section{Quad8TL}
+\label{spec:Quad8TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Quad8]{\texttt{Quad8}}, cuadrilátero serendípito de 8 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: Gauss 3\ensuremath{\times}3 por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Deformación plana o esfuerzo plano según el material, con espesor constante $t_0$ (familia, §2 y §14).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Quad8TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy]
+  n_nodes: 8
+  strain_dim: 3                 # Voigt de Green-Lagrange [E_11, E_22, 2E_12]
+  n_integration_points: 9
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: quadrature, type: tuple, required: false, default: "3x3" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 2D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 12] con 2E_12 (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}2d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Quad8TL(TotalLagrangianSolid, Quad8)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
+\end{itemize}
+
+
+\newpage
+
 \section{Quad9}
 \label{spec:Quad9}
 
@@ -4446,6 +5112,85 @@ acceptance:
   \item \textbf{2026-09-22} \ensuremath{\cdot} Ensamblaje por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014}): la cinemática del elemento pasa a un núcleo compilado compartido (\texttt{\_kin2d\_from\_dN}) y se expone como \texttt{BATCH\_KINEMATICS}; \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} no cambia de formulación. El \texttt{Assembler} agrupa los elementos en familias y los evalúa en un kernel único; equivalencia con el camino por elemento verificada a 1e-14 en \texttt{K} y \texttt{F\_int} sobre todos los materiales compatibles (\texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}assembly.\allowbreak{}py}).
   \item \textbf{2026-09-22} \ensuremath{\cdot} Cierre del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014} (§9): la cinemática por lotes (\texttt{BATCH\_KINEMATICS}) ya \textbf{no lanza} con jacobiano degenerado ---devuelve \texttt{det J \ensuremath{\le} 0} y el ensamblador lanza el \texttt{ValueError} con el id del elemento---, porque el kernel de familia tiene ahora variante paralela (\texttt{prange}, bit a bit igual a la serie) y una excepción dentro de la región paralela se pierde; el camino por elemento sigue lanzando como siempre. Declara las funciones de forma para el post-proceso por familia (\texttt{Family.\allowbreak{}gauss\_\allowbreak{}state}, mismo resultado que \texttt{compute\_\allowbreak{}gauss\_\allowbreak{}state}, verificado en \texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}postprocess.\allowbreak{}py}). Formulación sin cambios.
   \item \textbf{2026-10-27} \ensuremath{\cdot} Cargas variables y verificación por soluciones manufacturadas (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}). \texttt{compute\_\allowbreak{}body\_\allowbreak{}load} acepta un campo \texttt{b(x)} y \texttt{compute\_\allowbreak{}edge\_\allowbreak{}traction} un campo \texttt{t(x, n)}, con \texttt{n} la normal exterior unitaria del borde (una presión es \texttt{−p\ensuremath{\cdot}n}). La fuerza de cuerpo se integra con la regla de la masa (3\ensuremath{\times}3); la de borde, sobre la geometría real del borde con Gauss de 3 puntos, lo que salda la deuda \#13. Declara \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES}. Nueva aceptación «soluciones manufacturadas»: orden 3 en L\ensuremath{^{2}} y 2 en energía en el cuadrado distorsionado y en la corona.
+\end{itemize}
+
+
+\newpage
+
+\section{Quad9TL}
+\label{spec:Quad9TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Quad9]{\texttt{Quad9}}, cuadrilátero de Lagrange de 9 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: Gauss 3\ensuremath{\times}3 por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Deformación plana o esfuerzo plano según el material, con espesor constante $t_0$ (familia, §2 y §14).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Quad9TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy]
+  n_nodes: 9
+  strain_dim: 3                 # Voigt de Green-Lagrange [E_11, E_22, 2E_12]
+  n_integration_points: 9
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: quadrature, type: tuple, required: false, default: "3x3" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 2D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 12] con 2E_12 (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}2d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Quad9TL(TotalLagrangianSolid, Quad9)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
 \end{itemize}
 
 
@@ -4760,6 +5505,83 @@ references:
   \item \textbf{2026-09-22} \ensuremath{\cdot} Ensamblaje por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014}): la cinemática del elemento pasa a un núcleo compilado compartido (\texttt{\_kin3d\_from\_dN}) y se expone como \texttt{BATCH\_KINEMATICS}; \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} no cambia de formulación. El \texttt{Assembler} agrupa los elementos en familias y los evalúa en un kernel único; equivalencia con el camino por elemento verificada a 1e-14 en \texttt{K} y \texttt{F\_int} sobre todos los materiales compatibles (\texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}assembly.\allowbreak{}py}).
   \item \textbf{2026-09-22} \ensuremath{\cdot} Cierre del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014} (§9): la cinemática por lotes (\texttt{BATCH\_KINEMATICS}) ya \textbf{no lanza} con jacobiano degenerado ---devuelve \texttt{det J \ensuremath{\le} 0} y el ensamblador lanza el \texttt{ValueError} con el id del elemento---, porque el kernel de familia tiene ahora variante paralela (\texttt{prange}, bit a bit igual a la serie) y una excepción dentro de la región paralela se pierde; el camino por elemento sigue lanzando como siempre. Declara las funciones de forma para el post-proceso por familia (\texttt{Family.\allowbreak{}gauss\_\allowbreak{}state}, mismo resultado que \texttt{compute\_\allowbreak{}gauss\_\allowbreak{}state}, verificado en \texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}postprocess.\allowbreak{}py}). Formulación sin cambios.
   \item \textbf{2026-10-27} \ensuremath{\cdot} Cargas variables y verificación por soluciones manufacturadas (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}, fase 2). \texttt{compute\_\allowbreak{}body\_\allowbreak{}load} acepta un campo \texttt{b(x)} y \texttt{compute\_\allowbreak{}face\_\allowbreak{}traction} un campo \texttt{t(x, n)}, con \texttt{n} la normal exterior unitaria de la cara (una presión es \texttt{−p\ensuremath{\cdot}n}); implementación común en \texttt{\_SolidLoads3D}. La fuerza de cuerpo se integra con la regla de la masa (\texttt{tet\_4}; antes el reparto 1/4 exacto sólo para b constante); la de cara, sobre la geometría real con las funciones de forma de la cara. Declara \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES}. Nueva aceptación «soluciones manufacturadas»: orden 2 en L\ensuremath{^{2}} y 1 en energía en el cubo distorsionado y en el cilindro hueco; el Tet4 converge al orden asintótico desde abajo y despacio (L\ensuremath{^{2}}: 1.50, 1.75, 1.91 con n = 4, 8, 16).
+\end{itemize}
+
+
+\newpage
+
+\section{Tet4TL}
+\label{spec:Tet4TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Tet4]{\texttt{Tet4}}, tetraedro lineal de 4 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: 1 punto (baricentro), la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item F, E y S son constantes en el elemento (un punto).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Tet4TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy, uz]
+  n_nodes: 4
+  strain_dim: 6                 # Voigt de Green-Lagrange [E_11, E_22, E_33, 2E_12, 2E_23, 2E_13]
+  n_integration_points: 1
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters: []
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 3D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 33, 12, 23, 13] con 2E_ij (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}3d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Tet4TL(TotalLagrangianSolid, Tet4)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
 \end{itemize}
 
 
@@ -5114,6 +5936,83 @@ references:
 
 \newpage
 
+\section{Hex8TL}
+\label{spec:Hex8TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Hex8]{\texttt{Hex8}}, hexaedro trilineal de 8 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: Gauss 2\ensuremath{\times}2\ensuremath{\times}2 por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Hex8TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy, uz]
+  n_nodes: 8
+  strain_dim: 6                 # Voigt de Green-Lagrange [E_11, E_22, E_33, 2E_12, 2E_23, 2E_13]
+  n_integration_points: 8
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: quadrature, type: str, required: false, default: "hex_2x2x2" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 3D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 33, 12, 23, 13] con 2E_ij (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}3d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Hex8TL(TotalLagrangianSolid, Hex8)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
+\end{itemize}
+
+
+\newpage
+
 \section{Tet10}
 \label{spec:Tet10}
 
@@ -5383,6 +6282,83 @@ references:
   \item \textbf{2026-09-22} \ensuremath{\cdot} Ensamblaje por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014}): la cinemática del elemento pasa a un núcleo compilado compartido (\texttt{\_kin3d\_from\_dN}) y se expone como \texttt{BATCH\_KINEMATICS}; \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} no cambia de formulación. El \texttt{Assembler} agrupa los elementos en familias y los evalúa en un kernel único; equivalencia con el camino por elemento verificada a 1e-14 en \texttt{K} y \texttt{F\_int} sobre todos los materiales compatibles (\texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}assembly.\allowbreak{}py}).
   \item \textbf{2026-09-22} \ensuremath{\cdot} Cierre del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014} (§9): la cinemática por lotes (\texttt{BATCH\_KINEMATICS}) ya \textbf{no lanza} con jacobiano degenerado ---devuelve \texttt{det J \ensuremath{\le} 0} y el ensamblador lanza el \texttt{ValueError} con el id del elemento---, porque el kernel de familia tiene ahora variante paralela (\texttt{prange}, bit a bit igual a la serie) y una excepción dentro de la región paralela se pierde; el camino por elemento sigue lanzando como siempre. Declara las funciones de forma para el post-proceso por familia (\texttt{Family.\allowbreak{}gauss\_\allowbreak{}state}, mismo resultado que \texttt{compute\_\allowbreak{}gauss\_\allowbreak{}state}, verificado en \texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}postprocess.\allowbreak{}py}). Formulación sin cambios.
   \item \textbf{2026-10-27} \ensuremath{\cdot} Cargas variables y verificación por soluciones manufacturadas (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}, fase 2). \texttt{compute\_\allowbreak{}body\_\allowbreak{}load} acepta un campo \texttt{b(x)} y \texttt{compute\_\allowbreak{}face\_\allowbreak{}traction} un campo \texttt{t(x, n)}, con \texttt{n} la normal exterior unitaria de la cara (una presión es \texttt{−p\ensuremath{\cdot}n}); implementación común en \texttt{\_SolidLoads3D}. La fuerza de cuerpo se integra con la regla de la masa (\texttt{tet\_15}; antes \texttt{tet\_4}, y la cara con \texttt{tri\_6}, antes \texttt{tri\_3}); la de cara, sobre la geometría real con las funciones de forma de la cara. Declara \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES}. Nueva aceptación «soluciones manufacturadas»: orden 3 en L\ensuremath{^{2}} y 2 en energía en el cubo distorsionado y en el cilindro hueco. Las reglas antiguas también daban el orden óptimo (una regla exacta de grado 2p − 2 basta): el cambio mejora la exactitud, no el orden. Con \texttt{tet\_4} y lados curvos la parcela no es exacta (ver «Distorsión severa»).
+\end{itemize}
+
+
+\newpage
+
+\section{Tet10TL}
+\label{spec:Tet10TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Tet10]{\texttt{Tet10}}, tetraedro cuadrático de 10 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: \texttt{tet\_4} por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Tet10TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy, uz]
+  n_nodes: 10
+  strain_dim: 6                 # Voigt de Green-Lagrange [E_11, E_22, E_33, 2E_12, 2E_23, 2E_13]
+  n_integration_points: 4
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: quadrature, type: str, required: false, default: "tet_4" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 3D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 33, 12, 23, 13] con 2E_ij (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}3d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Tet10TL(TotalLagrangianSolid, Tet10)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
 \end{itemize}
 
 
@@ -5815,6 +6791,83 @@ references:
 
 \newpage
 
+\section{Hex20TL}
+\label{spec:Hex20TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Hex20]{\texttt{Hex20}}, hexaedro serendípito de 20 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: Gauss 3\ensuremath{\times}3\ensuremath{\times}3 por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Hex20TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy, uz]
+  n_nodes: 20
+  strain_dim: 6                 # Voigt de Green-Lagrange [E_11, E_22, E_33, 2E_12, 2E_23, 2E_13]
+  n_integration_points: 27
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: quadrature, type: str, required: false, default: "hex_3x3x3" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 3D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 33, 12, 23, 13] con 2E_ij (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}3d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Hex20TL(TotalLagrangianSolid, Hex20)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
+\end{itemize}
+
+
+\newpage
+
 \section{Hex27}
 \label{spec:Hex27}
 
@@ -6106,6 +7159,83 @@ references:
   \item \textbf{2026-09-22} \ensuremath{\cdot} Ensamblaje por lotes (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014}): la cinemática del elemento pasa a un núcleo compilado compartido (\texttt{\_kin3d\_from\_dN}) y se expone como \texttt{BATCH\_KINEMATICS}; \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} no cambia de formulación. El \texttt{Assembler} agrupa los elementos en familias y los evalúa en un kernel único; equivalencia con el camino por elemento verificada a 1e-14 en \texttt{K} y \texttt{F\_int} sobre todos los materiales compatibles (\texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}assembly.\allowbreak{}py}).
   \item \textbf{2026-09-22} \ensuremath{\cdot} Cierre del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0014-vectorizacion-por-lotes.md}{ADR 0014} (§9): la cinemática por lotes (\texttt{BATCH\_KINEMATICS}) ya \textbf{no lanza} con jacobiano degenerado ---devuelve \texttt{det J \ensuremath{\le} 0} y el ensamblador lanza el \texttt{ValueError} con el id del elemento---, porque el kernel de familia tiene ahora variante paralela (\texttt{prange}, bit a bit igual a la serie) y una excepción dentro de la región paralela se pierde; el camino por elemento sigue lanzando como siempre. Declara las funciones de forma para el post-proceso por familia (\texttt{Family.\allowbreak{}gauss\_\allowbreak{}state}, mismo resultado que \texttt{compute\_\allowbreak{}gauss\_\allowbreak{}state}, verificado en \texttt{tests/\allowbreak{}test\_\allowbreak{}batch\_\allowbreak{}postprocess.\allowbreak{}py}). Formulación sin cambios.
   \item \textbf{2026-10-27} \ensuremath{\cdot} Cargas variables y verificación por soluciones manufacturadas (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0022-cargas-variables-mallas-estructuradas-y-mms.md}{ADR 0022}, fase 2). \texttt{compute\_\allowbreak{}body\_\allowbreak{}load} acepta un campo \texttt{b(x)} y \texttt{compute\_\allowbreak{}face\_\allowbreak{}traction} un campo \texttt{t(x, n)}, con \texttt{n} la normal exterior unitaria de la cara (una presión es \texttt{−p\ensuremath{\cdot}n}); implementación común en \texttt{\_SolidLoads3D}. La fuerza de cuerpo se integra con la regla de la masa (3\ensuremath{\times}3\ensuremath{\times}3); la de cara, sobre la geometría real con las funciones de forma de la cara. Declara \texttt{REFERENCE\_CELL} y \texttt{REFERENCE\_NODES}. Nueva aceptación «soluciones manufacturadas»: orden 3 en L\ensuremath{^{2}} y 2 en energía en el cubo distorsionado y en el cilindro hueco.
+\end{itemize}
+
+
+\newpage
+
+\section{Hex27TL}
+\label{spec:Hex27TL}
+
+
+
+\textit{Spec corta tipo extensión (Reglas §4): la formulación de la familia (cinemática, forma débil, $\mathbf B_L$, rigidez geométrica, presión seguidora, salida, rango, energía y dinámica) está en \hyperref[spec:Quad4TL]{\texttt{Quad4TL}} y la arquitectura en el \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}. Aquí sólo lo que cambia.}
+
+
+\subsection{Lo que cambia respecto de \texttt{Quad4TL}}
+
+\begin{itemize}
+  \item \textbf{Padre}: \hyperref[spec:Hex27]{\texttt{Hex27}}, hexaedro de Lagrange de 27 nodos: mismos nodos y numeración, funciones de forma, celda de referencia, cargas muertas y masa.
+  \item \textbf{Cuadratura}: Gauss 3\ensuremath{\times}3\ensuremath{\times}3 por omisión, la del padre, con sus mismas opciones y avisos; §11 de la familia (al menos el orden de la integración lineal; sin estabilización de reloj de arena en N1).
+  \item Con $\mathbf u = \mathbf 0$ la rigidez es exactamente la del padre (familia, §9).
+\end{itemize}
+
+\subsection{Contrato de implementación}
+
+\begin{lstlisting}[language=yaml]
+name: Hex27TL
+kind: element
+status: draft
+
+interface:
+  dof_names: [ux, uy, uz]
+  n_nodes: 27
+  strain_dim: 6                 # Voigt de Green-Lagrange [E_11, E_22, E_33, 2E_12, 2E_23, 2E_13]
+  n_integration_points: 27
+
+admission:                # la de la familia (spec Quad4TL; criterio de Reglas.md §1)
+  textbooks:
+    - bathe: "§6.2.3, Tabla 6.2 (Lagrangiano total); §6.6.1, p. 584 (materiales de desplazamientos infinitesimales en (E, S))"
+    - zienkiewicz_taylor: "vol. 2, 6.ª ed., §5.3.1 (Lagrangiano total)"
+    - belytschko_liu_moran: "2.ª ed., §4.7–4.9 (Lagrangiano total)"
+  general_codes:
+    - diana: "análisis geométricamente no lineal TOTAL: Green-Lagrange y PK2 (Teoría §63.2)"
+    - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
+
+parameters:
+  - { name: quadrature, type: str, required: false, default: "hex_3x3x3" }
+
+material_contract:
+  signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
+  strain_kind: "Voigt 3D de Green-Lagrange; el esfuerzo es PK2"
+
+conventions:
+  voigt: "[11, 22, 33, 12, 23, 13] con 2E_ij (engineering)"
+  node_orientation: "la del padre"
+
+acceptance:
+  verification:
+    - name: pruebas de la familia
+      setup: "las de verificación de la spec Quad4TL con este elemento: giro rígido finito, fuerzas objetivas y derivadas de la energía, parche de F constante, tangente por diferencias finitas, reducción al padre, por lotes = por elemento"
+      expect: "las de la spec Quad4TL"
+      tol_rel: 1.0e-9
+
+references:
+  - "Spec Quad4TL (formulación de la familia); ADR 0046."
+
+\end{lstlisting}
+
+\subsection{Implementación}
+
+\begin{itemize}
+  \item Archivo: \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}solid\_\allowbreak{}3d.\allowbreak{}py}; base e integrador común en \texttt{solidum/\allowbreak{}elements/\allowbreak{}solid\_\allowbreak{}tl/\allowbreak{}\_\allowbreak{}shared.\allowbreak{}py}.
+  \item Clase: \texttt{Hex27TL(TotalLagrangianSolid, Hex27)}.
+\end{itemize}
+
+\subsection{Diálogo}
+
+\begin{itemize}
+  \item \textit{(vacío; las decisiones de la familia están en el Diálogo de \texttt{Quad4TL})}
 \end{itemize}
 
 
