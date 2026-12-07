@@ -36,7 +36,7 @@ explosión exponencial y lanza ``RuntimeError`` con mensaje informativo.
 
     Paso n → n+1:
         u_{n+1}   = u_n + Δt·v_{n+1/2}
-        F_int_{n+1} = K·u_{n+1}    (lineal)
+        F_int_{n+1} = K·u_{n+1}    (lineal; F_int(0) va en F_dir)
                     = ensamble(u_{n+1})  (no lineal)
         a_{n+1}   = M⁻¹·(F(t_{n+1}) − F_int_{n+1} − C·v_{n+1/2} − F_dir)
         v_{n+1}   = v_{n+1/2} + (Δt/2)·a_{n+1}
@@ -72,6 +72,7 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _dof_labels,
     _log,
+    initial_internal_forces,
     massless_error,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
@@ -312,7 +313,12 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         K_red = reduce_matrix(K, T)
         M_red = reduce_matrix(M, T)
         C_red = alpha_r * M_red + beta_r * K_red
-        F_dir = T.T @ (K @ g)
+        # Término constante de la rama lineal (F_int = F_int(0) + K·u):
+        # apoyos prescritos y fuerzas internas en u = 0 (spec Quad4TL Q15). En
+        # la no lineal F_dir se cancela (_compute_internal_forces_reduced) y
+        # F_int(u) ya trae los esfuerzos iniciales.
+        F_int0 = None if self.nonlinear else initial_internal_forces(self.assembler)
+        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         # M⁻¹ diagonal — vector denso, multiplicación trivial.
         M_inv_diag = self._invert_diagonal_mass(
@@ -355,7 +361,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
         C = alpha_r * M + beta_r * K
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C,
-                                 K=None if self.nonlinear else K)
+                                 K=None if self.nonlinear else K, F_int0=F_int0)
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
         trace.store(0, u0_total, T @ v_free, T @ a_free, F_ext=F0_raw,
@@ -438,18 +444,22 @@ class CentralDifferenceSolver(TransientTerminationMixin):
     ) -> np.ndarray:
         """``F_int`` proyectado a DOFs libres, **excluyendo la contribución del apoyo**.
 
-        Ambas ramas devuelven ``F_int`` sin el término que mueve a los DOFs
-        prescritos (``F_dir = T.T·K·g``). El cómputo de la aceleración resta
+        Ambas ramas devuelven ``F_int`` sin el término constante ``F_dir``:
+        el que mueve a los DOFs prescritos (``T.T·K·g``) y, en la rama lineal,
+        las fuerzas internas en ``u = 0`` (``T.T·F_int(0)``, la pretensión;
+        spec ``Quad4TL`` Q15). El cómputo de la aceleración resta
         ``-F_dir`` una vez fuera de este método, de modo que la rama lineal
         y la no lineal pasan por el mismo balance.
 
-        - Lineal: ``F_int(u_global) = K·u_global = K·T·u_free + K·g``;
-          proyectado a libres queda ``K_red·u_free + F_dir``. Aquí devolvemos
+        - Lineal: ``F_int(u_global) = F_int(0) + K·u_global = F_int(0) +
+          K·T·u_free + K·g``; proyectado a libres queda ``K_red·u_free +
+          F_dir``. Aquí devolvemos
           sólo ``K_red·u_free`` (la contribución del apoyo viene de ``-F_dir``
           en el llamador).
         - No lineal: ``Assembler.assemble_non_linear_system(u_global)`` recalcula
           ``F_int`` sobre el estado actual e incluye **implícitamente** la
-          contribución del apoyo (porque ``u_global = T·u_free + g``). Restamos
+          contribución del apoyo (porque ``u_global = T·u_free + g``) y los
+          esfuerzos iniciales (aquí ``F_dir = T.T·K·g``). Restamos
           ``F_dir`` aquí dentro para alinearnos con la rama lineal — si no se
           restara, el llamador contaría el efecto del apoyo dos veces y la
           dinámica con apoyos prescritos no nulos saldría corrompida.

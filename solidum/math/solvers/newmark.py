@@ -26,6 +26,7 @@ from solidum.math.solvers._shared import (
     _log,
     domain_is_symmetric,
     initial_acceleration,
+    initial_internal_forces,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
@@ -181,8 +182,11 @@ class NewmarkSolver(TransientTerminationMixin):
         M_red = reduce_matrix(M, T)
         C_red = reduce_matrix(C, T) if (alpha_r != 0.0 or beta_r != 0.0) \
                 else sp.csr_matrix(K_red.shape)
-        # Término constante por apoyos prescritos no nulos.
-        F_dir = T.T @ (K @ g)
+        # Término constante de la fuerza interna lineal F_int(0) + K·u en los
+        # libres: apoyos prescritos no nulos (K·g) y fuerzas internas en u = 0
+        # (pretensión; decisión del usuario del 2026-12-07, spec Quad4TL Q15).
+        F_int0 = initial_internal_forces(self.assembler)
+        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         ndof = self.assembler.ndof
         n_free = K_red.shape[0]
@@ -238,7 +242,8 @@ class NewmarkSolver(TransientTerminationMixin):
         # Historiales en globales. n_steps + 1 columnas (incluye t=0).
         n_steps = self._number_of_steps(dt)
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
-        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K)
+        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K,
+                                 F_int0=F_int0)
         # Estado inicial en globales (con apoyos g).
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
@@ -836,7 +841,11 @@ class HHTSolver(NewmarkSolver):
         M_red = reduce_matrix(M, T)
         C_red = reduce_matrix(C, T) if (alpha_r != 0.0 or beta_r != 0.0) \
                 else sp.csr_matrix(K_red.shape)
-        F_dir = T.T @ (K @ g)
+        # Término constante: apoyos prescritos y fuerzas internas en u = 0
+        # (spec Quad4TL Q15). Con F_int = F_int(0) + K·u, sus pesos (1+α) y −α
+        # suman 1: entra una sola vez, como K·g.
+        F_int0 = initial_internal_forces(self.assembler)
+        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         ndof = self.assembler.ndof
         n_free = K_red.shape[0]
@@ -895,7 +904,8 @@ class HHTSolver(NewmarkSolver):
 
         n_steps = self._number_of_steps(dt)
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
-        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K)
+        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K,
+                                 F_int0=F_int0)
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
         trace.store(0, u0_total, T @ udot_free, T @ uddot_free, F_ext=F0_raw)

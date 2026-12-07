@@ -11,7 +11,7 @@
 
 ## Qué cambia respecto a `NewmarkSolver`
 
-`NewmarkSolver` integra `M·ü + C·u̇ + K·u = F(t)` evaluando todas las fuerzas
+`NewmarkSolver` integra `M·ü + C·u̇ + K·u = F(t)` (con esfuerzos iniciales, `F(t) − F_int(0)`: spec `Quad4TL` Q15; aquí el término constante `F_int(0)` entra una sola vez, porque sus pesos `(1+α)` y `−α` suman 1, como los de `K·g`) evaluando todas las fuerzas
 en el instante final `t_{n+1}` del paso. Con la elección β=1/4, γ=1/2 (regla
 trapezoidal, default) el integrador es **no disipativo**: los modos de alta
 frecuencia espurios introducidos por la discretización persisten
@@ -54,6 +54,8 @@ $$\mathbf b \;=\; (1+\alpha)\,\mathbf F_{n+1} - \alpha\,\mathbf F_n
               - \mathbf F_\text{dir}
               - (1+\alpha)\,\mathbf C\,\tilde{\dot{\mathbf u}} + \alpha\,\mathbf C\,\dot{\mathbf u}_n
               - (1+\alpha)\,\mathbf K\,\tilde{\mathbf u} + \alpha\,\mathbf K\,\mathbf u_n$$
+
+con el término constante $\mathbf F_\text{dir} = \mathbf T^\top(\mathbf K\,\mathbf g + \mathbf F_{\text{int}}(\mathbf 0))$ (apoyos prescritos y fuerzas internas en $\mathbf u = \mathbf 0$; las matrices y vectores, reducidos a los libres): con la fuerza interna $\mathbf F_{\text{int}}(\mathbf 0) + \mathbf K\mathbf u$, sus pesos $(1+\alpha)$ y $-\alpha$ suman 1 y entra una sola vez.
 
 `A_eff` es constante (depende solo de M, C, K y de los coeficientes), por lo
 que se **factoriza una sola vez** al inicio del análisis (igual que Newmark).
@@ -216,3 +218,4 @@ references:
 - **2026-11-09** · Progreso paso a paso: `step_callback(step, U, t)` tras cada paso convergido (`run_transient`/`run_thermal_transient(..., step_callback=)`, también desde `run_yaml` y en las etapas), en `TransientTrace.converged`, común a los integradores. Sin cambio de física. Test: `tests/test_transient_progress.py`.
 - **2026-11-09** · Grados de libertad sin masa (deuda #34, decisión del usuario; ADR 0024 §6 bis): la aceleración inicial se toma consistente, $\ddot{\mathbf u}_m = \mathbf M_{mm}^{-1}\mathbf r_m$ y $\ddot{\mathbf u}_0 = -\mathbf K_{00}^{-1}\mathbf K_{0m}\ddot{\mathbf u}_m$ (con la tangente en $\mathbf u_0$ en las variantes de Newton), en vez de detenerse con `MasslessDofsError`. Criterio: el edificio de cortante de tres pisos (18 de 21 grados de libertad sin masa) con carga desde $t = 0$ coincide con el problema 3×3 condensado integrado con el mismo esquema a 1e-9, sin y con Rayleigh, y las aceleraciones de los grados de libertad sin masa son las consistentes. Test: `tests/test_transient_massless_dofs.py`.
 - **2026-11-09** · Reacciones de los apoyos ([ADR 0030](../adr/0030-reacciones-en-los-analisis-dinamicos.md), decisión del usuario): `R_history` = $\mathbf F_\text{int} + \mathbf M\ddot{\mathbf u} + \mathbf C\dot{\mathbf u} - \mathbf F$ en los apoyos en cada instante, con la parte $\mathbf C\dot{\mathbf u}$ en `R_damping_history`; `total_reaction("ux")` es el cortante basal (`damping=False`, sin Rayleigh). Test: `tests/test_dynamic_reactions.py`.
+- **2026-11-30 / 2026-12-07** · Linealización en $\mathbf u = \mathbf 0$, como `NewmarkSolver` (spec `Quad4TL` Q13 y Q15, decisiones del usuario): salida evaluada con la linealización en cada instante escrito y fuerzas internas en $\mathbf u = \mathbf 0$ en la ecuación. Las reacciones de HHT no equilibran la inercia de un solo instante (la ecuación pondera dos), con o sin esfuerzos iniciales. Pruebas: `tests/test_linear_time_integrators_output.py`, `tests/test_linear_dynamics_initial_forces.py`.

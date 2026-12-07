@@ -8,7 +8,7 @@
 
 ### 0. Descripción general
 
-Análisis dinámico transitorio **explícito** de segundo orden. Resuelve `M·ü + C·u̇ + K·u = F(t)` (lineal) o `M·ü + C·u̇ + F_int(u) = F(t)` (no lineal) avanzando la aceleración en cada paso por inversión trivial de la masa diagonal lumped — sin sistema lineal, sin Newton interno. Apropiado para wave propagation, impacto, dinámica de respuesta rápida.
+Análisis dinámico transitorio **explícito** de segundo orden. Resuelve `M·ü + C·u̇ + K·u = F(t) − F_int(0)` (lineal; `F_int(0)`, las fuerzas internas en `u = 0` de los esfuerzos iniciales, como la pretensión, es cero sin ellos: spec `Quad4TL` Q15) o `M·ü + C·u̇ + F_int(u) = F(t)` (no lineal) avanzando la aceleración en cada paso por inversión trivial de la masa diagonal lumped — sin sistema lineal, sin Newton interno. Apropiado para wave propagation, impacto, dinámica de respuesta rápida.
 
 Hipótesis cinemáticas globales: las mismas que admite el bloque de elementos del modelo (corotacional, pequeñas deformaciones, etc.). Material lineal o no lineal con historia — en modo `nonlinear=True` el solver llama `Assembler.assemble_non_linear_system(u_n)` cada paso para reevaluar `F_int`.
 
@@ -61,6 +61,8 @@ $$\mathbf{v}_{n+1} = \mathbf{v}_{n+1/2} + \tfrac{\Delta t}{2}\,\mathbf{a}_{n+1} 
 $$\mathbf{v}_{n+3/2} = \mathbf{v}_{n+1} + \tfrac{\Delta t}{2}\,\mathbf{a}_{n+1} \quad\text{(para el paso siguiente)}$$
 
 Sin Newton interno — la ecuación de aceleración es explícita en $\mathbf{F}_\text{int}^{n+1}$ que ya se evaluó en el estado actual.
+
+Término constante, en libres: $\mathbf{F}_\text{dir} = \mathbf{T}^\top(\mathbf{K}\,\mathbf{g} + \mathbf{F}_\text{int}(\mathbf 0))$ en la rama lineal (apoyos prescritos y fuerzas internas en $\mathbf u = \mathbf 0$, spec `Quad4TL` Q15), $\mathbf{T}^\top\mathbf{K}\,\mathbf{g}$ en la no lineal, cuya $\text{ensamble}(\mathbf u)$ ya incluye los esfuerzos iniciales y de la que se resta $\mathbf{F}_\text{dir}$ para no contar dos veces el apoyo.
 
 ### 5. Predictor / corrector
 
@@ -238,3 +240,4 @@ Notas de traducción: ninguna — la convención de signos del proyecto (Reglas 
 - **2026-11-09** · **Continuación** ([ADR 0029](../adr/0029-continuidad-de-los-analisis-en-el-tiempo.md)): `continue_from(previous)` / `previous=` parte de un estático (en reposo, con su carga constante y sus cargas equivalentes; aviso si no está en equilibrio) o de un transitorio (estado final e instante final, tiempo absoluto, aceleración heredada). Test: `tests/test_transient_continuation.py` (parar y continuar es igual que no parar, también con plasticidad). Sin cambio de resultados sin `previous`.
 - **2026-11-09** · Progreso paso a paso: `step_callback(step, U, t)` tras cada paso convergido (`run_transient`/`run_thermal_transient(..., step_callback=)`, también desde `run_yaml` y en las etapas), en `TransientTrace.converged`, común a los integradores. Sin cambio de física. Test: `tests/test_transient_progress.py`.
 - **2026-11-09** · Reacciones de los apoyos ([ADR 0030](../adr/0030-reacciones-en-los-analisis-dinamicos.md), decisión del usuario): `R_history` = $\mathbf F_\text{int} + \mathbf M\ddot{\mathbf u} + \mathbf C\dot{\mathbf u} - \mathbf F$ en los apoyos en cada instante, con la parte $\mathbf C\dot{\mathbf u}$ en `R_damping_history`; `total_reaction("ux")` es el cortante basal (`damping=False`, sin Rayleigh). Test: `tests/test_dynamic_reactions.py`.
+- **2026-11-30 / 2026-12-07** · Modo lineal = linealización en $\mathbf u = \mathbf 0$ (spec `Quad4TL` Q13 y Q15, decisiones del usuario): salida evaluada con la linealización en cada instante escrito y fuerzas internas en $\mathbf u = \mathbf 0$ en el término constante $\mathbf T^\top(\mathbf K\,\mathbf g + \mathbf F_{\text{int}}(\mathbf 0))$ y en las reacciones. El modo no lineal no cambia (su $\mathbf F_{\text{int}}(\mathbf u)$ ya trae los esfuerzos iniciales). Pruebas: `tests/test_linear_dynamics_initial_forces.py`.

@@ -306,15 +306,34 @@ def fixed_stiffness(solver) -> bool:
     return getattr(solver, "FIXED_STIFFNESS", False) is True
 
 
+def initial_internal_forces(assembler) -> np.ndarray | None:
+    """Fuerzas internas de la linealización en ``u = 0``, ``F_int(0)``
+    (globales), o ``None`` si son nulas: los esfuerzos iniciales de los
+    elementos, como la pretensión de un cable. Los análisis de rigidez fija
+    (:func:`fixed_stiffness`) son la linealización completa en ``u = 0``, con
+    la fuerza interna ``F_int(0) + K₀·u``: el estático lineal resuelve
+    ``K₀·U = F − F_int(0)`` (spec ``Quad4TL`` Q12) y los integradores lineales
+    en el tiempo ``M·ü + C·u̇ + K₀·u = F − F_int(0)`` (Q15). Con el estado
+    inicial virgen y sin esfuerzos iniciales es ``None`` y nada cambia. Se
+    evalúa con el estado confirmado: tras una etapa no lineal con un material
+    con historia (plasticidad) no es cero aunque no haya pretensión (abierto,
+    spec ``Quad4TL`` Q16). Deja el estado de prueba de los elementos en
+    ``u = 0``."""
+    F_int0 = assembler.assemble_non_linear_system(
+        np.zeros(assembler.domain.total_dofs), linearized=True)[1]
+    return F_int0 if np.any(F_int0) else None
+
+
 def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float,
-                     *, M=None, C=None, K=None):
+                     *, M=None, C=None, K=None, F_int0=None):
     """:class:`TransientTrace` de un transitorio mecánico (``TransientResult``).
 
     Con ``M`` y ``C`` globales registra además las reacciones de los apoyos
     en cada paso guardado, ``R = F_int + M·ü + C·u̇ − F`` y su parte ``C·u̇``
     (decisión del usuario del 2026-11-09). ``K`` es la rigidez de un
-    integrador lineal (``F_int = K·u``); uno no lineal pasa ``F_int`` a
-    :meth:`TransientTrace.store`.
+    integrador lineal y ``F_int0`` sus fuerzas internas en ``u = 0``
+    (:func:`initial_internal_forces`): ``F_int = F_int0 + K·u``; uno no
+    lineal pasa ``F_int`` a :meth:`TransientTrace.store`.
 
     En un integrador de rigidez fija (:func:`fixed_stiffness`), el instante 0
     confirma la cinemática linealizada de los elementos
@@ -339,6 +358,7 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
                           fields=("u", "udot", "uddot"), build=build,
                           record_forces=solver.record_internal_forces,
                           dynamics=None if M is None else (M, C, K),
+                          initial_forces=F_int0,
                           linearized=fixed_stiffness(solver))
 
 
@@ -352,15 +372,17 @@ class TransientTrace:
     ``"udot"``, ``"uddot"`` en mecánica; ``"T"`` en el térmico) y
     ``build(histories, t, n_steps, termination, forces, reactions)`` crea el
     resultado. Con ``dynamics = (M, C, K)`` registra las reacciones de los
-    apoyos de cada paso guardado (ver :func:`mechanical_trace`). Con
+    apoyos de cada paso guardado (ver :func:`mechanical_trace`), con la
+    fuerza interna ``initial_forces + K·u`` si el paso no la da. Con
     ``linearized`` (un integrador de rigidez fija), el instante 0 confirma la
     cinemática linealizada de los elementos.
     """
 
     def __init__(self, solver, *, t_history, n_rows: int, fields: tuple[str, ...],
                  build, record_forces: bool = False, store_columns=None,
-                 dynamics=None, linearized: bool = False):
+                 dynamics=None, linearized: bool = False, initial_forces=None):
         self.solver = solver
+        self.initial_forces = initial_forces
         self.linearized = bool(linearized)
         self.t = np.asarray(t_history, dtype=float)
         self.fields = fields
@@ -413,7 +435,7 @@ class TransientTrace:
         from solidum.results import reactions_from_residual
         M, C, K = self.dynamics
         if F_int is None:
-            F_int = K @ u
+            F_int = K @ u if self.initial_forces is None else K @ u + self.initial_forces
         damping = C @ udot
         residual = np.asarray(F_int, dtype=float) + M @ uddot + damping
         if F_ext is not None:

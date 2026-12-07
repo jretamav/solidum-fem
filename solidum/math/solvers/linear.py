@@ -19,6 +19,7 @@ from solidum.math.solvers._shared import (
     CholeskyNotPositiveDefiniteError,
     _log,
     domain_is_symmetric,
+    initial_internal_forces,
 )
 from solidum.math.solvers.diagnostics import IllPosedSystemError
 from solidum.math.solvers.model_checks import (
@@ -167,9 +168,7 @@ class LinearSolver:
         # pretensados en V) omitirlas daba el desplazamiento con el signo
         # contrario y reacciones que no equilibraban la carga. Sin fuerzas
         # iniciales es cero y el resultado no cambia.
-        F_int0 = self.assembler.assemble_non_linear_system(
-            np.zeros(self.assembler.ndof), linearized=True)[1]
-        self._F_int0 = F_int0 if np.any(F_int0) else None
+        self._F_int0 = initial_internal_forces(self.assembler)
         self._n_free = K_red.shape[0]
 
     def solve(self, F_ext_global: np.ndarray) -> np.ndarray:
