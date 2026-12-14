@@ -9,7 +9,13 @@ Resuelve $\mathbf K \cdot \mathbf U = \mathbf F$ con una sola factorización del
 - **Cuándo usarlo**: problemas estrictamente lineales (todos los materiales con tangente constante, sin grandes desplazamientos, sin contacto).
 - **Parámetros**: `linear_algebra` (default `auto`; ver *Solver* en el capítulo del YAML).
 - **Comprobaciones automáticas** (ADR 0019): antes de resolver, que el modelo esté suficientemente apoyado; después, que la solución cumpla el equilibrio y que la matriz no sea singular. Si algo falla, el análisis se detiene con una explicación en vez de devolver resultados absurdos (ver *Diagnóstico de Problemas*). Con `linear_algebra: iterative` la matriz no se factoriza y no se puede comprobar si es singular: Solidum lo avisa en el log, una vez por análisis.
-- **No aplica**: cualquier no-linealidad material (daño, plasticidad, cable) o geométrica (corotacional). Producirá resultados inconsistentes.
+- **Con materiales o cinemática no lineales** (daño, plasticidad, concreto, cables, corrotacionales, Lagrangiano total): el análisis es la **linealización completa** del modelo en el estado virgen $\mathbf u = \mathbf 0$ (ADR 0048). Cada material responde con su linealización, $\boldsymbol\sigma_0 + \mathbb D_0\,(\boldsymbol\varepsilon - \boldsymbol\varepsilon_0)$, y **no guarda daño ni plasticidad**: el análisis no cambia el estado del modelo. Es lo que supone un análisis lineal; para lo contrario, `NonlinearSolver`. Consecuencias que la salida no oculta:
+    - un cable puede reportar compresión, y uno sin pretensión no aporta rigidez;
+    - un material con resistencia puede dar esfuerzos por encima de ella;
+    - el concreto sin resistencia a tracción (`ManderConcrete1D` con `ft = 0`, el valor por omisión, también en las fibras) conserva en tracción la rigidez de la sección no agrietada;
+    - una interfaz cohesiva no se daña, y la energía disipada es cero.
+- **Errores**: un `LinearSolver` sin `previous=` sobre un modelo que ya tiene historia (un análisis no lineal anterior con el mismo ensamblador): en $\mathbf u = \mathbf 0$ con esa historia el material daría una rigidez que nadie eligió; pase el resultado de la etapa como `previous=` o construya el modelo de nuevo. También, un elemento con estado propio fuera de los puntos de integración (el embebido del módulo `discontinuities`), cuya linealización no se puede formar.
+- **Al continuarlo** (un modal, un armónico, un espectral, un integrador lineal o una perturbación con `previous=` del estático lineal): usan la misma linealización. Si el estático lineal tenía cargas o desplazamientos impuestos y el modelo no es elástico lineal, Solidum avisa de que su carga no cambió la rigidez (sin P-Δ, sin rigidización de cables, sin daño ni plasticidad): para incluir su efecto, resuelva esa etapa con `NonlinearSolver`.
 
 ```yaml
 solver:
@@ -157,6 +163,7 @@ sismo  = solidum.run(dom, assembler=asm, F_applied=F_s, solver=LinearSolver(asm)
 - No cambia el estado interno de los elementos: lo que sigue continúa `grav`. El resultado lleva `perturbation = True` y no se puede usar como `previous` (es un error).
 - Con elementos corrotacionales incluye el efecto P-Δ; con materiales que fluyeron, la rigidez de descarga (elástica); con daño, la dañada.
 - En los elementos corrotacionales (marco, armaduras y cables), $N$ y $V$ son la linealización de los que daría el análisis no lineal, que los da sobre la cuerda que gira: difieren de él en segundo orden en el incremento. Por eso van en los ejes de la cuerda girada (los de $\mathbf U = \mathbf u_b + \Delta\mathbf U$): para comprobar el equilibrio de un nudo con ellos hay que usar esos ejes, no los del estado base. `internal_forces_along` da también el diagrama de la perturbación (spec Frame2DEulerCorot §11).
+- Sobre un **estático lineal** (`previous=` de un `LinearSolver`), la perturbación usa la misma linealización en $\mathbf u = \mathbf 0$, cuya cuerda no gira: lineal($F_1$) + perturbación($F_2$) es exactamente lineal($F_1 + F_2$), también en las fuerzas internas.
 
 ## `IndirectDisplacementSolver` — control indirecto de desplazamiento
 
