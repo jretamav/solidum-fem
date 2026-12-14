@@ -315,7 +315,7 @@ sigma, E_tangent, new_state = material.compute_state(epsilon, state_vars)
 
 \end{lstlisting}
 
-donde \texttt{epsilon} tiene dimensión \texttt{STRAIN\_DIM}, \texttt{sigma} es el esfuerzo en la misma representación, \texttt{E\_tangent} es la matriz tangente consistente y \texttt{state\_vars} encapsula las variables internas (deformación plástica, daño acumulado, etc.).
+donde \texttt{epsilon} tiene dimensión \texttt{STRAIN\_DIM}, \texttt{sigma} es el esfuerzo en la misma representación, \texttt{E\_tangent} es la matriz tangente consistente y \texttt{state\_vars} encapsula las variables internas (deformación plástica, daño acumulado, etc.). Un elemento no llama a este método directamente: pide la respuesta de cada punto de integración con el gancho \texttt{material\_\allowbreak{}response(g, epsilon)} de la clase base, que lee el estado del punto (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0048-linealizacion-completa-en-los-analisis-de-rigidez-fija.md}{ADR 0048}).
 
 Un material declara igualmente su \texttt{STRAIN\_DIM}; el dominio rechaza al construir cualquier emparejamiento incompatible.
 
@@ -4308,8 +4308,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 07 de diciembre de 2026, 11:20\\[0.5em]
-Commit Git: \texttt{61bc855}\\[1em]
+Compilado el 14 de diciembre de 2026, 12:41\\[0.5em]
+Commit Git: \texttt{38fddf9}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
