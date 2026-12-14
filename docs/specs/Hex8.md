@@ -28,7 +28,7 @@ $$\gamma_{xy} = \tfrac{\partial u_x}{\partial y} + \tfrac{\partial u_y}{\partial
 
 ### 3. Ecuación constitutiva
 
-Delegada al material 3D (`STRAIN_DIM = 6`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss. En esta etapa solo `Elastic3D` está disponible; el contrato deja la puerta abierta a futuros `VonMises3D`, `DruckerPrager3D`, `IsotropicDamage3D`.
+Delegada al material 3D (`STRAIN_DIM = 6`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss, por el gancho `material_response(g, ε)` de la clase base (ADR 0048). En esta etapa solo `Elastic3D` está disponible; el contrato deja la puerta abierta a futuros `VonMises3D`, `DruckerPrager3D`, `IsotropicDamage3D`.
 
 ### 4. Equilibrio — forma fuerte
 

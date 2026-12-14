@@ -66,7 +66,7 @@ class Tet4(_SolidLoads3D, Element):
         B, detJ = _compute_kinematics_tet4(coords)
         strain = B @ u_e
 
-        sigma, C_tangent, new_state = self.material.compute_state(strain, self.state.vars[0])
+        sigma, C_tangent, new_state = self.material_response(0, strain)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -93,7 +93,7 @@ class Tet4(_SolidLoads3D, Element):
 
         B, _ = _compute_kinematics_tet4(coords)
         strain = B @ u_e
-        stress, _, _ = self.material.compute_state(strain, self.state.vars[0])
+        stress, _, _ = self.material_response(0, strain)
 
         centroid = coords.mean(axis=0)
 

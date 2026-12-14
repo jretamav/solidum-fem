@@ -17,7 +17,7 @@ Tensor infinitesimal en notación Voigt 2D $[\varepsilon_{xx}, \varepsilon_{yy},
 $$\varepsilon_{xx} = \frac{\partial u_x}{\partial x}, \quad \varepsilon_{yy} = \frac{\partial u_y}{\partial y}, \quad \gamma_{xy} = \frac{\partial u_x}{\partial y} + \frac{\partial u_y}{\partial x}.$$
 
 ### 3. Ecuación constitutiva
-Delegada al material 2D (`STRAIN_DIM = 3`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss y soporta cualquier ley constitutiva 2D (`Elastic2D`, `IsotropicDamage2D`, `VonMises2D`).
+Delegada al material 2D (`STRAIN_DIM = 3`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss, por el gancho `material_response(g, ε)` de la clase base (ADR 0048), y soporta cualquier ley constitutiva 2D (`Elastic2D`, `IsotropicDamage2D`, `VonMises2D`).
 
 ### 4. Equilibrio — forma fuerte
 $$-\nabla \cdot \boldsymbol{\sigma} = \mathbf{b} \quad \text{en } \Omega, \qquad \boldsymbol{\sigma} \cdot \mathbf{n} = \bar{\mathbf{t}} \quad \text{en } \partial\Omega_N, \qquad \mathbf{u} = \bar{\mathbf{u}} \quad \text{en } \partial\Omega_D.$$

@@ -432,8 +432,8 @@ class Assembler:
         """Construye la matriz tangente global y el vector de fuerzas internas a máxima velocidad.
 
         Con ``linearized`` es la evaluación de un análisis lineal: cada
-        elemento se evalúa con ``compute_linearized_state`` (su linealización
-        en ``u = 0``; spec ``Quad4TL`` Q4, ADR 0046 punto 10). Las familias de
+        elemento se evalúa con ``linearized_response`` (hoy su linealización
+        en ``u = 0``; spec ``Quad4TL`` Q4, ADR 0046 punto 10; ADR 0048 punto 6). Las familias de
         pequeñas deformaciones no cambian (su evaluación es su linealización);
         una familia de otra formulación debe evaluar su linealización con el
         kernel de pequeñas deformaciones (ADR 0046, paso 2)."""
@@ -459,7 +459,7 @@ class Assembler:
             u_local = U_current[global_indices]
 
             if linearized:
-                K_e, F_int_e = element.compute_linearized_state(u_local)
+                K_e, F_int_e = element.linearized_response(u_local)
             else:
                 K_e, F_int_e = element.compute_element_state(u_local)
 
@@ -482,7 +482,7 @@ class Assembler:
         reensamblaje; con *return mapping*, igual salvo el redondeo). Si no,
         ensambla en ``U``, lo que deja el estado de prueba en ``U`` (lo
         necesita, p. ej., el análisis lineal, que no confirma estado), con
-        ``compute_linearized_state`` si ``linearized`` (el análisis lineal).
+        ``linearized_response`` si ``linearized`` (el análisis lineal).
 
         Devuelve un arreglo de sólo lectura en el primer caso.
         """

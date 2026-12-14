@@ -23,7 +23,8 @@ import numpy as np
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
-from solidum.elements._line import _LINE_W, _LINE_XI, LineElementMixin, linear_tangent
+from solidum.core.material import linear_tangent
+from solidum.elements._line import _LINE_W, _LINE_XI, LineElementMixin
 from solidum.math.distributed_loads import field_values
 from solidum.registry import ElementRegistry
 from solidum.results import ElementForces
@@ -129,8 +130,7 @@ class _QuadraticTruss(LineElementMixin, Element):
         F_int = np.zeros(ndof)
         for g in range(2):
             B = self._B[g]
-            sigma, E_t, new_state = self.material.compute_state(float(B @ u_e),
-                                                                self.state.vars[g])
+            sigma, E_t, new_state = self.material_response(g, float(B @ u_e))
             self.state.vars_trial[g] = new_state
             self.state.stresses_trial[g] = sigma
             wL = _GAUSS_W[g] * self.L0
@@ -143,7 +143,7 @@ class _QuadraticTruss(LineElementMixin, Element):
         estado confirmado del material (sin tocar el de prueba)."""
         u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         eps = self._B @ u_e
-        sig = np.array([self.material.compute_state(float(eps[g]), self.state.vars[g])[0]
+        sig = np.array([self.material_response(g, float(eps[g]))[0]
                         for g in range(2)])
         return eps, sig
 

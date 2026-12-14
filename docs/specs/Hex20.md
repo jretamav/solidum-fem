@@ -25,7 +25,7 @@ con $\gamma_{ij} = 2\,\varepsilon_{ij}$ *engineering*. Idéntica al `Hex8`.
 
 ### 3. Ecuación constitutiva
 
-Delegada al material 3D (`STRAIN_DIM = 6`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss. Compatible con todo el catálogo 3D actual: `Elastic3D`, `VonMises3D`, `DruckerPrager3D`, `IsotropicDamage3D`.
+Delegada al material 3D (`STRAIN_DIM = 6`). El elemento llama `material.compute_state(ε, state) → (σ, C_tangent, state')` por punto de Gauss, por el gancho `material_response(g, ε)` de la clase base (ADR 0048). Compatible con todo el catálogo 3D actual: `Elastic3D`, `VonMises3D`, `DruckerPrager3D`, `IsotropicDamage3D`.
 
 ### 4-5. Equilibrio
 

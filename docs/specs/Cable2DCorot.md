@@ -27,7 +27,7 @@ $$\varepsilon = \frac{l - L_0}{L_0}.$$
 **Pretensión** (2026-10-01). En la configuración de referencia ($l = L$) la deformación vale $\varepsilon_0 = (L - L_0)/L_0$. Con $L_0 < L$ el cable arranca pretensado: con material elástico en tracción, $N_0 = E\,A\,\varepsilon_0$, es decir, $L_0 = L/(1 + N_0/(E A))$ para una pretensión $N_0$ dada. Con $L_0 > L$ arranca flojo. Con $L_0 = L$ (valor por defecto) se recupera exactamente el comportamiento anterior.
 
 ### 3. Ecuación constitutiva
-Delegada al material con `STRAIN_DIM = 1`. El elemento invoca `material.compute_state(ε, state)` y recibe $(\sigma, E_t, \text{nuevo estado})$ sin inspeccionar su naturaleza. La unilateralidad (si la hay) es responsabilidad del material — el elemento nunca filtra $\sigma$ ni $\varepsilon$ por signo.
+Delegada al material con `STRAIN_DIM = 1`. El elemento invoca `material.compute_state(ε, state)` por el gancho `material_response(g, ε)` de la clase base (ADR 0048) y recibe $(\sigma, E_t, \text{nuevo estado})$ sin inspeccionar su naturaleza. La unilateralidad (si la hay) es responsabilidad del material — el elemento nunca filtra $\sigma$ ni $\varepsilon$ por signo.
 
 ### 4. Equilibrio — forma débil incremental
 Principio de trabajos virtuales, lado interno:

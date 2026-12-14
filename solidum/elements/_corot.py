@@ -111,7 +111,7 @@ class CorotAxialMixin(CorotLinearizationMixin):
         alargamiento inicial con el estado confirmado y ``N_lin`` del estado
         de prueba."""
         L, e0, d0 = self._reference_chord()
-        sigma0 = float(self.material.compute_state(d0 / self.L0, self.state.vars[0])[0])
+        sigma0 = float(self.material_probe(0, d0 / self.L0)[0])
         k = e0.size
         P = np.eye(k) - np.outer(e0, e0)
         G = np.block([[P, -P], [-P, P]]) / L

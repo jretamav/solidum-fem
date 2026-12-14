@@ -272,7 +272,7 @@ class TotalLagrangianSolid:
             J = kin(dN_dx, u_e, F, E, B)
             if not J > 0.0:
                 raise ElementInversionError(self.id, type(self).__name__, idx, J)
-            S, C, new_state = self.material.compute_state(E, self.state.vars[idx])
+            S, C, new_state = self.material_response(idx, E)
             self.state.vars_trial[idx] = new_state
             self.state.stresses_trial[idx] = S
             K_c, f_c = self._tl_integrands(d, B, C, np.asarray(S, dtype=np.float64),
@@ -368,7 +368,7 @@ class TotalLagrangianSolid:
         S = np.empty_like(E)
         S33 = np.zeros(n_g)
         for g in range(n_g):
-            S_g, _, _ = self.material.compute_state(E[g].copy(), self.state.vars[g])
+            S_g, _, _ = self.material_response(g, E[g].copy())
             S[g] = S_g
             if E.shape[1] == 3:
                 S33[g] = float(self.material.out_of_plane_stress(S[g], self.state.vars[g]))

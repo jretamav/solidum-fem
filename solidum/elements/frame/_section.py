@@ -210,14 +210,13 @@ class FrameSectionMixin:
         ``e_g = B_g·v``; guarda en el trial los estados y ``s_g`` de cada
         punto. ``B``: ``(n_ip, SECTION_DIM, n)``; ``weights`` ya incluye la
         longitud (``w_g·L``)."""
-        response = getattr(self.section, self.SECTION_RESPONSE)
         state = self.state
         n = B.shape[2]
         F = np.zeros(n)
         K = np.zeros((n, n))
         for g in range(B.shape[0]):
             Bg = B[g]
-            s, k_s, new_states = response(Bg @ v, state.vars[g])
+            s, k_s, new_states = self.section_response(g, Bg @ v)
             state.vars_trial[g] = new_states
             state.stresses_trial[g] = s
             F += weights[g] * (Bg.T @ s)
@@ -226,13 +225,15 @@ class FrameSectionMixin:
         # redondear distinto las entradas (i, j) y (j, i).
         return 0.5 * (K + K.T), F
 
-    def _section_forces_at(self, B: np.ndarray, v: np.ndarray):
+    def _section_forces_at(self, B: np.ndarray, v: np.ndarray, probe: bool = False):
         """Deformaciones generalizadas ``e_g`` y fuerzas internas ``s_g`` de
         cada punto de Gauss para ``v``, a partir del estado committed y sin
-        tocar el trial. Arreglos ``(n_ip, SECTION_DIM)``."""
-        response = getattr(self.section, self.SECTION_RESPONSE)
+        tocar el trial. Arreglos ``(n_ip, SECTION_DIM)``. Con ``probe``, una
+        consulta auxiliar fuera de la evaluación del elemento
+        (``section_probe``, ADR 0048 punto 4), como las fuerzas en ``v = 0``."""
+        evaluate = self.section_probe if probe else self.section_response
         e = np.array([B[g] @ v for g in range(B.shape[0])])
-        s = np.array([response(e[g], self.state.vars[g])[0] for g in range(B.shape[0])])
+        s = np.array([evaluate(g, e[g])[0] for g in range(B.shape[0])])
         return e, s
 
     def _evaluate_without_trace(self, u_e: np.ndarray):

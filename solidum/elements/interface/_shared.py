@@ -240,7 +240,7 @@ class LocalJumpElement(Element):
         K = np.zeros((ndof, ndof))
         F = np.zeros(ndof)
         for g, jump in enumerate(self.jumps(u_e)):
-            t, T, new_state = self.material.compute_traction(jump, self.state.vars[g])
+            t, T, new_state = self.interface_response(g, jump)
             self.state.vars_trial[g] = new_state
             self.state.stresses_trial[g] = t
             WRB = self._WRB[g]
@@ -275,7 +275,7 @@ class LocalJumpElement(Element):
         u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         out = []
         for g, jump in enumerate(self.jumps(u_e)):
-            t, _, _ = self.material.compute_traction(jump, self.state.vars[g])
+            t, _, _ = self.interface_response(g, jump)
             out.append(InterfacePointState(position=self.positions[g].copy(), axes=self.R[g].copy(),
                                            jump=np.array(jump), traction=np.array(t),
                                            state=dict(self.state.vars[g] or {})))
@@ -496,6 +496,5 @@ class InterfaceElement(LocalJumpElement):
         ``g_n``: con holgura inicial o con fricción no es ``½·u_e·f_e``. Lanza
         ``NotImplementedError`` si la ley no la conoce."""
         u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
-        vars_ = self.state.vars_trial if trial else self.state.vars
-        return float(sum(self.measures[g] * self.material.stored_energy(jump, vars_[g])
+        return float(sum(self.measures[g] * self.interface_energy(g, jump, trial)
                          for g, jump in enumerate(self.jumps(u_e))))

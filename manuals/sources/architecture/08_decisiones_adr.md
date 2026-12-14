@@ -458,6 +458,16 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 **Consecuencia.** Los análisis existentes no cambian (los sólidos de cinemática lineal ni su kernel); los corrotacionales en un análisis lineal dan ahora los resultados de su elemento lineal (antes, energía disipada falsa con desplazamientos grandes). Hasta el paso 2 los TL van por elemento.
 
+## ADR 0048 — Linealización completa en los análisis de rigidez fija
+
+**Fecha**: 2026-12-09 · **Estado**: propuesto; paso A0 (ganchos constitutivos) implementado el 2026-12-14, pasos A–C pendientes.
+
+**Contexto.** El usuario decidió (spec `Quad4TL`, Q16) que todo análisis de rigidez fija sea la linealización completa, cinemática y material, en un estado base, sin confirmar variables internas. Para sustituir la respuesta de cada punto por su linealización sin una rama en cada elemento, todos los elementos tienen que llegar al material por un mismo sitio, y no era así: 45 llamadas directas en 18 archivos.
+
+**Decisión implementada (paso A0).** (1) Seis ganchos públicos de `Element`, pieza P11 del contrato de los módulos de usuario: `material_response`, `section_response`, `interface_response`, `interface_energy` y, para las consultas auxiliares, `material_probe` y `section_probe`; con el índice del punto y el estado leído por el gancho. Hoy son la ley real. (2) El invariante de una respuesta por punto y por evaluación, que necesita la captura de la base, vigilado por un espía en todo elemento del arnés de contrato, y una prueba sintáctica que rechaza cualquier referencia directa a la ley en `solidum/elements/` y en los archivos de las demás clases de elemento, también de usuario. (3) `OWN_STATE`, la bandera de los elementos con estado constitutivo fuera de `ElementState`, exigida por un barrido. (4) Los ganchos y `linearized_response` son métodos plantilla: ninguna subclase los redefine, tampoco desde un mixin.
+
+**Consecuencia.** Resultados idénticos bit a bit en todos los elementos del registro con materiales no lineales y sin diferencia de tiempo medible por punto (una llamada de Python más). Un elemento N+1 del arnés que llegue al material por otro camino no pasa las pruebas. La revisión del arquitecto encontró, antes del commit, que la consulta auxiliar de la sección contaba como una segunda respuesta por punto y que el guardián no veía los mixins: el espía y el guardián por resolución nacieron de ahí.
+
 ## Evolución de esta lista
 
 Cada decisión de arquitectura de gran calado — refactor transversal, subsistema nuevo, ruptura de contratos — produce un ADR adicional. Los siguientes ADR se prevén en las fases de diseño futuras:

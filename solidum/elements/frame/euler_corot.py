@@ -173,12 +173,12 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         caso corriente) y ``q_lin`` de ``f = B₀ᵀ·q`` (con ``f = None``, sólo
         la primera)."""
         if self.section is not None:
-            _, s0 = self._section_forces_at(self._B_basic, np.zeros(3))
+            _, s0 = self._section_forces_at(self._B_basic, np.zeros(3), probe=True)
             q0 = np.zeros(3)
             for g in range(self.n_ip):
                 q0 += self._wL[g] * (self._B_basic[g].T @ np.asarray(s0[g], dtype=float))
         else:
-            sigma0 = float(self.material.compute_state(0.0, self.state.vars[0])[0])
+            sigma0 = float(self.material_probe(0, 0.0)[0])
             q0 = np.array([sigma0 * self.A, 0.0, 0.0])
         if f is None:
             return self._sigma_stiffness(q0), None
@@ -209,7 +209,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
             return F_l, K_ll
 
         epsilon = u_elong / self.L0
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -300,7 +300,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
                 q += self._wL[g] * (self._B_basic[g].T @ np.asarray(stresses[g], dtype=float))
         else:
             sigma = float(np.asarray(stresses[0], dtype=float).reshape(-1)[0])
-            E_t = float(self.material.compute_state(u_elong / self.L0, self.state.vars[0])[1])
+            E_t = float(self.material_probe(0, u_elong / self.L0)[1])
             EI_L0 = E_t * self.I / self.L0
             q = np.array([sigma * self.A, EI_L0 * (4.0 * t1 + 2.0 * t2),
                           EI_L0 * (2.0 * t1 + 4.0 * t2)])
@@ -355,7 +355,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
             'strain': epsilon,
         }
         if self.section is None:
-            sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+            sigma, _, _ = self.material_response(0, epsilon)
             out['stress'] = sigma
         else:
             v = np.array([u_elong, theta_bar_1, theta_bar_2])

@@ -7,7 +7,7 @@ import numpy as np
 from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
-from solidum.elements._line import linear_tangent
+from solidum.core.material import linear_tangent
 from solidum.elements.frame._section import FrameSectionMixin
 from solidum.elements.frame._shared import (
     Frame2DLine,
@@ -92,7 +92,7 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
         u_local = self.T @ u_e
 
         epsilon = (u_local[3] - u_local[0]) / L
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -139,7 +139,7 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
 
         u_local = self.T @ u_e
         epsilon = (u_local[3] - u_local[0]) / self.L0
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
 
         return {
             'axial_force': F_local[0],

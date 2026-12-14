@@ -110,7 +110,7 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
         u_local = self.T @ u_e
 
         epsilon = (u_local[3] - u_local[0]) / L
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -174,7 +174,7 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
             'strain': epsilon,
         }
         if self.section is None:
-            sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+            sigma, _, _ = self.material_response(0, epsilon)
             out['stress'] = sigma
         else:
             e, s = self._section_forces_at(self._B, u_local)

@@ -938,9 +938,7 @@ class _HigherOrderSolid3D(_SolidLoads3D, Element):
                 self._GRAD_FN, xi, eta, zeta, coords, n
             )
             strain = B @ u_e
-            sigma, C_tangent, new_state = self.material.compute_state(
-                strain, self.state.vars[idx]
-            )
+            sigma, C_tangent, new_state = self.material_response(idx, strain)
             self.state.vars_trial[idx] = new_state
             self.state.stresses_trial[idx] = sigma
             factor = detJ * w
@@ -983,7 +981,7 @@ class _HigherOrderSolid3D(_SolidLoads3D, Element):
                 self._GRAD_FN, xi, eta, zeta, coords, n
             )
             strain = B @ u_e
-            stress, _, _ = self.material.compute_state(strain, self.state.vars[idx])
+            stress, _, _ = self.material_response(idx, strain)
             eps[idx] = strain
             sig[idx] = stress
         return {

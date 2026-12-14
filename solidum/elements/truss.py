@@ -4,7 +4,8 @@ from typing import List
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.node import Node
 from solidum.core.material import Material
-from solidum.elements._line import LineElementMixin, linear_tangent
+from solidum.core.material import linear_tangent
+from solidum.elements._line import LineElementMixin
 from solidum.elements._corot import CorotAxialMixin
 from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
@@ -142,7 +143,7 @@ class Truss2D(_TrussLine, Element):
         B = np.array([-c, -s, c, s]) / L
         epsilon = np.dot(B, u_e)
 
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -158,7 +159,7 @@ class Truss2D(_TrussLine, Element):
         B = np.array([-c, -s, c, s]) / L
         epsilon = np.dot(B, u_e)
 
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
@@ -304,7 +305,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
         l, c_t, s_t, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -321,7 +322,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
@@ -388,7 +389,7 @@ class Truss3D(_TrussLine, Element):
         B = B_dir / L
         epsilon = np.dot(B, u_e)
 
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -404,7 +405,7 @@ class Truss3D(_TrussLine, Element):
         B = np.array([-cx, -cy, -cz, cx, cy, cz]) / L
 
         epsilon = np.dot(B, u_e)
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
@@ -538,7 +539,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
         l, cx, cy, cz, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -561,7 +562,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 

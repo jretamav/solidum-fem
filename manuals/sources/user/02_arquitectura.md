@@ -13,7 +13,7 @@ El protocolo del material es uniforme:
 sigma, E_tangent, new_state = material.compute_state(epsilon, state_vars)
 ```
 
-donde `epsilon` tiene dimensión `STRAIN_DIM`, `sigma` es el esfuerzo en la misma representación, `E_tangent` es la matriz tangente consistente y `state_vars` encapsula las variables internas (deformación plástica, daño acumulado, etc.).
+donde `epsilon` tiene dimensión `STRAIN_DIM`, `sigma` es el esfuerzo en la misma representación, `E_tangent` es la matriz tangente consistente y `state_vars` encapsula las variables internas (deformación plástica, daño acumulado, etc.). Un elemento no llama a este método directamente: pide la respuesta de cada punto de integración con el gancho `material_response(g, epsilon)` de la clase base, que lee el estado del punto (ADR 0048).
 
 Un material declara igualmente su `STRAIN_DIM`; el dominio rechaza al construir cualquier emparejamiento incompatible.
 

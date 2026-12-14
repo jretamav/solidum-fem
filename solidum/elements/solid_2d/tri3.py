@@ -57,7 +57,7 @@ class Tri3(_PlaneSolidLoads, Element):
         B, detJ = compute_kinematics_tri3(coords)
         strain = B @ u_e
 
-        sigma, C_tangent, new_state = self.material.compute_state(strain, self.state.vars[0])
+        sigma, C_tangent, new_state = self.material_response(0, strain)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -81,7 +81,7 @@ class Tri3(_PlaneSolidLoads, Element):
 
         B, _ = compute_kinematics_tri3(coords)
         strain = B @ u_e
-        stress, _, _ = self.material.compute_state(strain, self.state.vars[0])
+        stress, _, _ = self.material_response(0, strain)
 
         # Punto central en coordenadas baricéntricas (1/3, 1/3): el centroide.
         centroid = coords.mean(axis=0)

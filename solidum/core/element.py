@@ -49,6 +49,26 @@ SMALL_STRAIN = "small_strain"
 TOTAL_LAGRANGIAN = "total_lagrangian"
 BATCH_FORMULATIONS = (SMALL_STRAIN, TOTAL_LAGRANGIAN)
 
+# Métodos plantilla de :class:`Element` que ninguna subclase redefine (ADR 0048
+# puntos 4 y 6), con lo que debe hacerse en su lugar. Lo comprueba
+# ``Element.__init_subclass__`` al definir la clase (por resolución, así que ve
+# también los mixins), en los módulos de usuario igual; un barrido de
+# ``tests/test_constitutive_hooks.py`` lo repite sobre toda subclase cargada.
+_HOOK_ADVICE = ("transforme la deformación antes de llamar al gancho (p. ej. reste la "
+                "deformación térmica); varias leyes por punto se componen en un material "
+                "o una sección")
+_FINAL_METHODS = {
+    "linearized_response": "elige la evaluación de los análisis de rigidez fija; para "
+                           "cambiar la linealización del elemento en u = 0, redefina "
+                           "compute_linearized_state",
+    "material_response": _HOOK_ADVICE,
+    "section_response": _HOOK_ADVICE,
+    "interface_response": _HOOK_ADVICE,
+    "interface_energy": _HOOK_ADVICE,
+    "material_probe": _HOOK_ADVICE,
+    "section_probe": _HOOK_ADVICE,
+}
+
 
 def converts_own_state(elem) -> bool:
     """El elemento convierte su propio estado para la salida: define
@@ -237,6 +257,58 @@ class Element(ABC):
         de cualquier elemento sin código propio, y la verificación por
         soluciones manufacturadas (``solidum.verification``) deduce su orden
         de convergencia.
+    OWN_STATE : ClassVar[bool], default=False
+        El elemento guarda estado constitutivo fuera de ``ElementState`` (ADR
+        0048 punto 4): su respuesta no pasa entera por los ganchos
+        constitutivos. Lo declara en su cuerpo toda clase con material
+        mecánico que redefina ``commit_state``, ``prepare_step`` o
+        ``revise_step`` (lo exige un barrido). Fuera de ``solidum/elements/``,
+        la prueba sintáctica de los ganchos exime a sus clases.
+
+    Respuesta constitutiva: ganchos de la clase base (ADR 0048, pieza P11 del ADR 0020)
+    ----------------------------------------------------------------------------------
+    Todo elemento llega a la respuesta de su material, sección o ley de
+    interfaz **sólo** por estos métodos, con el índice del punto explícito; los
+    seis leen el estado del punto, ``self.state.vars[g]`` (la energía de la
+    interfaz, también el de prueba con ``trial``), y no lo reciben del
+    llamador. Así un análisis de rigidez fija puede sustituir la
+    respuesta del punto por su linealización sin tocar el elemento. Ninguna
+    subclase los redefine (lo comprueba ``__init_subclass__``).
+
+    Invariante: en cada evaluación del elemento (``compute_element_state``,
+    ``linearized_response``), cada punto recibe **exactamente una** respuesta
+    (``material_response``, ``section_response`` o ``interface_response``);
+    toda otra consulta va por las sondas (``material_probe``,
+    ``section_probe``). Lo vigilan, en ``tests/test_constitutive_hooks.py``,
+    un espía que cuenta las llamadas por punto en todo elemento del arnés y una
+    prueba sintáctica: en ``solidum/elements/`` y en los archivos de las demás
+    clases de elemento, cualquier referencia a ``compute_state``,
+    ``compute_traction``, ``response_*`` o a ``stored_energy`` de otro objeto,
+    o tomarlos con ``getattr``, no pasa.
+
+    Fuera de los ganchos quedan, por ahora, las consultas de salida de la
+    componente fuera del plano (``out_of_plane_stress``,
+    ``out_of_plane_strain``); con una linealización instalada, qué reciben se
+    decide en el paso A del ADR 0048.
+
+    material_response(g, strain) → (σ, D, q de prueba)
+        Punto material σ–ε: sólidos, barras, cables y marcos con material.
+    section_response(g, e) → (s, k, q de prueba)
+        Sección de un marco (fibras o resultantes), con el método que nombra
+        ``SECTION_RESPONSE``.
+    interface_response(g, jump) → (t, T, q de prueba)
+        Ley tracción–salto de una interfaz.
+    interface_energy(g, jump, trial=False) → ψ
+        Energía almacenada por unidad de área de la ley de interfaz, con el
+        estado confirmado o el de prueba del punto.
+    material_probe(g, strain) → (σ, D, q de prueba)
+        Consulta auxiliar al material del punto, fuera de la evaluación del
+        elemento (el esfuerzo inicial en ``u = 0`` de un corrotacional, la
+        tangente de su energía almacenada): misma respuesta que
+        ``material_response``, pero no cuenta como la respuesta del punto.
+    section_probe(g, e) → (s, k, q de prueba)
+        La consulta auxiliar a la sección (las fuerzas en ``v = 0`` de un
+        marco corrotacional con sección).
 
     Métodos abstractos a implementar
     --------------------------------
@@ -261,7 +333,8 @@ class Element(ABC):
         ``Quad4TL`` Q4). Por omisión, ``compute_element_state``; todo elemento
         con ``GEOMETRICALLY_NONLINEAR`` la redefine (lo exige un barrido) y
         anota en ``state.linearized_trial`` con qué cinemática calculó sus
-        esfuerzos.
+        esfuerzos. Los análisis no la llaman directamente: llaman a
+        :meth:`linearized_response`, que ninguna subclase redefine.
     point_output(U, trial=False)
         Contrato por pato de los elementos que convierten su estado para la
         salida (``converts_own_state``; ADR 0046 punto 5): ``{"stress",
@@ -308,11 +381,21 @@ class Element(ABC):
     CHARACTERISTIC_LENGTH_FACTOR: ClassVar[float | None] = None
     CRACK_BAND_LOCALIZATION: ClassVar[dict | None] = None
     SEEDS_CHARACTERISTIC_LENGTH: ClassVar[bool] = False
+    OWN_STATE: ClassVar[bool] = False
     # Referencia débil al dominio que contiene el elemento (pieza P10, ADR
     # 0042). La ponen sólo ``Domain.add_element`` y ``Domain.replace_element``;
     # se lee con :attr:`domain`. No se copia ni se serializa (``__getstate__``):
     # ``Domain.__setstate__`` vuelve a enlazar sus elementos.
     _domain_ref = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        for name, advice in _FINAL_METHODS.items():
+            if getattr(cls, name) is not getattr(Element, name):
+                raise TypeError(
+                    f"{cls.__name__} redefine {name} (en su clase o en una de sus bases), "
+                    f"método plantilla de Element que ninguna subclase redefine (ADR 0048): "
+                    f"{advice}.")
 
     @property
     def domain(self):
@@ -587,6 +670,89 @@ class Element(ABC):
         sus esfuerzos, para la salida.
         """
         return self.compute_element_state(u_e)
+
+    def linearized_response(self, u_e: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """``(K_e, F_int_e)`` del elemento en un análisis de rigidez fija: la
+        evaluación que piden el ensamblador y la perturbación lineal.
+
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
+        comprueba ``__init_subclass__``): elige la linealización del elemento.
+        Hoy es su linealización en ``u = 0``, :meth:`compute_linearized_state`,
+        que sí redefinen los elementos de cinemática no lineal.
+        """
+        return self.compute_linearized_state(u_e)
+
+    # ------------------------------------------------------------------
+    # Respuesta constitutiva: ganchos de la clase base (ADR 0048, P11)
+    # ------------------------------------------------------------------
+
+    def material_response(self, g: int, strain):
+        """``(σ, D, q de prueba)`` del material del elemento en su punto ``g``
+        para la deformación ``strain`` (Voigt, o escalar en barras y marcos),
+        desde el estado confirmado del punto, ``self.state.vars[g]``.
+
+        Es el único camino del elemento a su material (pieza P11 del ADR
+        0020): la usan los bucles de integración y las reevaluaciones de la
+        salida. El elemento guarda lo que devuelve en su estado de prueba como
+        hasta ahora. Una llamada por punto y por evaluación: cualquier otra
+        consulta al material del punto va por :meth:`material_probe`. Sin una
+        linealización instalada, es la respuesta del material
+        (``compute_state``).
+        """
+        return self.material.compute_state(strain, self.state.vars[g])
+
+    def section_response(self, g: int, e):
+        """``(s, k, q de prueba)`` de la sección del elemento en su punto ``g``
+        para las deformaciones generalizadas ``e``, desde el estado confirmado
+        del punto: el método de la sección que nombra ``SECTION_RESPONSE``
+        (``response_2d`` o ``response_3d``). Una llamada por punto y por
+        evaluación; las demás consultas, por :meth:`section_probe`."""
+        return self._section_law(g, e)
+
+    def interface_response(self, g: int, jump):
+        """``(t, T, q de prueba)`` de la ley de interfaz del elemento en su
+        punto ``g`` para el salto local ``jump``, desde el estado confirmado
+        del punto (``compute_traction`` de la ley)."""
+        return self.material.compute_traction(jump, self.state.vars[g])
+
+    def interface_energy(self, g: int, jump, trial: bool = False) -> float:
+        """Energía almacenada por unidad de área ``ψ`` de la ley de interfaz en
+        el punto ``g`` para el salto ``jump``, con el estado confirmado del
+        punto o, con ``trial``, el de prueba: el que devolvió la ley para ese
+        salto (``stored_energy`` de la ley; ADR 0043 §4)."""
+        vars_ = self.state.vars_trial if trial else self.state.vars
+        return self.material.stored_energy(jump, vars_[g])
+
+    def material_probe(self, g: int, strain):
+        """``(σ, D, q de prueba)`` del material en el punto ``g`` con su estado
+        confirmado: una consulta auxiliar, fuera de la evaluación del elemento
+        (el esfuerzo inicial en ``u = 0`` de un corrotacional, la tangente de
+        su energía almacenada).
+
+        Da lo mismo que :meth:`material_response`, pero no cuenta como la
+        respuesta del punto: cuando un análisis de rigidez fija registre la
+        respuesta de cada punto en su estado base (ADR 0048 punto 5), estas
+        consultas no la sustituyen, sea cual sea el orden de las llamadas.
+        """
+        return self.material.compute_state(strain, self.state.vars[g])
+
+    def section_probe(self, g: int, e):
+        """``(s, k, q de prueba)`` de la sección en el punto ``g`` con su estado
+        confirmado: la consulta auxiliar de :meth:`section_response`, como
+        :meth:`material_probe` lo es de :meth:`material_response` (las
+        fuerzas en ``v = 0`` de un marco corrotacional con sección). Llama a la
+        sección directamente, no a :meth:`section_response`: así la consulta no
+        cuenta nunca como la respuesta del punto."""
+        return self._section_law(g, e)
+
+    def _section_law(self, g: int, e):
+        """La respuesta de la sección en el punto ``g`` con su estado
+        confirmado; la comparten :meth:`section_response` y :meth:`section_probe`."""
+        section = getattr(self, "section", None)
+        if section is None:
+            raise TypeError(f"{type(self).__name__}(id={self.id}) no tiene sección; su "
+                            f"punto material se evalúa con material_response.")
+        return getattr(section, self.SECTION_RESPONSE)(e, self.state.vars[g])
 
     # ------------------------------------------------------------------
     # Gancho de inicio de paso (ADR 0020, P5)

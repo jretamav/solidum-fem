@@ -91,6 +91,10 @@ class CST_Embedded2D(Element):
 
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
+    # Estado propio fuera de ElementState (ADR 0048 punto 4): la ley cohesiva
+    # lleva su estado en la discontinuidad y el elemento llama directamente a
+    # sus leyes; los análisis de rigidez fija no lo linealizan.
+    OWN_STATE = True
     DOF_NAMES = ['ux', 'uy']
     STRAIN_DIM = 3
     # Lados del triángulo, antihorarios (como Tri3): el contorno libre del

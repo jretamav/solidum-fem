@@ -25,7 +25,8 @@ from typing import List
 import numpy as np
 
 from solidum.core.node import Node
-from solidum.elements._line import LineElementMixin, hermite_functions, linear_tangent
+from solidum.core.material import linear_tangent
+from solidum.elements._line import LineElementMixin, hermite_functions
 from solidum.logging import get_logger
 from solidum.results import ElementForces
 

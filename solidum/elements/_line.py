@@ -53,12 +53,6 @@ def hermite_functions(xi: np.ndarray, L: float):
     return N, dN, d2N
 
 
-def linear_tangent(material) -> float:
-    """Módulo ``E`` de un material 1D elástico lineal: su tangente en el
-    origen."""
-    return float(material.compute_state(0.0, None)[1])
-
-
 class LineElementMixin:
     """Elemento de línea recto de dos nodos (ADR 0022, fase 4).
 

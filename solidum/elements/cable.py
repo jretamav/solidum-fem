@@ -113,7 +113,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         l, c_t, s_t, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -130,7 +130,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 
@@ -306,7 +306,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         l, cx, cy, cz, elongation = self._current_geometry(u_e)
 
         epsilon = elongation / self.L0
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -329,7 +329,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
-        sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, _, _ = self.material_response(0, epsilon)
         N = self.A * sigma
         return {'axial_force': N, 'stress': sigma, 'strain': epsilon}
 

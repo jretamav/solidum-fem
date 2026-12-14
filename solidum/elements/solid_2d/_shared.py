@@ -586,7 +586,7 @@ class _HigherOrderSolid2D(_PlaneSolidLoads, Element):
         for idx, ((xi, eta), w) in enumerate(zip(self.points, self.weights)):
             B, detJ = _kinematics_higher_order(self._GRAD_FN, xi, eta, coords, n)
             strain = B @ u_e
-            sigma, C, new_state = self.material.compute_state(strain, self.state.vars[idx])
+            sigma, C, new_state = self.material_response(idx, strain)
             self.state.vars_trial[idx] = new_state
             self.state.stresses_trial[idx] = sigma
             K_contrib, F_contrib = compute_integrands(B, C, sigma, detJ, w, self.thickness)
@@ -622,7 +622,7 @@ class _HigherOrderSolid2D(_PlaneSolidLoads, Element):
             glb[idx] = N @ coords
             B, _ = _kinematics_higher_order(self._GRAD_FN, xi, eta, coords, n)
             strain = B @ u_e
-            stress, _, _ = self.material.compute_state(strain, self.state.vars[idx])
+            stress, _, _ = self.material_response(idx, strain)
             eps[idx] = strain
             sig[idx] = stress
         return {'points_natural': nat, 'points_global': glb,

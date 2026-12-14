@@ -377,3 +377,14 @@ class Material(BatchMaterialHooks, ABC):
         constitutiva; ver ``solidum.materials._plane_strain``.
         """
         return 0.0
+
+
+def linear_tangent(material) -> float:
+    """Módulo ``E`` de un material 1D elástico lineal: su tangente en el
+    origen con el estado virgen.
+
+    Es un dato del material, no la respuesta de un punto de un elemento (ésa
+    pasa por los ganchos de ``Element``, ADR 0048 punto 4): lo usan las
+    rigideces de sección elásticas de las barras y los marcos
+    (``section_rigidities``), que exigen material elástico lineal."""
+    return float(material.compute_state(0.0, None)[1])

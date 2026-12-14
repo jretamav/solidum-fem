@@ -21,7 +21,8 @@ from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.section import Section
-from solidum.elements._line import LineElementMixin, hermite_functions, linear_tangent
+from solidum.core.material import linear_tangent
+from solidum.elements._line import LineElementMixin, hermite_functions
 from solidum.elements.frame._section import (
     DEFAULT_N_IP,
     FrameSectionMixin,
@@ -290,7 +291,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         L = self.L0
 
         epsilon = (u_local[6] - u_local[0]) / L
-        sigma, E_t, new_state = self.material.compute_state(epsilon, self.state.vars[0])
+        sigma, E_t, new_state = self.material_response(0, epsilon)
         self.state.vars_trial[0] = new_state
         self.state.stresses_trial[0] = sigma
 
@@ -349,7 +350,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
             'strain': epsilon,
         }
         if self.section is None:
-            sigma, _, _ = self.material.compute_state(epsilon, self.state.vars[0])
+            sigma, _, _ = self.material_response(0, epsilon)
             out['stress'] = sigma
         else:
             e, s = self._section_forces_at(self._B, u_local)

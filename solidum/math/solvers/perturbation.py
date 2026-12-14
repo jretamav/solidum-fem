@@ -34,7 +34,7 @@ def _tangent_and_force(elem, u_e: np.ndarray, linearized: bool = False):
     trial: es la evaluación de un estado ya comprometido, no un iterado. Con
     ``linearized`` (la etapa base fue un análisis lineal), la linealización
     en ``u = 0`` del elemento (spec Quad4TL Q4)."""
-    evaluate = elem.compute_linearized_state if linearized else elem.compute_element_state
+    evaluate = elem.linearized_response if linearized else elem.compute_element_state
     state = getattr(elem, "state", None)
     if state is not None and hasattr(state, "snapshot_trial"):
         snapshot = state.snapshot_trial()

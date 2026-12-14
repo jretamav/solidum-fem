@@ -26,7 +26,7 @@ $$\varepsilon = \frac{l - L_0}{L_0}.$$
 **Pretensión** (2026-10-01): igual que en `Cable2DCorot`. Con $L_0 < L$ el cable arranca con $\varepsilon_0 = (L - L_0)/L_0$ y, con material elástico en tracción, $N_0 = E\,A\,\varepsilon_0$; con $L_0 > L$ arranca flojo; con $L_0 = L$ (por defecto) nada cambia.
 
 ### 3. Ecuación constitutiva
-Delegada al material con `STRAIN_DIM = 1`. El elemento llama `material.compute_state(ε, state)` y recibe $(\sigma, E_t, \text{nuevo estado})$ sin inspeccionar su naturaleza. La unilateralidad (si la hay) es responsabilidad del material.
+Delegada al material con `STRAIN_DIM = 1`. El elemento llama `material.compute_state(ε, state)` por el gancho `material_response(g, ε)` de la clase base (ADR 0048) y recibe $(\sigma, E_t, \text{nuevo estado})$ sin inspeccionar su naturaleza. La unilateralidad (si la hay) es responsabilidad del material.
 
 ### 4. Equilibrio — forma débil incremental
 PTV estándar; el elemento calcula solo el lado interno:
