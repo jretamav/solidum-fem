@@ -288,7 +288,8 @@ class YamlParser:
             # Al leer, no a media corrida: grupo, nodo o DOF inexistente en
             # los apoyos de una etapa, etapa que no los admite, esclavo de una
             # restricción lineal.
-            errors = self._stage_boundary_condition_errors()
+            errors = (self._stage_boundary_condition_errors()
+                      + self._stage_linearization_errors())
             if errors:
                 raise YamlValidationError(errors)
             # Las cargas distribuidas de cada etapa, también al leer (ADR 0044
@@ -365,6 +366,27 @@ class YamlParser:
             if kind in ('static', 'transient', 'thermal_transient') and not perturbation:
                 has_state = True
         return plan
+
+    def _stage_linearization_errors(self) -> list:
+        """Errores de la regla de la base de los análisis de rigidez fija (ADR
+        0048), al leer: un integrador lineal en el tiempo que continúa una
+        etapa no lineal (su linealización sobre esa etapa llega en el paso B
+        del ADR 0048); con la alternativa sacada del registro."""
+        from solidum.math.solvers.model_checks import nonlinear_alternatives, solver_fixed_stiffness
+        errors, state = [], None        # None, "fixed" o "nonlinear"
+        for i, (stage, (cls, kind, perturbation)) in enumerate(zip(self.stages, self.stage_plan())):
+            if kind not in ('static', 'transient') or perturbation:
+                continue
+            fixed = solver_fixed_stiffness(cls, stage['solver'])
+            if kind == 'transient' and fixed and state == "nonlinear":
+                alt = nonlinear_alternatives('transient')
+                errors.append(
+                    f"stages[{i}] ({stage['name']!r}, {cls.__name__}): un integrador lineal "
+                    f"en el tiempo no puede continuar todavía una etapa no lineal (su "
+                    f"linealización sobre el estado de esa etapa llega en el paso B del ADR "
+                    f"0048). Use un integrador no lineal" + (f" ({alt})." if alt else "."))
+            state = "fixed" if fixed else "nonlinear"
+        return errors
 
     def stages_with_distributed_loads(self) -> list:
         """Índices de las etapas con carga distribuida (de cuerpo o de

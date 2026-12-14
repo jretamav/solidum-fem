@@ -308,9 +308,11 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
             sigma=self.sigma,
             lumping=self.lumping,
         )
-        # Sobre el estado de una etapa (ADR 0031): el modal interno linealiza
-        # alrededor de él.
-        modal._base_U = self._base_U
+        # La base de linealización la resuelve este análisis (ADR 0048, regla
+        # de la base única; sobre el estado de una etapa, ADR 0031) y el modal
+        # interno la usa.
+        self._state_stiffness()
+        modal._given_base = self.linearization
         modal_result = modal.solve()
         if modal_result.unstable_modes.size:
             raise ValueError(

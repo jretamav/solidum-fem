@@ -184,6 +184,51 @@ class Family:
         self._N_gp_ready = False
 
         self._adopted = False
+        # Ley del material mientras una linealización la sustituye (ADR 0048
+        # punto 5): ``(mat_fn, mat_params, C)`` reales, o ``None``.
+        self._real_law = None
+
+    # ------------------------------------------------------------------
+    # Linealización de un análisis de rigidez fija (ADR 0048 punto 5)
+    # ------------------------------------------------------------------
+
+    @property
+    def linearized(self) -> bool:
+        """La familia evalúa la linealización de su material en vez de la ley."""
+        return self._real_law is not None
+
+    def install_linearization(self, sigma0, D0, view) -> None:
+        """Sustituye la ley del material por su linealización en la base
+        virgen, ``σ = σ₀ + D₀·ε`` (deformación nula en ``u = 0``), con las
+        variables de prueba iguales a las confirmadas; ``view`` es la vista
+        que reciben sus elementos (``elem.compute_gauss_state`` ve la misma
+        linealización que la familia)."""
+        from solidum.materials._batch import affine_material_kernel
+        if self._real_law is None:
+            self._real_law = (self.mat_fn, self.mat_params, self.C)
+        self.mat_fn = affine_material_kernel
+        self.mat_params = np.ascontiguousarray(
+            np.asarray(sigma0, dtype=np.float64).reshape(self.n_sigma))
+        self.C = np.ascontiguousarray(np.asarray(D0, dtype=np.float64).reshape(
+            self.n_sigma, self.n_sigma))
+        for elem in self.elements:
+            elem._linearization = view
+
+    def remove_linearization(self) -> None:
+        """Devuelve la ley real del material y quita la vista de sus elementos."""
+        if self._real_law is not None:
+            self.mat_fn, self.mat_params, self.C = self._real_law
+            self._real_law = None
+        for elem in self.elements:
+            elem._linearization = None
+
+    def refresh_material_params(self) -> None:
+        """Vuelve a leer ``batch_params`` del material (la razón de
+        pseudo-tiempo, ADR 0034), también mientras una linealización lo
+        sustituye: entonces se actualiza la ley guardada."""
+        params = self.mat_params if self._real_law is None else self._real_law[1]
+        np.copyto(params, np.asarray(self.material.batch_params(),
+                                     dtype=np.float64).reshape(-1))
 
     # ------------------------------------------------------------------
 

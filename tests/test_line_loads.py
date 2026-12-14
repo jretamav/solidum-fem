@@ -948,7 +948,7 @@ class TestRevisionDelDiff:
             stages:
               - {{name: carga, loads: {{line_loads: [{{elements: {{id: 1}}, q: [0.0, -{W}]}}]}},
                  solver: {{type: NonlinearSolver, num_steps: 1}}}}
-              - {{name: vibra, loads: {{}}, solver: {{type: NewmarkSolver, dt: 1.0e-3, t_end: 2.0e-3}}}}
+              - {{name: vibra, loads: {{}}, solver: {{type: NewtonNewmarkSolver, dt: 1.0e-3, t_end: 2.0e-3}}}}
             output:
               results: {{frequency: all_steps}}
             """)

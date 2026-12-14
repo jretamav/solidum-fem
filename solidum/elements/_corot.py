@@ -38,7 +38,7 @@ class CorotLinearizationMixin:
     def _kinematics_flag(self, trial: bool) -> bool:
         """Cinemática con que se calcularon los esfuerzos del estado de prueba
         (``trial``) o del confirmado: ``True``, la linealizada."""
-        return bool(self.state.linearized_trial if trial else self.state.linearized)
+        return bool(self.state.linearized_trial if trial else self.linearized_kinematics)
 
     def _current_geometry(self, u_e: np.ndarray, linearized: bool | None = None):
         """La geometría corrotacional o la linealizada en ``u = 0``. Por
@@ -56,7 +56,7 @@ class CorotLinearizationMixin:
         huella en el estado de prueba (post-proceso)."""
         snapshot = self.state.snapshot_trial()
         try:
-            linearized = bool(self.state.linearized)
+            linearized = bool(self.linearized_kinematics)
             self.state.linearized_trial = linearized
             K, f = self._evaluate_state(u_e)
             if linearized:
@@ -76,7 +76,7 @@ class CorotLinearizationMixin:
         """``½·uᵀ·K_σ(q₀)·u`` en el estado linealizado (0 sin fuerzas
         iniciales o con el estado corrotacional): el término de segundo orden
         de la energía de las fuerzas iniciales."""
-        linearized = self.state.linearized_trial if trial else self.state.linearized
+        linearized = self.state.linearized_trial if trial else self.linearized_kinematics
         if not linearized:
             return 0.0
         G0, _ = self._geometric_stiffness_pair(None, u_e)

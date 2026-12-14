@@ -721,15 +721,44 @@ def warn_if_ill_conditioned(kappa: float | None, solver: str = "") -> bool:
     return True
 
 
+def fixed_stiffness_option(cls) -> str | None:
+    """La opción booleana que vuelve no lineal a un solver cuya rigidez fija
+    decide la instancia (``FIXED_STIFFNESS`` propiedad), o ``None`` si la
+    decide la clase. Una propiedad sin ``FIXED_STIFFNESS_OPTION`` es un error
+    del contrato (ADR 0048 punto 8; lo exige un barrido)."""
+    flag = inspect.getattr_static(cls, "FIXED_STIFFNESS", None)
+    if not isinstance(flag, property):
+        return None
+    option = getattr(cls, "FIXED_STIFFNESS_OPTION", None)
+    if not isinstance(option, str):
+        raise TypeError(
+            f"{cls.__name__}: FIXED_STIFFNESS es una propiedad de la instancia y la clase no "
+            f"declara FIXED_STIFFNESS_OPTION, la opción booleana que la vuelve no lineal "
+            f"(ADR 0048 punto 8).")
+    return option
+
+
+def solver_fixed_stiffness(cls, options: dict) -> bool:
+    """¿Es de rigidez fija el solver ``cls`` con las ``options`` de su bloque
+    YAML? Sin construirlo: la constante de la clase, o la opción
+    ``FIXED_STIFFNESS_OPTION`` (desactivada por omisión) si la decide la
+    instancia. Lo usan la validación de las etapas del YAML y los mensajes
+    de las alternativas no lineales (una sola regla, revisión del diff del
+    paso A, hallazgo 6)."""
+    option = fixed_stiffness_option(cls)
+    if option is not None:
+        return not bool((options or {}).get(option, False))
+    return inspect.getattr_static(cls, "FIXED_STIFFNESS", False) is True
+
+
 def nonlinear_alternatives(kind: str | None) -> str | None:
     """Análisis no lineales del programa principal que admiten contacto, para
     el mensaje de :func:`ensure_no_unilateral_interfaces`: los solvers
     registrados de la familia ``kind`` (``PIPELINE_KIND``) con
-    ``FIXED_STIFFNESS = False``, o los que la deciden por instancia con la
-    opción ``nonlinear`` (diferencias centrales). Derivado del registro, como
-    el contrato que vigila el barrido de solvers. Supuesto: una propiedad
-    ``FIXED_STIFFNESS`` depende de la opción ``nonlinear`` (hoy, la única);
-    un solver que la haga depender de otra opción debe cambiar este texto."""
+    ``FIXED_STIFFNESS = False``, o los que la deciden por instancia con su
+    ``FIXED_STIFFNESS_OPTION`` (diferencias centrales con ``nonlinear``).
+    Derivado del registro, como el contrato que vigila el barrido de
+    solvers."""
     if kind is None:
         return None
     from solidum.registry import SolverRegistry
@@ -739,10 +768,10 @@ def nonlinear_alternatives(kind: str | None) -> str | None:
         cls = SolverRegistry.get(name)
         if user_module_of(cls) is not None or getattr(cls, "PIPELINE_KIND", None) != kind:
             continue
-        flag = inspect.getattr_static(cls, "FIXED_STIFFNESS", None)
-        if isinstance(flag, property):
-            names.append(f"{name} con nonlinear: true")
-        elif flag is False:
+        option = fixed_stiffness_option(cls)
+        if option is not None:
+            names.append(f"{name} con {option}: true")
+        elif inspect.getattr_static(cls, "FIXED_STIFFNESS", None) is False:
             names.append(name)
     if not names:
         return None

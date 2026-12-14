@@ -92,9 +92,9 @@ def linear_elastic_matrix(material, rtol: float = 1e-10) -> np.ndarray:
     elástico lineal, leída de ``compute_state``. Lanza ``ValueError`` si
     ``σ(ε)`` no es ``C·ε`` (material no lineal: la MMS de este módulo es
     lineal)."""
+    from solidum.core.material import virgin_response
     m = int(getattr(material, "STRAIN_DIM", 3))
-    _, C, _ = material.compute_state(np.zeros(m), None)
-    C = np.array(C, dtype=np.float64)
+    C = np.array(virgin_response(material)[1], dtype=np.float64)
     eps = 1e-4 * np.linspace(0.7, -1.1, m)
     sigma, _, _ = material.compute_state(eps, None)
     if np.linalg.norm(np.asarray(sigma) - C @ eps) > rtol * np.linalg.norm(C @ eps):

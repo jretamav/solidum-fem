@@ -379,12 +379,34 @@ class Material(BatchMaterialHooks, ABC):
         return 0.0
 
 
+def virgin_response(material, state_vars=None):
+    """``(σ₀, D₀)``: el esfuerzo y la tangente del material en ``ε = 0`` con un
+    estado inicial (por omisión ``material.initial_state()``).
+
+    Fuente única de la respuesta virgen del material (ADR 0048, punto 5 y
+    pendiente (vi)): la linealización de un punto en el estado virgen cuando su
+    deformación en ``u = 0`` es nula, el módulo de las rigideces de sección
+    elásticas y la matriz de la verificación por soluciones manufacturadas. Con
+    incremento nulo, la tangente es la de la rama cerrada de una ley no
+    derivable en el origen (0 en un cable, ``E`` en el concreto sin
+    resistencia a tracción). Es un dato del material, no la respuesta de un
+    punto de un elemento (ésa pasa por los ganchos de ``Element``). En todo el
+    registro da lo mismo con ``None``, ``initial_state()`` e
+    ``initial_point_state(h)`` (*medido* por el teórico el 2026-12-14; lo
+    vigila un barrido): ``h`` sólo entra en las ramas de ablandamiento."""
+    if state_vars is None:
+        initial = getattr(material, "initial_state", None)
+        state_vars = None if initial is None else initial()
+    dim = int(getattr(material, "STRAIN_DIM", 1))
+    strain = 0.0 if dim == 1 else np.zeros(dim)
+    sigma, tangent, _ = material.compute_state(strain, state_vars)
+    return sigma, tangent
+
+
 def linear_tangent(material) -> float:
     """Módulo ``E`` de un material 1D elástico lineal: su tangente en el
-    origen con el estado virgen.
+    origen con el estado virgen (:func:`virgin_response`).
 
-    Es un dato del material, no la respuesta de un punto de un elemento (ésa
-    pasa por los ganchos de ``Element``, ADR 0048 punto 4): lo usan las
-    rigideces de sección elásticas de las barras y los marcos
+    Lo usan las rigideces de sección elásticas de las barras y los marcos
     (``section_rigidities``), que exigen material elástico lineal."""
-    return float(material.compute_state(0.0, None)[1])
+    return float(virgin_response(material)[1])

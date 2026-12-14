@@ -126,7 +126,7 @@ stages:
     loads:
       point_loads:
         - {node_id: 3, ux: 1.0e4}
-    solver: {type: NewmarkSolver, t_end: 0.01, dt: 0.002}
+    solver: {type: NewtonNewmarkSolver, t_end: 0.01, dt: 0.002}
 """
         modal = _YAML_MODEL + "solver: {type: ModalSolver, n_modes: 2}\n"
         with tempfile.TemporaryDirectory() as tmp:

@@ -246,6 +246,11 @@ class TransientResult:
         apoyos: restarla da la reacción sin el amortiguamiento de Rayleigh
         (``damping=False`` en :meth:`total_reaction` y
         :meth:`reactions_by_node`).
+    linearization
+        Base de linealización de un integrador de rigidez fija (ADR 0048):
+        el análisis es la linealización del modelo en ella. ``None`` en un
+        integrador no lineal. Un análisis de rigidez fija que continúa éste usa
+        la misma base.
     """
 
     t_history: np.ndarray
@@ -262,6 +267,7 @@ class TransientResult:
     reaction_labels: tuple = ()
     R_history: np.ndarray | None = None
     R_damping_history: np.ndarray | None = None
+    linearization: "LinearizationBase | None" = field(default=None, repr=False)
 
     def _reactions(self, damping: bool) -> np.ndarray:
         if self.R_history is None:
@@ -329,7 +335,12 @@ class TransientResult:
         """
         if self.element_forces_history is not None:
             return {k: list(v) for k, v in self.element_forces_history.items()}
-        with_history = sorted({
+        if self.linearization is not None:
+            # Integrador lineal (ADR 0048 punto 3): con su base instalada, los
+            # elementos responden con el modelo linealizado, que no tiene
+            # historia, así que la reconstrucción es fiel; sin ella, no.
+            _require_installed_base(self.linearization, domain, "internal_forces_history")
+        with_history = [] if self.linearization is not None else sorted({
             type(m).__name__ for e in domain.elements.values()
             for m in e.materials()
             if getattr(m, 'PRIMARY_STATE_VAR', None)
@@ -834,6 +845,12 @@ class SolveResult:
         lineal con su rigidez tangente, con reacciones y fuerzas internas
         lineales. No cambia el estado interno de los elementos, así que no se
         puede continuar: las etapas siguientes continúan la etapa base.
+    linearization
+        Base de linealización de un análisis de rigidez fija (estático lineal
+        o perturbación, ADR 0048): el análisis es la linealización del modelo
+        en ella. ``None`` en un análisis no lineal (y en la conducción
+        estacionaria). Un análisis de rigidez fija que continúa éste
+        (``previous=``) usa la misma base.
     equivalent_loads
         Cargas nodales equivalentes de la carga distribuida (peso propio,
         fuerza de cuerpo) por elemento, ya multiplicadas por su factor, que
@@ -873,6 +890,7 @@ class SolveResult:
     # ``None`` si el análisis no los vigiló (lineal, perturbación, o ningún
     # elemento con medida de rango y la inercia fuera de alcance).
     stability: StabilityHistory | None = None
+    linearization: "LinearizationBase | None" = field(default=None, repr=False)
     # Versión del registro de cargas equivalentes del ensamblador con que se
     # construyó el resultado (ADR 0026): una etapa siguiente la compara para
     # saber si las cargas registradas son suyas o de esta etapa.
@@ -925,6 +943,21 @@ class SolveResult:
         return element.perturbation_forces_along(
             self.element_forces[eid], base.element_forces[eid], base.U, self.U - base.U, xi,
             values, None if base_samples is None else base_samples.values)
+
+
+def _require_installed_base(base, domain, where: str) -> None:
+    """Reevaluar los elementos para un resultado de rigidez fija exige su base
+    instalada y con la topología con que se creó (ADR 0048 punto 3): retirada,
+    o con elementos añadidos o sustituidos después, los elementos no
+    responderían con el modelo que se resolvió. Toda retirada marca la base
+    (``retired_by``)."""
+    changed = getattr(domain, "topology_version", None) != base.topology_version
+    if base.retired_by is not None or changed:
+        who = base.retired_by or "un cambio de la topología del modelo"
+        raise ValueError(
+            f"{where}: el resultado se calculó con la linealización de {base.source}, que "
+            f"retiró {who}; los elementos ya no responden con ese modelo. Exporte los "
+            f"resultados antes de continuar con otro análisis sobre el mismo ensamblador.")
 
 
 # Tolerancia relativa del criterio de unión: |C_k·b| ≤ tol·Σ_j |C_kj·b_j|.
@@ -1099,6 +1132,7 @@ def build_solve_result(
     perturbation: bool = False,
     perturbation_base: SolveResult | None = None,
     stability: StabilityHistory | None = None,
+    linearization=None,
 ) -> SolveResult:
     """Post-procesa una solución ``U`` para construir un ``SolveResult`` completo.
 
@@ -1233,5 +1267,6 @@ def build_solve_result(
         perturbation=bool(perturbation),
         perturbation_base=perturbation_base,
         stability=stability,
+        linearization=linearization,
         _equivalent_loads_version=getattr(assembler, "equivalent_loads_version", None),
     )

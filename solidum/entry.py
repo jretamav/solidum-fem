@@ -205,16 +205,16 @@ def run(
         F_constant = as_load_vector(previous.F_applied, previous.equivalent_loads)
         F_total = F_constant + F_total
     # Un análisis de rigidez fija (``FIXED_STIFFNESS``: el lineal) es la
-    # linealización en u = 0 y reporta la de los elementos de cinemática no
-    # lineal (spec Quad4TL Q4, ADR 0046 punto 10): la evaluación en U que deja
-    # el estado para la salida es la linealizada.
+    # linealización completa del modelo en su base (spec Quad4TL Q4 y Q16,
+    # ADR 0048): la evaluación en U con la base instalada es la del modelo
+    # linealizado, y no confirma variables internas. El commit de salida
+    # escribe sólo sus esfuerzos en el registro de esfuerzos confirmados (ADR
+    # 0048 punto 7): las fuerzas internas del resultado y la salida los leen.
     F_int = None
     linear = fixed_stiffness(solver)
     if linear:
         F_int = assembler.internal_forces_at(U, linearized=True)
-        # Se confirma ya: las fuerzas internas del resultado leen el estado
-        # confirmado y su cinemática (la linealizada).
-        assembler.commit_all_states()
+        assembler.commit_output_stresses()
     result = build_solve_result(
         domain, assembler, U, F_total,
         F_int=F_int,
@@ -228,15 +228,15 @@ def run(
         equivalent_loads=equivalent_loads,
         # Estabilidad y rango por paso (ADR 0045), como ``termination``.
         stability=getattr(solver, "stability", None),
+        linearization=getattr(solver, "linearization", None) if linear else None,
     )
     # El estado final de un análisis estático es, por definición, convergido:
     # tras ``build_solve_result`` el estado trial es coherente con ``U`` —o
     # acaba de ensamblarse en ``U`` o, si ``U`` es el paso confirmado, no ha
     # cambiado desde el commit (ADR 0040)— y aquí se promueve a committed.
     # Para los solvers incrementales es un no-op en valor (ya comitearon al
-    # converger el último paso); para ``LinearSolver``, que no comitea, deja
-    # ``state.stresses`` y ``state.vars`` consistentes con ``U`` para todo
-    # consumidor de post-proceso (el análisis lineal ya confirmó arriba).
+    # converger el último paso). El análisis de rigidez fija no confirma
+    # variables internas (ADR 0048 punto 7): su commit de salida va arriba.
     if not linear:
         assembler.commit_all_states()
     domain.last_result = result
@@ -606,72 +606,86 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None) ->
     Empieza con los apoyos del nivel raíz y termina con los de la última
     etapa (los del estado final); que una etapa los admita lo comprobó el
     lector al leer el archivo."""
+    from solidum.math.solvers.linearization import stage_naming
     names, results = [], []
+    names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1))
     previous = None
     parser.restore_root_boundary_conditions()
     for i, (stage, (cls, kind, perturbation)) in enumerate(zip(parser.stages, parser.stage_plan())):
-        where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
-        if kind == "static" and previous is not None and not isinstance(previous, SolveResult):
-            raise ValueError(
-                f"{where}: una etapa estática no puede continuar un análisis en el "
-                f"tiempo (qué carga se mantiene y qué pasa con la velocidad son "
-                f"decisiones físicas pendientes); sólo continúa otra estática.")
-        if stage.get("boundary_conditions"):
-            # Antes de construir el solver: lo que valide sobre los grados de
-            # libertad libres (p. ej. el control indirecto) ve los de la etapa.
-            parser.apply_stage_boundary_conditions(stage, f"stages[{i}]")
-        sp = parser.for_stage(stage)
-        solver = sp.get_solver(assembler)
-        if kind == "static":
-            F = (sp.get_external_forces() + sp.get_distributed_loads(assembler)
-                 + sp.get_thermal_loads())
-            if on_stage is not None and not perturbation:
-                F_const = (None if previous is None
-                           else as_load_vector(previous.F_applied, previous.equivalent_loads))
-                on_stage(i + 1, F_const, F)
-            r = run(domain, assembler=assembler, solver=solver, F_applied=F,
-                    step_callback=step_callback, previous=previous)
-            if r.perturbation:
-                # LinearSolver sobre la etapa (ADR 0031): no cambia el estado;
-                # la etapa siguiente continúa la anterior.
-                names.append(stage['name'])
-                results.append(r)
-                continue
-        elif kind == "transient":
-            if on_stage is not None:
-                # Integrador lineal: sus pasos no evalúan los elementos, y la
-                # salida los evalúa con su linealización (spec Quad4TL Q13).
-                on_stage(i + 1, None, None, linearized=fixed_stiffness(solver))
-            r = run_transient(domain, assembler=assembler, solver=solver, previous=previous,
-                              step_callback=step_callback)
-        elif kind == "thermal_transient":
-            if on_stage is not None:
-                on_stage(i + 1, None, None)
-            r = run_thermal_transient(domain, assembler=assembler, solver=solver,
-                                      previous=previous, step_callback=step_callback)
-        elif kind in ("modal", "harmonic", "spectrum"):
-            # Perturbación lineal alrededor del estado de la etapa anterior
-            # (ADR 0031): no lo cambia, así que la etapa siguiente continúa la
-            # última que sí lo cambió.
-            if previous is not None and not isinstance(previous, (SolveResult, TransientResult)):
-                raise ValueError(
-                    f"{where}: un análisis {kind!r} linealiza alrededor de un estado "
-                    f"mecánico; la etapa anterior es {type(previous).__name__}.")
-            run_fn = {"modal": run_modal, "harmonic": run_harmonic,
-                      "spectrum": run_response_spectrum}[kind]
-            r = run_fn(domain, assembler=assembler, solver=solver, previous=previous)
-            names.append(stage['name'])
-            results.append(r)
-            continue
-        else:
-            raise ValueError(
-                f"{where}: tipo de análisis {kind!r} no admitido en una etapa.")
-        names.append(stage['name'])
-        results.append(r)
-        previous = r
+        with stage_naming(stage['name'], names_by_result):
+            previous = _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, i,
+                                       stage, cls, kind, perturbation, previous, names,
+                                       results)
+        if results:
+            names_by_result[id(results[-1])] = names[-1]
     staged = StagedResult(names=tuple(names), results=tuple(results))
     domain.last_result = staged.final
     return staged
+
+
+def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, i, stage, cls, kind,
+                    perturbation, previous, names, results):
+    """Una etapa de :func:`_run_yaml_stages`; devuelve el ``previous`` de la
+    siguiente (la última etapa que cambió el estado)."""
+    where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
+    if kind == "static" and previous is not None and not isinstance(previous, SolveResult):
+        raise ValueError(
+            f"{where}: una etapa estática no puede continuar un análisis en el "
+            f"tiempo (qué carga se mantiene y qué pasa con la velocidad son "
+            f"decisiones físicas pendientes); sólo continúa otra estática.")
+    if stage.get("boundary_conditions"):
+        # Antes de construir el solver: lo que valide sobre los grados de
+        # libertad libres (p. ej. el control indirecto) ve los de la etapa.
+        parser.apply_stage_boundary_conditions(stage, f"stages[{i}]")
+    sp = parser.for_stage(stage)
+    solver = sp.get_solver(assembler)
+    if kind == "static":
+        F = (sp.get_external_forces() + sp.get_distributed_loads(assembler)
+             + sp.get_thermal_loads())
+        if on_stage is not None and not perturbation:
+            F_const = (None if previous is None
+                       else as_load_vector(previous.F_applied, previous.equivalent_loads))
+            on_stage(i + 1, F_const, F)
+        r = run(domain, assembler=assembler, solver=solver, F_applied=F,
+                step_callback=step_callback, previous=previous)
+        if r.perturbation:
+            # LinearSolver sobre la etapa (ADR 0031): no cambia el estado;
+            # la etapa siguiente continúa la anterior.
+            names.append(stage['name'])
+            results.append(r)
+            return previous
+    elif kind == "transient":
+        if on_stage is not None:
+            # Integrador lineal: sus pasos no evalúan los elementos, y la
+            # salida los evalúa con su linealización (spec Quad4TL Q13).
+            on_stage(i + 1, None, None, linearized=fixed_stiffness(solver))
+        r = run_transient(domain, assembler=assembler, solver=solver, previous=previous,
+                          step_callback=step_callback)
+    elif kind == "thermal_transient":
+        if on_stage is not None:
+            on_stage(i + 1, None, None)
+        r = run_thermal_transient(domain, assembler=assembler, solver=solver,
+                                  previous=previous, step_callback=step_callback)
+    elif kind in ("modal", "harmonic", "spectrum"):
+        # Perturbación lineal alrededor del estado de la etapa anterior
+        # (ADR 0031): no lo cambia, así que la etapa siguiente continúa la
+        # última que sí lo cambió.
+        if previous is not None and not isinstance(previous, (SolveResult, TransientResult)):
+            raise ValueError(
+                f"{where}: un análisis {kind!r} linealiza alrededor de un estado "
+                f"mecánico; la etapa anterior es {type(previous).__name__}.")
+        run_fn = {"modal": run_modal, "harmonic": run_harmonic,
+                  "spectrum": run_response_spectrum}[kind]
+        r = run_fn(domain, assembler=assembler, solver=solver, previous=previous)
+        names.append(stage['name'])
+        results.append(r)
+        return previous
+    else:
+        raise ValueError(
+            f"{where}: tipo de análisis {kind!r} no admitido en una etapa.")
+    names.append(stage['name'])
+    results.append(r)
+    return r
 
 
 @dataclass

@@ -57,6 +57,12 @@ class FamilyState:
         np.copyto(self.S_committed, self.S_trial)
         np.copyto(self.sig_committed, self.sig_trial)
 
+    def commit_stresses(self) -> None:
+        """Sólo los esfuerzos de prueba → confirmados: el commit de salida de
+        un estático lineal (ADR 0048 punto 7); las variables internas no
+        cambian."""
+        np.copyto(self.sig_committed, self.sig_trial)
+
     def rows(self, elem_index: int) -> slice:
         r0 = elem_index * self.n_gp
         return slice(r0, r0 + self.n_gp)
@@ -135,6 +141,11 @@ class BatchedElementState(ElementState):
 
     def commit(self) -> None:
         self.family_state.commit_element(self.elem_index)
+
+    def commit_stresses(self) -> None:
+        fs = self.family_state
+        r = fs.rows(self.elem_index)
+        fs.sig_committed[r] = fs.sig_trial[r]
 
     def snapshot_trial(self):
         fs = self.family_state

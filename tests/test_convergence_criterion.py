@@ -537,6 +537,10 @@ class TestForceFreeConvergence(unittest.TestCase):
         from solidum.math.solvers import NewmarkSolver, NewtonNewmarkSolver
         for static in ("lineal", "no lineal"):
             for Dyn in (NewmarkSolver, NewtonNewmarkSolver):
+                if static == "no lineal" and Dyn is NewmarkSolver:
+                    # Integrador lineal sobre una etapa no lineal: error hasta
+                    # el paso B del ADR 0048 (su linealización en u_s).
+                    continue
                 asm, _ = _cantilever(2.0e11, n_el=10, density=7850.0)
                 d = asm.domain
                 kw = {} if static == "lineal" else {"solver": NonlinearSolver(asm, num_steps=2)}

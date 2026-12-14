@@ -26,10 +26,10 @@ from solidum.math.solvers._shared import (
     _log,
     domain_is_symmetric,
     initial_acceleration,
-    initial_internal_forces,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
+from solidum.math.solvers.linearization import start_analysis
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.math.solvers.corrector import (
     NewtonCorrector,
@@ -100,16 +100,18 @@ class NewmarkSolver(TransientTerminationMixin):
     ``ü = T·ü_libre``). Verificado con el oráculo del nodo fundido en
     ``tests/test_mpc_dynamic.py`` (auditoría de las MPC, 2026-09-30).
 
-    Es la linealización en ``u = 0`` (spec ``Quad4TL`` Q4 y Q13): al empezar
-    confirma sólo la cinemática linealizada de los elementos
-    (``Assembler.commit_linearized_kinematics``), y los pasos no los evalúan.
-    El estado guardado de los elementos (esfuerzos, variables internas) es el
-    de antes del análisis: quien lo lea en un ``step_callback`` o al terminar
-    (p. ej. ``VtkExporter.export``) debe evaluarlos antes en ``U``,
-    ``assembler.assemble_non_linear_system(U, linearized=True)``, y leer el
-    estado de prueba (``export(..., trial=True)``), como hace el escritor de
-    resultados del YAML. Lo mismo en ``HHTSolver`` y en
-    ``CentralDifferenceSolver`` lineal.
+    Es la linealización completa del modelo en su base (spec ``Quad4TL`` Q4,
+    Q13 y Q16; ADR 0048): sin etapa o continuando un análisis de rigidez fija,
+    el estado virgen en ``u = 0``, con ``K_b`` y ``F_int(0)`` de la base y los
+    materiales sustituidos por su linealización; continuar un análisis no
+    lineal es, por ahora, error (paso B del ADR 0048). La base sigue instalada
+    al terminar, y los pasos no evalúan los elementos: el estado guardado
+    (esfuerzos, variables internas) es el de antes del análisis. Quien lo lea
+    en un ``step_callback`` o al terminar (p. ej. ``VtkExporter.export``) debe
+    evaluarlos antes en ``U``, ``assembler.assemble_non_linear_system(U,
+    linearized=True)``, y leer el estado de prueba (``export(...,
+    trial=True)``), como hace el escritor de resultados del YAML. Lo mismo en
+    ``HHTSolver`` y en ``CentralDifferenceSolver`` lineal.
     """
 
     PIPELINE_KIND = "transient"
@@ -160,9 +162,12 @@ class NewmarkSolver(TransientTerminationMixin):
 
         # El contacto requiere un análisis no lineal (ADR 0043).
         ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__, "transient")
-        # Ensamblar K (lineal en u=0) y M (consistente, cacheada).
-        self.assembler.assemble_system()
-        K = self.assembler.K_global
+        # K y la constante de la base de linealización (ADR 0048) y M
+        # (consistente, cacheada).
+        base = start_analysis(self, self.assembler, self._continued, kind="transient",
+                              allow_nonlinear_previous=False)
+        self.linearization = base
+        K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh: C = α·M + β·K.
@@ -185,7 +190,7 @@ class NewmarkSolver(TransientTerminationMixin):
         # Término constante de la fuerza interna lineal F_int(0) + K·u en los
         # libres: apoyos prescritos no nulos (K·g) y fuerzas internas en u = 0
         # (pretensión; decisión del usuario del 2026-12-07, spec Quad4TL Q15).
-        F_int0 = initial_internal_forces(self.assembler)
+        F_int0 = base.initial_forces
         F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         ndof = self.assembler.ndof
@@ -824,8 +829,11 @@ class HHTSolver(NewmarkSolver):
 
         # El contacto requiere un análisis no lineal (ADR 0043).
         ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__, "transient")
-        self.assembler.assemble_system()
-        K = self.assembler.K_global
+        # K y la constante de la base de linealización (ADR 0048).
+        base = start_analysis(self, self.assembler, self._continued, kind="transient",
+                              allow_nonlinear_previous=False)
+        self.linearization = base
+        K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         alpha_r, beta_r = resolve_rayleigh_config(
@@ -844,7 +852,7 @@ class HHTSolver(NewmarkSolver):
         # Término constante: apoyos prescritos y fuerzas internas en u = 0
         # (spec Quad4TL Q15). Con F_int = F_int(0) + K·u, sus pesos (1+α) y −α
         # suman 1: entra una sola vez, como K·g.
-        F_int0 = initial_internal_forces(self.assembler)
+        F_int0 = base.initial_forces
         F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         ndof = self.assembler.ndof

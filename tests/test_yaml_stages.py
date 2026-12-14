@@ -20,7 +20,8 @@ from solidum import Assembler, Domain, StagedResult
 from solidum.elements.frame import Frame2DEuler
 from solidum.entry import run_yaml
 from solidum.materials.plastic_1d import Elastoplastic1D
-from solidum.math.solvers import IndirectDisplacementSolver, NewmarkSolver, NonlinearSolver
+from solidum.math.solvers import (IndirectDisplacementSolver, NewmarkSolver,
+                                  NewtonNewmarkSolver, NonlinearSolver)
 from solidum.sections import FiberSection, RectangularPatch
 from solidum.utils.yaml_parser import YamlValidationError
 
@@ -80,7 +81,7 @@ stages:
     loads:
       point_loads:
         - {node_id: 4, ux: 5.0e4}
-    solver: {type: NewmarkSolver, t_end: 0.1, dt: 0.002}
+    solver: {type: NewtonNewmarkSolver, t_end: 0.1, dt: 0.002}
 """
 
 
@@ -153,7 +154,9 @@ class TestEtapaEnElTiempo(_Quiet):
         r0 = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm, num_steps=2),
                          F_applied=_load(dom, top, "uy", -1.0e5))
         F_step = _load(dom, top, "ux", 5.0e4)
-        r1 = solidum.run_transient(dom, assembler=asm, previous=r0, solver=NewmarkSolver(
+        # Tras la etapa no lineal, un integrador no lineal (el lineal es error
+        # hasta el paso B del ADR 0048).
+        r1 = solidum.run_transient(dom, assembler=asm, previous=r0, solver=NewtonNewmarkSolver(
             asm, t_end=0.1, dt=0.002, F_func=lambda t: F_step))
         dyn = res["escalon"]
         np.testing.assert_allclose(dyn.u_history, r1.u_history, rtol=0, atol=1e-14)

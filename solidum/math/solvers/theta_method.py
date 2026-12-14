@@ -411,6 +411,10 @@ class ThetaMethodSolver(TransientTerminationMixin):
         cls = type(self).__name__
         self._begin_trace()
         _log.info("--- INICIANDO SOLVER THETA-METHOD (térmico transitorio) ---")
+        # Arranque común (ADR 0048 punto 3): confirma el estado, así que retira
+        # la base de linealización que hubiera en el ensamblador.
+        from solidum.math.solvers.linearization import start_analysis
+        start_analysis(self, self.assembler)
 
         theta, dt, n_steps = self.theta, self.dt, self.n_steps
         nombre = {1.0: "Euler implícito", 0.5: "Crank-Nicolson",

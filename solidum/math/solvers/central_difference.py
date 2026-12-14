@@ -72,12 +72,12 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _dof_labels,
     _log,
-    initial_internal_forces,
     massless_error,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
 from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError
+from solidum.math.solvers.linearization import start_analysis
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
@@ -151,6 +151,11 @@ class CentralDifferenceSolver(TransientTerminationMixin):
     """
 
     PIPELINE_KIND = "transient"
+    #: Opción booleana que vuelve no lineal al solver (ADR 0048 punto 8): con
+    #: ella, ``FIXED_STIFFNESS`` es una propiedad de la instancia, y el lector
+    #: YAML y los mensajes la leen sin construir el solver
+    #: (``model_checks.solver_fixed_stiffness``).
+    FIXED_STIFFNESS_OPTION = "nonlinear"
 
     @property
     def FIXED_STIFFNESS(self) -> bool:  # noqa: N802 — contrato declarativo
@@ -292,9 +297,17 @@ class CentralDifferenceSolver(TransientTerminationMixin):
             # El contacto requiere un análisis no lineal (ADR 0043).
             ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__,
                                             "transient")
-        # Ensamblar K (lineal) y M (lumped por construcción de este solver).
-        self.assembler.assemble_system()
-        K = self.assembler.K_global
+        # La rama lineal es la linealización en su base (ADR 0048): K y la
+        # constante salen de ella. La no lineal retira la base instalada y
+        # ensambla K con el estado confirmado (amortiguamiento, paso crítico).
+        base = start_analysis(self, self.assembler, self._continued, kind="transient",
+                              allow_nonlinear_previous=False)
+        self.linearization = base
+        if base is None:
+            self.assembler.assemble_system()
+            K = self.assembler.K_global
+        else:
+            K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh.
@@ -317,7 +330,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         # apoyos prescritos y fuerzas internas en u = 0 (spec Quad4TL Q15). En
         # la no lineal F_dir se cancela (_compute_internal_forces_reduced) y
         # F_int(u) ya trae los esfuerzos iniciales.
-        F_int0 = None if self.nonlinear else initial_internal_forces(self.assembler)
+        F_int0 = None if base is None else base.initial_forces
         F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
 
         # M⁻¹ diagonal — vector denso, multiplicación trivial.

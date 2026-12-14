@@ -17,6 +17,32 @@ from solidum.math.batch.kernels import coo_to_csr_reduce, coo_to_csr_reduce_para
 _log = get_logger("assembly")
 
 
+def _own_linearization(elem) -> bool:
+    """El elemento redefine su linealización en ``u = 0`` (cinemática no
+    lineal): su estado lleva la bandera ``linearized``."""
+    return type(elem).compute_linearized_state is not Element.compute_linearized_state
+
+
+def _law_is_linear_elastic(material) -> bool:
+    from solidum.core.linearization import material_is_linear_elastic
+    return material_is_linear_elastic(material)
+
+
+def _needs_point_linearization(elem) -> bool:
+    """Algún punto del elemento tiene una ley que no es su propia
+    linealización (ADR 0048 punto 5): material o sección no elásticos
+    lineales, o una ley de interfaz. Los térmicos no tienen base."""
+    from solidum.core.linearization import section_is_linear_elastic
+    from solidum.core.point_quantity import FLUX, point_quantity
+    if point_quantity(elem).kind == FLUX:
+        return False
+    section = getattr(elem, "section", None)
+    if section is not None and not section_is_linear_elastic(section):
+        return True
+    material = getattr(elem, "material", None)
+    return material is not None and not _law_is_linear_elastic(material)
+
+
 def _constraint_cycles(masters_of: dict) -> list[list]:
     """Ciclos de las cadenas maestro-esclavo de las restricciones lineales.
 
@@ -178,6 +204,12 @@ class Assembler:
         self._last_evaluation: tuple[np.ndarray, np.ndarray] | None = None
         self._converged_forces: tuple[np.ndarray, np.ndarray] | None = None
 
+        # Base de linealización instalada por un análisis de rigidez fija (ADR
+        # 0048 punto 3) y época del estado interno: sube con cada commit e
+        # ``invalidate`` (clave de validez de las bases).
+        self._base = None
+        self._epoch = 0
+
         # Casi-núcleo del sistema reducido para el precondicionador AMG
         # (ADR 0018), con la huella (topología, restricciones) con que se
         # calculó.
@@ -254,6 +286,9 @@ class Assembler:
                     f"domain.generate_equation_numbers() antes de ensamblar.")
         self._total_entries = sum(len(idx) ** 2 for idx in self._elem_dof_indices)
 
+        # La base instalada describe la topología anterior (ADR 0048 punto 3).
+        if self._base is not None:
+            self._retire_base("un cambio de la topología del modelo")
         self._release_families()
         if self.batch:
             self._families, self._loose = build_families(
@@ -385,7 +420,11 @@ class Assembler:
         apoyos/MPC añadidos o cambiados; este método es el punto explícito para
         cambios que no dejan huella (densidad de un material, un material o un
         espesor cambiados dentro de un elemento existente, ...). El estado interno de las familias vuelve a los
-        elementos, así que no se pierde historia."""
+        elementos, así que no se pierde historia. Retira la base de
+        linealización instalada y la invalida (ADR 0048 punto 3)."""
+        if self._base is not None:
+            self._retire_base("Assembler.invalidate")
+        self._epoch += 1
         self._release_families()
         self.forget_converged_forces()
         self._topology_built = False
@@ -969,7 +1008,17 @@ class Assembler:
         sin que el solver haya declarado su incremento, lanza ``ValueError``
         (el solver no admite IMPL-EX). Al confirmar, el incremento del paso
         pasa a ser la referencia ``Δτ_n`` del siguiente y los materiales
-        vuelven a «fuera de un paso»."""
+        vuelven a «fuera de un paso».
+
+        Con una base de linealización instalada es un error de programación
+        (ADR 0048 punto 3): un análisis de rigidez fija no confirma variables
+        internas, y uno no lineal retira la base al empezar."""
+        if self._base is not None:
+            raise RuntimeError(
+                f"Assembler.commit_all_states con la base de linealización de "
+                f"{self._base.source} instalada: un análisis de rigidez fija no confirma "
+                f"variables internas, y un análisis que las confirma debe retirar la base al "
+                f"empezar (solidum.math.solvers.linearization.start_analysis; ADR 0048).")
         pt_materials = self._pseudo_time_materials()
         if pt_materials and self._step_attempt_open and self._pseudo_time_increment is None:
             names = sorted({type(m).__name__ for m in pt_materials})
@@ -993,6 +1042,7 @@ class Assembler:
                 f"NewtonNewmarkSolver, NewtonHHTSolver) o, si escribe un solver, dé a su "
                 f"problema de paso el método revise(x) → assembler.revise_all_steps(U).")
         self._commit_states()
+        self._epoch += 1
         # La última evaluación es la del estado que se confirma (ADR 0040,
         # punto 4); sin evaluación desde el commit anterior, no hay registro.
         self._converged_forces, self._last_evaluation = self._last_evaluation, None
@@ -1003,29 +1053,165 @@ class Assembler:
         if pt_materials:
             self._push_pseudo_time_ratio(pt_materials, None)
 
-    def commit_linearized_kinematics(self, U: np.ndarray) -> None:
-        """Confirma **sólo la cinemática** de la linealización en ``U``: evalúa
-        los elementos con ``compute_linearized_state`` y copia la bandera de
-        su estado de prueba al confirmado (``ElementState.linearized``), sin
-        variables internas ni esfuerzos (spec ``Quad4TL`` Q13; revisión del
-        arquitecto del 2026-11-30, A1).
+    # ------------------------------------------------------------------
+    # Base de linealización de los análisis de rigidez fija (ADR 0048)
+    # ------------------------------------------------------------------
 
-        Lo usan los integradores lineales en el tiempo al empezar: lo que
-        reevalúa desde el estado confirmado (las fuerzas internas de los
-        corrotacionales, ``element_forces_history``) usa así la cinemática
-        linealizada. Confirmar el estado entero haría depender la salida de un
-        material con historia de dónde se parte el análisis en etapas (ADR
-        0029: parar y continuar es igual que no parar) y, tras un estático no
-        lineal con elementos TL, cambiaría variables internas que ningún
-        análisis calculó (*medido*). Sólo los elementos con linealización
-        propia tienen la bandera; los demás (y las familias) no cambian."""
-        self.assemble_non_linear_system(U, linearized=True)
+    @property
+    def linearization_base(self):
+        """Base de linealización instalada (``LinearizationBase``) o ``None``."""
+        return self._base
+
+    def validity_key(self) -> tuple:
+        """Clave de validez de una base (ADR 0048 punto 2): la época del
+        estado interno (sube con cada ``commit_all_states`` e ``invalidate``,
+        no con el commit de salida del estático lineal) y la topología."""
+        return (self._epoch, *self._current_topology_key())
+
+    def base_is_current(self, base) -> bool:
+        """¿Es ``base`` la base instalada y sigue describiendo el modelo? La
+        única pregunta de vigencia (ADR 0048 punto 3; revisión del diff del
+        paso A, hallazgo 1): primero pone al día la topología, que retira la
+        base si el modelo cambió (un elemento añadido o sustituido), y compara
+        siempre la clave."""
+        if base is None:
+            return False
+        self._ensure_topology()
+        return self._base is base and base.key == self.validity_key()
+
+    def begin_analysis(self, base, by: str = "") -> None:
+        """Punto único donde se retira la base instalada (ADR 0048 punto 3):
+        al empezar cualquier análisis cuya base sea otra (``None`` en uno que
+        no es de rigidez fija). ``by`` nombra el análisis, para el error de
+        quien reevalúe un resultado de la base retirada."""
+        if self._base is not None and self._base is not base:
+            self._retire_base(by or "otro análisis")
+
+    def _retire_base(self, by: str) -> None:
+        """Quita la base del modelo: las familias vuelven a su ley y los
+        elementos pierden su vista. Libera ``K_b`` y ``F_int(u_b)`` (revisión
+        del diff del paso A, hallazgo 7): una base retirada no vuelve a
+        calcular nada (la virgen se instala de nuevo; la capturada da error), y
+        los resultados que la conservan no retienen la matriz."""
+        base, self._base = self._base, None
+        base.retired_by = by
+        base.K = base.F_int = None
+        for fam in self._families:
+            fam.remove_linearization()
         for elem in self.domain.elements.values():
-            if type(elem).compute_linearized_state is Element.compute_linearized_state:
-                continue
-            state = getattr(elem, "state", None)
-            if state is not None:
-                state.linearized = bool(state.linearized_trial)
+            if elem._linearization is not None:
+                elem._linearization = None
+        # Cambia F_int(U) sin cambiar U (ADR 0040, punto 4).
+        self.forget_converged_forces()
+
+    def install_virgin_base(self, source: str):
+        """Instala (o reutiliza, si sigue vigente) la base virgen en ``u = 0``
+        y la devuelve (ADR 0048 puntos 2, 3 y 5).
+
+        Cada punto cuya ley no es elástica lineal responde desde aquí con su
+        linealización en el estado virgen: las familias con la ley afín de su
+        material, ``σ = σ₀ + D₀·ε`` (:func:`~solidum.core.material.virgin_response`;
+        la deformación de un sólido en ``u = 0`` es nula), y los elementos del
+        camino por elemento con la respuesta de cada punto capturada en su
+        evaluación en ``u = 0`` con el estado confirmado (un cable pretensado
+        tiene deformación en ``u = 0``; consulta del teórico del 2026-12-14).
+        La misma pasada da ``K_b`` y ``F_int(0)``. Los elementos de cinemática
+        no lineal reciben una vista aunque su ley sea elástica: su cinemática
+        confirmada pasa a ser la linealizada (``Element.linearized_kinematics``).
+
+        Atómica (revisión del diff del paso A, hallazgo 3): la base se registra
+        antes de tocar familias o elementos, y cualquier fallo la retira entera.
+        """
+        from solidum.core.linearization import ElementLinearization, missing_point_records
+        from solidum.core.material import virgin_response
+        from solidum.math.solvers.linearization import LinearizationBase
+        self._ensure_topology()
+        if self.base_is_current(self._base) and self._base.virgin:
+            return self._base
+        self.begin_analysis(None, by=source)
+        base = LinearizationBase(np.zeros(self.ndof), virgin=True,
+                                 key=self.validity_key(), source=source,
+                                 topology_version=getattr(self.domain, "topology_version", None))
+        self._base = base
+        try:
+            for fam in self._families:
+                if fam.is_thermal or _law_is_linear_elastic(fam.material):
+                    continue
+                sigma0, D0 = virgin_response(fam.material)
+                n = fam.n_sigma
+                view = ElementLinearization(
+                    base.id, zero_base=True, capturing=False,
+                    constant=(np.zeros(n), np.array(sigma0, dtype=np.float64).reshape(n),
+                              np.array(D0, dtype=np.float64).reshape(n, n)))
+                fam.install_linearization(sigma0, D0, view)
+            elements = self._elements()
+            views = []
+            for pos in self._loose:
+                elem = elements[pos]
+                if _own_linearization(elem) or _needs_point_linearization(elem):
+                    elem._linearization = view = ElementLinearization(base.id, zero_base=True)
+                    views.append((elem, view))
+            K, F_int = self.assemble_non_linear_system(np.zeros(self.ndof), linearized=True)
+            for elem, view in views:
+                view.freeze()
+                missing = missing_point_records(elem, view)
+                if missing:
+                    raise RuntimeError(
+                        f"{type(elem).__name__}(id={elem.id}): su evaluación en u = 0 no pasó "
+                        f"por los puntos {missing}, cuya ley no es elástica lineal; sin su "
+                        f"respuesta en la base, responderían con la ley real (ADR 0048 punto "
+                        f"5). Cada evaluación del elemento debe dar una respuesta por punto.")
+            base.K, base.F_int = K, np.array(F_int, dtype=np.float64)
+        except BaseException:
+            if self._base is base:
+                self._retire_base("un error al instalar la base")
+            raise
+        self.forget_converged_forces()
+        return base
+
+    def capture_base(self, U, source: str):
+        """Base capturada en ``U`` con el estado confirmado e incremento nulo
+        (la rigidez del ADR 0031): ``K_b`` y ``F_int(U)`` con la cinemática
+        completa. Sobre una etapa no lineal el paso A no instala la
+        linealización de cada punto (la salida de la perturbación llega en el
+        paso C): los ganchos siguen dando la ley real. Reutiliza la instalada si
+        es una captura vigente en los mismos desplazamientos (varias
+        perturbaciones sobre la misma etapa)."""
+        from solidum.math.solvers.linearization import LinearizationBase
+        U = np.asarray(U, dtype=np.float64).reshape(-1)
+        current = self._base
+        if (self.base_is_current(current) and not current.virgin
+                and np.array_equal(current.U, U)):
+            return current
+        self.begin_analysis(None, by=source)
+        base = LinearizationBase(U, virgin=False, key=self.validity_key(), source=source,
+                                 topology_version=getattr(self.domain, "topology_version", None))
+        self._base = base
+        try:
+            K, F_int = self.assemble_non_linear_system(U)
+        except BaseException:
+            self._retire_base("un error al capturar la base")
+            raise
+        base.K, base.F_int = K, np.array(F_int, dtype=np.float64)
+        return base
+
+    def commit_output_stresses(self) -> None:
+        """Commit de salida del estático lineal (ADR 0048 punto 7): los
+        esfuerzos de prueba —la evaluación en ``U`` del modelo linealizado— pasan
+        al registro de esfuerzos confirmados; las variables internas no
+        cambian, ni la época de las bases, ni ``domain.committed_history``.
+        Así ``elem.stresses`` y las salidas que leen el estado confirmado ven
+        ``σ_lin``."""
+        self._ensure_topology()
+        for fam in self._families:
+            fam.state.commit_stresses()
+        elements = self._elements()
+        for pos in self._loose:
+            state = getattr(elements[pos], "state", None)
+            commit = getattr(state, "commit_stresses", None)
+            if commit is not None:
+                commit()
+        self._converged_forces, self._last_evaluation = self._last_evaluation, None
 
     def _commit_states(self) -> None:
         self.domain.committed_history = True
@@ -1200,8 +1386,7 @@ class Assembler:
             mat.set_pseudo_time_ratio(ratio)
         for fam in self._families:
             if id(fam.material) in ids:
-                np.copyto(fam.mat_params, np.asarray(
-                    fam.material.batch_params(), dtype=np.float64).reshape(-1))
+                fam.refresh_material_params()
 
     def apply_point_load(self, node_id: int, dof_name: str, value: float):
         node = self.domain.get_node(node_id)

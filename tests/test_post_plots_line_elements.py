@@ -230,7 +230,7 @@ class TestArchivoDeCargas:
                 solver: {type: NonlinearSolver, num_steps: 1}
               - name: vibra
                 loads: {}
-                solver: {type: NewmarkSolver, dt: 1.0e-3, t_end: 2.0e-3}""")
+                solver: {type: NewtonNewmarkSolver, dt: 1.0e-3, t_end: 2.0e-3}""")
         # Sin diagramas (no se escriben con una etapa en el tiempo) y con masa.
         text = PORTAL.format(loads="", solver=stages, plots=MESH).replace(
             "results: {diagrams: true}", "results: {frequency: all_steps}").replace(

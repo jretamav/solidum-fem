@@ -32,8 +32,8 @@ from solidum.math.solvers.stages import make_stage
 def _tangent_and_force(elem, u_e: np.ndarray, linearized: bool = False):
     """``(K_e, f_e)`` del elemento en ``u_e`` sin dejar huella en su estado
     trial: es la evaluación de un estado ya comprometido, no un iterado. Con
-    ``linearized`` (la etapa base fue un análisis lineal), la linealización
-    en ``u = 0`` del elemento (spec Quad4TL Q4)."""
+    ``linearized`` (la base es la del estado virgen en ``u = 0``), la
+    linealización del elemento (spec Quad4TL Q4; ADR 0048)."""
     evaluate = elem.linearized_response if linearized else elem.compute_element_state
     state = getattr(elem, "state", None)
     if state is not None and hasattr(state, "snapshot_trial"):
@@ -45,19 +45,17 @@ def _tangent_and_force(elem, u_e: np.ndarray, linearized: bool = False):
     return evaluate(u_e)
 
 
-def _base_is_linearized(domain) -> bool:
-    """La etapa base fue un análisis lineal: sus elementos de cinemática no
-    lineal guardan el estado de su linealización en ``u = 0``. La perturbación
-    sigue con la misma cinemática, así que lineal(F₁) + perturbación(F₂) es
-    lineal(F₁ + F₂)."""
-    large = [el for el in domain.elements.values()
-             if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and getattr(el, "state", None)]
-    return bool(large) and all(el.state.linearized for el in large)
-
-
 def linear_perturbation(domain, assembler, solver, F_applied, previous):
     """``SolveResult`` de la perturbación lineal de ``F_applied`` sobre el
-    estado de ``previous`` (ver el docstring del módulo)."""
+    estado de ``previous`` (ver el docstring del módulo).
+
+    La rigidez y la fuerza interna del estado de la etapa salen de la base de
+    linealización (regla de la base única, ADR 0048 punto 1): sobre un
+    estático lineal, su misma base (``K_b`` en ``u = 0``, así que lineal(F₁) +
+    perturbación(F₂) es lineal(F₁ + F₂)); sobre una etapa no lineal, la
+    captura en sus desplazamientos con el estado confirmado. En incrementos,
+    ``K_b·ΔU = ΔF``, como antes (ADR 0048 punto 9)."""
+    from solidum.math.solvers.linearization import start_analysis
     from solidum.results import build_solve_result
 
     name = type(solver).__name__
@@ -66,9 +64,11 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     ensure_no_unilateral_interfaces(domain, name, "static")
     stage = make_stage(assembler, previous.U, previous.F_applied, name)
     u_b = stage.U0
-    linearized = _base_is_linearized(domain)
-    K_t, F_int_b = (assembler.assemble_non_linear_system(u_b, linearized=True) if linearized
-                    else assembler.assemble_non_linear_system(u_b))
+    base = start_analysis(solver, assembler, previous, kind="static")
+    linearized = base.virgin
+    K_t = base.K
+    # F_int en el estado de la etapa, del modelo linealizado (exacta).
+    F_int_b = base.internal_forces_at(u_b)
     dF = np.asarray(F_applied, dtype=float).reshape(-1)
 
     # Δg: los valores impuestos del modelo menos los del estado base.
@@ -93,7 +93,12 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     # Fuerzas lineales: las del estado base más K_t·ΔU. Las fuerzas internas,
     # la linealización de las del análisis no lineal: proyección con los ejes
     # de u_b más el giro de esos ejes sobre las fuerzas netas del estado base
-    # (spec Frame2DEulerCorot §11, decisión del usuario del 2026-11-28).
+    # (spec Frame2DEulerCorot §11, decisión del usuario del 2026-11-28). Sobre
+    # la base en u = 0 de un estático lineal la cinemática es la linealizada y
+    # los ejes no giran (spec Quad4TL Q4): sin ese término, para que
+    # lineal(F₁) + perturbación(F₂) sea lineal(F₁ + F₂) también en las fuerzas
+    # internas (verificación del teórico del 2026-12-14, hallazgo 1: V de un
+    # marco corrotacional 2339 N frente a 2000 N, *medido*).
     F_int_lin = F_int_b + K_t @ dU
     base_eq = getattr(previous, "equivalent_loads", None) or {}
     element_forces = {}
@@ -105,7 +110,8 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         ef = elem.internal_forces_from_nodal(f_e + K_e @ dU[idx], u_b, eq_loads.get(elem_id))
         if ef is None:
             continue
-        rate = elem.internal_forces_axes_rate(f_e, u_b, dU, base_eq.get(elem_id))
+        rate = None if linearized else elem.internal_forces_axes_rate(
+            f_e, u_b, dU, base_eq.get(elem_id))
         if rate:
             ef = dataclasses.replace(ef, components={
                 c: v + rate[c] if c in rate else v for c, v in ef.components.items()})
@@ -115,7 +121,7 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         domain, assembler, U, F_total,
         F_constant=F_constant, equivalent_loads=eq_loads,
         F_int=F_int_lin, element_forces=element_forces, perturbation=True,
-        perturbation_base=previous, condition_estimate=None,
+        perturbation_base=previous, condition_estimate=None, linearization=base,
     )
 
 

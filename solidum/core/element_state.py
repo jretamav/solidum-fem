@@ -6,11 +6,10 @@ class ElementState:
     Gestiona las variables históricas y de estado interno en los puntos de integración
     de un elemento finito, resolviendo violaciones al SRP.
     """
-    # Valores de clase para los estados que no pasan por ``__init__`` (las
+    # Valor de clase para los estados que no pasan por ``__init__`` (las
     # vistas por lotes, ``BatchedElementState``, de familias de pequeñas
     # deformaciones, cuya evaluación es su linealización). Una familia de otra
     # formulación guardará la bandera en su ``FamilyState`` (ADR 0046, paso 2).
-    linearized = False
     linearized_trial = False
 
     def __init__(self, num_ip: int, init_stress=None):
@@ -21,11 +20,11 @@ class ElementState:
         self.stresses = [np.copy(init_stress) if init_stress is not None else None for _ in range(num_ip)]
         self.stresses_trial = [np.copy(init_stress) if init_stress is not None else None for _ in range(num_ip)]
 
-        # Los esfuerzos guardados vienen de la linealización del elemento en
-        # u = 0 (análisis lineal de un elemento de cinemática no lineal; spec
-        # Quad4TL Q4, ADR 0046 punto 10): la salida no les aplica la
-        # cinemática no lineal. Lo escribe el elemento al evaluarse.
-        self.linearized = False
+        # Con qué cinemática se calcularon los esfuerzos de prueba (análisis
+        # lineal de un elemento de cinemática no lineal; spec Quad4TL Q4, ADR
+        # 0046 punto 10): lo anota el elemento al evaluarse. La de los
+        # confirmados no se guarda: se deriva de la base instalada
+        # (``Element.linearized_kinematics``, ADR 0048 punto 7).
         self.linearized_trial = False
 
     def commit(self):
@@ -35,8 +34,13 @@ class ElementState:
         completamente independientes, evitando corrupción por modificaciones in-place.
         """
         self.vars = copy.deepcopy(self.vars_trial)
+        self.commit_stresses()
+
+    def commit_stresses(self):
+        """Confirma sólo los esfuerzos de prueba, no las variables internas:
+        el commit de salida de un estático lineal, que escribe ``σ_lin`` en el
+        registro de esfuerzos confirmados (ADR 0048 punto 7)."""
         self.stresses = [np.copy(s) if s is not None else None for s in self.stresses_trial]
-        self.linearized = self.linearized_trial
 
     # ------------------------------------------------------------------
     # Aislamiento del trial: evaluaciones que no deben dejar huella

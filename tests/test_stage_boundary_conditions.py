@@ -496,9 +496,11 @@ def test_fuerzas_de_marco_con_carga_distribuida_y_etapa_en_el_tiempo_es_un_error
         "  - name: punta\n    loads:\n      point_loads_by_node:\n        - {node_id: 5, uy: -2000.0}\n"
         "    solver: {type: NonlinearSolver, num_steps: 2, adaptive: false}\n",
         "  - name: vibra\n    loads:\n      point_loads_by_node:\n        - {node_id: 5, uy: -2000.0}\n"
-        "    solver: {type: NewmarkSolver, t_end: 0.01, dt: 0.001}\n").replace(
+        "    solver: {type: NewtonNewmarkSolver, t_end: 0.01, dt: 0.001}\n").replace(
         "      - {name: W, energy: external_work}\n      - {name: E, energy: elastic}\n", "")
-    assert "NewmarkSolver" in texto and "energy" not in texto
+    # Tras la etapa no lineal, un integrador no lineal (el lineal es error
+    # hasta el paso B del ADR 0048).
+    assert "NewtonNewmarkSolver" in texto and "energy" not in texto
     with pytest.raises(ValueError) as exc:
         solidum.run_yaml(_write(tmp_path, texto, "voladizo.yaml"), write_output=True)
     assert "si ninguna es en el tiempo" in str(exc.value)

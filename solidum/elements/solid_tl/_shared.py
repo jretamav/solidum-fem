@@ -324,7 +324,7 @@ class TotalLagrangianSolid:
         st = self.state
         S = st.stresses_trial if trial else st.stresses
         vars_ = st.vars_trial if trial else st.vars
-        linearized = st.linearized_trial if trial else st.linearized
+        linearized = st.linearized_trial if trial else self.linearized_kinematics
         return np.array([np.asarray(s, dtype=np.float64) for s in S]), vars_, linearized
 
     def point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
@@ -362,7 +362,7 @@ class TotalLagrangianSolid:
         ``green_lagrange_strain``. Las posiciones ``points_global`` son las de
         la referencia (el punto material). Con el estado de un análisis lineal,
         los valores del padre."""
-        linearized = self.state.linearized
+        linearized = self.linearized_kinematics
         F, E, _, _ = self._point_kinematics(U_global, linearized)
         n_g = E.shape[0]
         S = np.empty_like(E)

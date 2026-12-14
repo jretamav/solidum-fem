@@ -25,3 +25,20 @@ def linear_material_kernel(strain, S_old, S_new, params, C, sigma, C_out, flag):
             s += C[a, b] * strain[b]
         sigma[a] = s
     return C
+
+
+@njit(cache=True)
+def affine_material_kernel(strain, S_old, S_new, params, C, sigma, C_out, flag):
+    """Linealización de cualquier material en la base virgen de un análisis
+    de rigidez fija (ADR 0048 punto 5): ``σ = σ₀ + D₀·ε`` con ``params = σ₀`` y
+    ``C = D₀`` (la deformación de la base es nula), tangente ``D₀`` y las
+    variables de prueba iguales a las confirmadas (no evolucionan)."""
+    n = strain.shape[0]
+    for a in range(n):
+        s = params[a]
+        for b in range(n):
+            s += C[a, b] * strain[b]
+        sigma[a] = s
+    for k in range(S_old.shape[0]):
+        S_new[k] = S_old[k]
+    return C

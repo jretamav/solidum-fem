@@ -83,6 +83,11 @@ class InterfaceMaterial(ABC):
         ``g_0 + Δu_n``. Una ley que no lo declara (cohesivas, adherencia)
         sólo se admite con ``g_0 = 0``, y el elemento lo comprueba al
         construirse. Default ``False``.
+    IS_LINEAR_ELASTIC : ClassVar[bool]
+        Siempre ``False`` (ADR 0048 punto 4): toda ley de interfaz cuenta como
+        no lineal en los análisis de rigidez fija, que la sustituyen por su
+        linealización en el estado base y la tienen en cuenta en el aviso de
+        la carga del estático lineal (Q16 (e1)).
     STATE_SCHEMA : ClassVar[dict | None]
         Variables internas ``{nombre: forma}``: ``()`` escalar (la historia
         de la salida la registra), ``(None,)`` vector cuyo tamaño depende de
@@ -108,6 +113,7 @@ class InterfaceMaterial(ABC):
     IS_SYMMETRIC: ClassVar[bool] = True
     SECANT_UNLOADING: ClassVar[bool] = False
     IS_UNILATERAL: ClassVar[bool] = False
+    IS_LINEAR_ELASTIC: ClassVar[bool] = False
     ACCEPTS_INITIAL_GAP: ClassVar[bool] = False
     STATE_SCHEMA: ClassVar[dict | None] = None
     STATE_CODES: ClassVar[tuple[str, ...]] = ()

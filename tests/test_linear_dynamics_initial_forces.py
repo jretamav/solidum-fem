@@ -19,7 +19,6 @@ from solidum.elements.truss import Truss2D
 from solidum.materials.cable_1d import CableMaterial1D
 from solidum.materials.elastic import Elastic1D
 from solidum.math.assembly import Assembler
-from solidum.math.solvers._shared import initial_internal_forces
 from solidum.math.solvers.central_difference import CentralDifferenceSolver
 from solidum.math.solvers.linear import LinearSolver
 from solidum.math.solvers.newmark import HHTSolver, NewmarkSolver
@@ -188,13 +187,14 @@ def test_continuar_el_estatico_lineal_no_mueve_nada_ni_avisa(nombre):
 
 def test_sin_esfuerzos_iniciales_no_hay_fuerzas_iniciales():
     """Un modelo sin esfuerzos iniciales no cambia: ``F_int(0)`` es nula y la
-    función devuelve ``None`` (los integradores resuelven lo de siempre)."""
+    base de linealización la da como ``None`` (los integradores resuelven lo de
+    siempre; ADR 0048)."""
     dom = Domain()
     n = [dom.add_node(1, [0.0, 0.0]), dom.add_node(2, [1.0, 0.0])]
     dom.add_element(Truss2D(1, n, Elastic1D(E=E), A=A))
     n[0].fix_dof("ux", 0.0)
     n[0].fix_dof("uy", 0.0)
     dom.generate_equation_numbers()
-    assert initial_internal_forces(Assembler(dom)) is None
+    assert Assembler(dom).install_virgin_base("prueba").initial_forces is None
     dom_v, _ = _cables_en_v()
-    assert initial_internal_forces(Assembler(dom_v)) is not None
+    assert Assembler(dom_v).install_virgin_base("prueba").initial_forces is not None

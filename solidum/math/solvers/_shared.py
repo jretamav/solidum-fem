@@ -86,6 +86,10 @@ class TransientTerminationMixin:
     _continues_static: bool = False
     _continuing: bool = False
     _carried_uddot = None
+    _continued = None
+    #: Base de linealización del último ``solve`` de un integrador lineal
+    #: (ADR 0048); ``None`` en uno no lineal.
+    linearization = None
 
     @property
     def _is_thermal(self) -> bool:
@@ -159,6 +163,9 @@ class TransientTerminationMixin:
         self.constant_load = constant
         self._continues_static = static
         self._continuing = True
+        # El análisis que continúa: un integrador lineal toma de él su base de
+        # linealización (regla de la base única, ADR 0048 punto 1).
+        self._continued = previous
         if not getattr(previous, "converged", True):
             _log.warning(
                 f"{name}: continúa un análisis que no terminó "
@@ -235,20 +242,32 @@ def reject_perturbation(previous, where: str) -> None:
 
 class LinearizedStateMixin:
     """Análisis lineal alrededor del estado de una etapa (ADR 0031, decisión
-    del usuario del 2026-11-09).
+    del usuario del 2026-11-09; regla de la base única del ADR 0048).
 
     Modal, armónico y espectral (``ModalSolver``, ``HarmonicSolver``,
-    ``ResponseSpectrumSolver``) son perturbaciones lineales. Sin etapa usan la
-    rigidez elástica ``K(0)``. Con :meth:`continue_from` usan la **rigidez
-    tangente del estado** que dejó la etapa: la que dan los elementos en sus
-    desplazamientos con su estado interno y sin incremento adicional, que
-    incluye la rigidez geométrica de los elementos corrotacionales (P-Δ), la
-    de descarga de la plasticidad (elástica, como la perturbación lineal de
-    Abaqus) y la dañada del daño o del concreto agrietado. El estado interno
-    lo guarda el ensamblador: use el mismo de la etapa. No cambia el estado.
+    ``ResponseSpectrumSolver``) son perturbaciones lineales: usan la rigidez
+    ``K_b`` de su base de linealización
+    (:func:`~solidum.math.solvers.linearization.resolve_linearization_base`).
+    Sin etapa, la del estado virgen en ``u = 0`` (si el modelo ya tiene
+    historia confirmada, error: Q16 (c)). Con :meth:`continue_from` de un
+    análisis no lineal, la **rigidez tangente del estado** que dejó la etapa:
+    la que dan los elementos en sus desplazamientos con su estado interno y
+    sin incremento adicional, que incluye la rigidez geométrica de los
+    elementos corrotacionales (P-Δ), la de descarga de la plasticidad
+    (elástica, como la perturbación lineal de Abaqus) y la dañada del daño o
+    del concreto agrietado. De un análisis de rigidez fija (estático lineal,
+    integrador lineal), su misma base (Q16 (e)), con un aviso si la carga de
+    aquel estático lineal podría haber cambiado la rigidez (Q16 (e1)). El
+    estado interno lo guarda el ensamblador: use el mismo de la etapa. No
+    cambia el estado.
     """
 
-    _base_U = None
+    _previous = None
+    # Base ya resuelta por el análisis que contiene a éste (el modal interno
+    # del espectral): la usa sin volver a resolverla.
+    _given_base = None
+    #: Base de linealización del último análisis (ADR 0048).
+    linearization = None
 
     def continue_from(self, previous) -> None:
         """Hace que el análisis linealice alrededor del estado final de
@@ -270,20 +289,22 @@ class LinearizedStateMixin:
             raise ValueError(
                 f"{type(self).__name__}.continue_from: el estado tiene {U.size} grados "
                 f"de libertad y el modelo {self.assembler.ndof}; ¿otro modelo?")
-        self._base_U = U.copy()
+        self._previous = previous
 
     def _state_stiffness(self):
-        """``K(0)`` sin etapa; la tangente del estado de la etapa con ella.
+        """``K_b`` de la base de linealización del análisis (ver la clase).
         Una ley de interfaz unilateral (contacto) es error: su rigidez depende
         de si la interfaz está abierta o cerrada (ADR 0043)."""
+        from solidum.math.solvers.linearization import start_analysis
         from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
         ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__)
-        if self._base_U is None:
-            self.assembler.assemble_system()
-            return self.assembler.K_global
-        K_t, _ = self.assembler.assemble_non_linear_system(self._base_U)
-        _log.info("  Rigidez tangente del estado de la etapa anterior (ADR 0031).")
-        return K_t
+        base = self._given_base
+        if not self.assembler.base_is_current(base):
+            base = start_analysis(self, self.assembler, self._previous)
+        self.linearization = base
+        if not base.virgin:
+            _log.info("  Rigidez tangente del estado de la etapa anterior (ADR 0031).")
+        return base.K
 
 
 def external_load(F_func, t: float, ndof: int):
@@ -299,29 +320,11 @@ def external_load(F_func, t: float, ndof: int):
 def fixed_stiffness(solver) -> bool:
     """¿Usa ``solver`` una rigidez fija (``FIXED_STIFFNESS``, leído en la
     instancia, que puede decidirlo con una propiedad)? Entonces el análisis es
-    la linealización en ``u = 0`` (spec ``Quad4TL`` Q4 y Q13). Sin la
-    declaración, no: la exige el barrido de solvers del programa principal.
-    (El monitor de estabilidad y el texto de los análisis no lineales
-    alternativos la leen aparte, con otros fines.)"""
+    la linealización completa del modelo en su base (spec ``Quad4TL`` Q4, Q13
+    y Q16; ADR 0048). Sin la declaración, no: la exige el barrido de solvers
+    del programa principal. (El monitor de estabilidad y el texto de los
+    análisis no lineales alternativos la leen aparte, con otros fines.)"""
     return getattr(solver, "FIXED_STIFFNESS", False) is True
-
-
-def initial_internal_forces(assembler) -> np.ndarray | None:
-    """Fuerzas internas de la linealización en ``u = 0``, ``F_int(0)``
-    (globales), o ``None`` si son nulas: los esfuerzos iniciales de los
-    elementos, como la pretensión de un cable. Los análisis de rigidez fija
-    (:func:`fixed_stiffness`) son la linealización completa en ``u = 0``, con
-    la fuerza interna ``F_int(0) + K₀·u``: el estático lineal resuelve
-    ``K₀·U = F − F_int(0)`` (spec ``Quad4TL`` Q12) y los integradores lineales
-    en el tiempo ``M·ü + C·u̇ + K₀·u = F − F_int(0)`` (Q15). Con el estado
-    inicial virgen y sin esfuerzos iniciales es ``None`` y nada cambia. Se
-    evalúa con el estado confirmado: tras una etapa no lineal con un material
-    con historia (plasticidad) no es cero aunque no haya pretensión (abierto,
-    spec ``Quad4TL`` Q16). Deja el estado de prueba de los elementos en
-    ``u = 0``."""
-    F_int0 = assembler.assemble_non_linear_system(
-        np.zeros(assembler.domain.total_dofs), linearized=True)[1]
-    return F_int0 if np.any(F_int0) else None
 
 
 def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float,
@@ -331,15 +334,14 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
     Con ``M`` y ``C`` globales registra además las reacciones de los apoyos
     en cada paso guardado, ``R = F_int + M·ü + C·u̇ − F`` y su parte ``C·u̇``
     (decisión del usuario del 2026-11-09). ``K`` es la rigidez de un
-    integrador lineal y ``F_int0`` sus fuerzas internas en ``u = 0``
-    (:func:`initial_internal_forces`): ``F_int = F_int0 + K·u``; uno no
-    lineal pasa ``F_int`` a :meth:`TransientTrace.store`.
+    integrador lineal y ``F_int0`` sus fuerzas internas en ``u = 0`` (la
+    constante de su base de linealización, ADR 0048): ``F_int = F_int0 +
+    K·u``; uno no lineal pasa ``F_int`` a :meth:`TransientTrace.store`.
 
-    En un integrador de rigidez fija (:func:`fixed_stiffness`), el instante 0
-    confirma la cinemática linealizada de los elementos
-    (:meth:`Assembler.commit_linearized_kinematics`): un solo sitio para todo
-    integrador lineal, también el N+1 (revisión del arquitecto del
-    2026-11-30, M1)."""
+    El resultado lleva la base de linealización de un integrador de rigidez
+    fija (``solver.linearization``; ``None`` en uno no lineal): la base sigue
+    instalada al terminar, y lo que reevalúa los elementos después (la salida,
+    ``internal_forces_history``) ve el modelo linealizado."""
     from solidum.results import TransientResult
 
     def build(h, t, n_steps, termination, forces, reactions):
@@ -352,14 +354,15 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
             termination=termination, element_forces_history=forces,
             F_constant=getattr(solver, "constant_load", None),
             reaction_labels=labels, R_history=R, R_damping_history=R_damp,
+            linearization=getattr(solver, "linearization", None) if fixed_stiffness(solver)
+            else None,
         )
 
     return TransientTrace(solver, t_history=t_history, n_rows=ndof,
                           fields=("u", "udot", "uddot"), build=build,
                           record_forces=solver.record_internal_forces,
                           dynamics=None if M is None else (M, C, K),
-                          initial_forces=F_int0,
-                          linearized=fixed_stiffness(solver))
+                          initial_forces=F_int0)
 
 
 class TransientTrace:
@@ -373,17 +376,14 @@ class TransientTrace:
     ``build(histories, t, n_steps, termination, forces, reactions)`` crea el
     resultado. Con ``dynamics = (M, C, K)`` registra las reacciones de los
     apoyos de cada paso guardado (ver :func:`mechanical_trace`), con la
-    fuerza interna ``initial_forces + K·u`` si el paso no la da. Con
-    ``linearized`` (un integrador de rigidez fija), el instante 0 confirma la
-    cinemática linealizada de los elementos.
+    fuerza interna ``initial_forces + K·u`` si el paso no la da.
     """
 
     def __init__(self, solver, *, t_history, n_rows: int, fields: tuple[str, ...],
                  build, record_forces: bool = False, store_columns=None,
-                 dynamics=None, linearized: bool = False, initial_forces=None):
+                 dynamics=None, initial_forces=None):
         self.solver = solver
         self.initial_forces = initial_forces
-        self.linearized = bool(linearized)
         self.t = np.asarray(t_history, dtype=float)
         self.fields = fields
         self.histories = {f: np.zeros((n_rows, self.t.size)) for f in fields}
@@ -408,11 +408,7 @@ class TransientTrace:
 
     def converged(self, step: int, t: float, U: np.ndarray) -> None:
         """Marca el paso ``step`` (instante ``t``) como convergido y avisa al
-        ``step_callback`` del solver, si lo tiene (no en el estado inicial).
-        En el estado inicial de un integrador de rigidez fija, confirma la
-        cinemática linealizada de los elementos: sus pasos no los evalúan."""
-        if step == 0 and self.linearized:
-            self.solver.assembler.commit_linearized_kinematics(U)
+        ``step_callback`` del solver, si lo tiene (no en el estado inicial)."""
         self.step = int(step)
         self.solver.steps_done = int(step)
         self.solver.t_final = float(t)

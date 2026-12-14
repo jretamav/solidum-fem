@@ -542,7 +542,9 @@ class CrackTracking:
             else:
                 for row in rows:
                     p = idx[row]
-                    stress[row] = els[p].material.compute_state(strain[row], els[p].state.vars[0])[0]
+                    # Consulta auxiliar al punto por la sonda pública del
+                    # elemento (ADR 0048, pendiente (v)).
+                    stress[row] = els[p].material_probe(0, strain[row])[0]
         sxx, syy, sxy = stress[:, 0], stress[:, 1], stress[:, 2]
         sigma_I[idx] = 0.5 * (sxx + syy) + np.hypot(0.5 * (sxx - syy), sxy)
         theta_p = 0.5 * np.arctan2(2.0 * sxy, sxx - syy)

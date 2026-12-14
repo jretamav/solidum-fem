@@ -308,7 +308,9 @@ def test_partir_en_etapas_no_cambia_la_salida(tmp_path):
     con daño, en una corrida o en dos etapas (0→8 y 8→24 ms, la misma carga):
     mismos desplazamientos, daño y esfuerzo en cada instante (revisión del
     arquitecto del 2026-11-30, A1: confirmar el estado en el instante inicial
-    de la segunda etapa los cambiaba hasta un 70 %)."""
+    de la segunda etapa los cambiaba hasta un 70 %). Desde Q16 (ADR 0048) el
+    material responde con su linealización en el estado virgen: sin daño, con
+    esfuerzos por encima del umbral."""
     base = SOLID.replace("type: Elastic2D, E: 2.0e8, nu: 0.3, hypothesis: plane_strain, "
                          "density: 2.0", DAMAGE)
     load = "{tractions_by_group: {xmax: {t: [3.0e3, -5.0e3]}}}"
@@ -334,8 +336,7 @@ def test_partir_en_etapas_no_cambia_la_salida(tmp_path):
         for field in ("Internal_State", "Sigma_XX"):
             np.testing.assert_array_equal(_cells(f2 / f"m_{n:04d}.vtu", field),
                                           _cells(f1 / f"m_{n:04d}.vtu", field), err_msg=(n, field))
-    assert np.max(_cells(f1 / "m_0016.vtu", "Internal_State")) < np.max(
-        _cells(f1 / "m_0008.vtu", "Internal_State"))     # la deformación bajó: el caso discrimina
+    _sin_dano_por_encima_del_umbral(f1)
 
 
 def test_el_archivo_final_es_el_ultimo_instante_aunque_siga_una_etapa_modal(tmp_path):
@@ -365,8 +366,8 @@ def test_la_salida_no_depende_de_cada_cuanto_se_escribe(tmp_path):
     """La salida evalúa los elementos en cada instante escrito sin confirmar
     su estado: con un material de daño, el último instante escrito en cada
     paso o cada 8 pasos da el mismo daño y el mismo esfuerzo. La respuesta
-    dura un periodo (T ≈ 0.025 s): la deformación sube y vuelve a bajar, y
-    confirmar en cada instante escrito dejaría el daño de su máximo."""
+    dura un periodo (T ≈ 0.025 s): la deformación sube y vuelve a bajar.
+    Desde Q16 (ADR 0048), sin daño en ningún instante."""
     base = SOLID.replace(
         "type: Elastic2D, E: 2.0e8, nu: 0.3, hypothesis: plane_strain, density: 2.0",
         DAMAGE).replace("t: [3.0e5, -5.0e5]", "t: [3.0e3, -5.0e3]")
@@ -383,12 +384,18 @@ def test_la_salida_no_depende_de_cada_cuanto_se_escribe(tmp_path):
         solidum.load_yaml(folder / "m.yaml").solve(write_output=True)
         out[freq] = folder
     f1, f8 = out.values()
-    # Paso 8: daño activo sin saturar; paso 16: la deformación bajó y la
-    # evaluación desde el estado inicial no daña; paso 24: vuelve a dañar.
-    assert 0.0 < np.max(_cells(f1 / "m_0008.vtu", "Internal_State")) < 0.99
     for n in (16, 24):
         a, b = f1 / f"m_{n:04d}.vtu", f8 / f"m_{n:04d}.vtu"
         np.testing.assert_array_equal(_cells(b, "Internal_State"), _cells(a, "Internal_State"))
         np.testing.assert_array_equal(_cells(b, "Sigma_XX"), _cells(a, "Sigma_XX"))
-    assert np.max(_cells(f1 / "m_0016.vtu", "Internal_State")) < np.max(
-        _cells(f1 / "m_0008.vtu", "Internal_State"))
+    _sin_dano_por_encima_del_umbral(f1)
+
+
+def _sin_dano_por_encima_del_umbral(folder):
+    """Q16 (decisión del usuario del 2026-12-08, ADR 0048): el integrador
+    lineal es la linealización del material en el estado virgen, así que no
+    hay daño en ningún instante aunque el esfuerzo pase el umbral E·κ₀ = 1e5
+    (el caso discrimina: con el material evaluado, el paso 8 dañaba)."""
+    for n in (8, 16, 24):
+        assert not np.any(_cells(folder / f"m_{n:04d}.vtu", "Internal_State")), n
+    assert np.max(np.abs(_cells(folder / "m_0008.vtu", "Sigma_XX"))) > 2.0e8 * 5.0e-4

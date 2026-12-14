@@ -90,7 +90,10 @@ class TestColumnaComprimida(_Quiet):
 
     def test_modal(self):
         dom, top, asm, r = axial_stage(0.5 * P_CR)
-        elastic = solidum.run_modal(dom, assembler=asm, n_modes=1)
+        # Sin etapa, el modelo virgen: sobre el de la etapa, sin previous=, es
+        # error (Q16 (c), ADR 0048).
+        virgin, _ = column()
+        elastic = solidum.run_modal(virgin, n_modes=1)
         staged = solidum.run_modal(dom, assembler=asm, n_modes=1, previous=r)
         w_exact = math.sqrt(k_lateral(0.5 * P_CR) / M_TIP)
         self.assertAlmostEqual(elastic.frequencies_rad[0] / math.sqrt(3 * E * I_S / L ** 3 / M_TIP),

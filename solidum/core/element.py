@@ -286,10 +286,15 @@ class Element(ABC):
     ``compute_traction``, ``response_*`` o a ``stored_energy`` de otro objeto,
     o tomarlos con ``getattr``, no pasa.
 
+    Con una linealización instalada (:attr:`linearization`, ADR 0048 punto 3),
+    los ganchos responden con la linealización de cada punto en el estado
+    base y las variables confirmadas (:mod:`solidum.core.linearization`).
+
     Fuera de los ganchos quedan, por ahora, las consultas de salida de la
     componente fuera del plano (``out_of_plane_stress``,
-    ``out_of_plane_strain``); con una linealización instalada, qué reciben se
-    decide en el paso A del ADR 0048.
+    ``out_of_plane_strain``): con la base virgen reciben la linealización
+    exacta en todo el registro (consulta del teórico del 2026-12-14); con una
+    base no virgen, dos materiales necesitan un gancho (ADR 0048 punto 4).
 
     material_response(g, strain) → (σ, D, q de prueba)
         Punto material σ–ε: sólidos, barras, cables y marcos con material.
@@ -387,6 +392,11 @@ class Element(ABC):
     # se lee con :attr:`domain`. No se copia ni se serializa (``__getstate__``):
     # ``Domain.__setstate__`` vuelve a enlazar sus elementos.
     _domain_ref = None
+    # Vista sobre la linealización instalada por un análisis de rigidez fija
+    # (ADR 0048 punto 3; :attr:`linearization`). La ponen y la quitan sólo
+    # ``Assembler.install_virgin_base`` y la retirada de la base. No se copia ni
+    # se serializa (``__getstate__``): un dominio copiado no tiene base.
+    _linearization = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -416,6 +426,7 @@ class Element(ABC):
     def __getstate__(self):
         state = self.__dict__.copy()
         state.pop("_domain_ref", None)
+        state.pop("_linearization", None)
         return state
 
     def __init__(self, element_id: int, nodes: List[Node],
@@ -697,8 +708,12 @@ class Element(ABC):
         hasta ahora. Una llamada por punto y por evaluación: cualquier otra
         consulta al material del punto va por :meth:`material_probe`. Sin una
         linealización instalada, es la respuesta del material
-        (``compute_state``).
+        (``compute_state``); con ella, la linealización del punto en el estado
+        base, ``σ_b + D_b·(ε − ε_b)`` con las variables ``q_b`` (ADR 0048).
         """
+        lin = self._linearization
+        if lin is not None:
+            return lin.material_response(self, g, strain, record=True)
         return self.material.compute_state(strain, self.state.vars[g])
 
     def section_response(self, g: int, e):
@@ -706,20 +721,33 @@ class Element(ABC):
         para las deformaciones generalizadas ``e``, desde el estado confirmado
         del punto: el método de la sección que nombra ``SECTION_RESPONSE``
         (``response_2d`` o ``response_3d``). Una llamada por punto y por
-        evaluación; las demás consultas, por :meth:`section_probe`."""
+        evaluación; las demás consultas, por :meth:`section_probe`. Con una
+        linealización instalada, ``s_b + k_b·(e − e_b)`` (ADR 0048)."""
+        lin = self._linearization
+        if lin is not None:
+            return lin.section_response(self, g, e, self._section_method(), record=True)
         return self._section_law(g, e)
 
     def interface_response(self, g: int, jump):
         """``(t, T, q de prueba)`` de la ley de interfaz del elemento en su
         punto ``g`` para el salto local ``jump``, desde el estado confirmado
-        del punto (``compute_traction`` de la ley)."""
+        del punto (``compute_traction`` de la ley). Con una linealización
+        instalada, ``t_b + T_b·(δ − δ_b)`` (ADR 0048)."""
+        lin = self._linearization
+        if lin is not None:
+            return lin.interface_response(self, g, jump)
         return self.material.compute_traction(jump, self.state.vars[g])
 
     def interface_energy(self, g: int, jump, trial: bool = False) -> float:
         """Energía almacenada por unidad de área ``ψ`` de la ley de interfaz en
         el punto ``g`` para el salto ``jump``, con el estado confirmado del
         punto o, con ``trial``, el de prueba: el que devolvió la ley para ese
-        salto (``stored_energy`` de la ley; ADR 0043 §4)."""
+        salto (``stored_energy`` de la ley; ADR 0043 §4). Con una
+        linealización instalada, la del modelo linealizado,
+        ``ψ_b + t_b·Δδ + ½·Δδᵀ·T_b·Δδ`` (ADR 0048 punto 4)."""
+        lin = self._linearization
+        if lin is not None:
+            return lin.interface_energy(self, g, jump, trial)
         vars_ = self.state.vars_trial if trial else self.state.vars
         return self.material.stored_energy(jump, vars_[g])
 
@@ -733,7 +761,11 @@ class Element(ABC):
         respuesta del punto: cuando un análisis de rigidez fija registre la
         respuesta de cada punto en su estado base (ADR 0048 punto 5), estas
         consultas no la sustituyen, sea cual sea el orden de las llamadas.
+        Con una linealización instalada, la misma respuesta afín del punto.
         """
+        lin = self._linearization
+        if lin is not None:
+            return lin.material_response(self, g, strain, record=False)
         return self.material.compute_state(strain, self.state.vars[g])
 
     def section_probe(self, g: int, e):
@@ -743,16 +775,42 @@ class Element(ABC):
         fuerzas en ``v = 0`` de un marco corrotacional con sección). Llama a la
         sección directamente, no a :meth:`section_response`: así la consulta no
         cuenta nunca como la respuesta del punto."""
+        lin = self._linearization
+        if lin is not None:
+            return lin.section_response(self, g, e, self._section_method(), record=False)
         return self._section_law(g, e)
 
-    def _section_law(self, g: int, e):
-        """La respuesta de la sección en el punto ``g`` con su estado
-        confirmado; la comparten :meth:`section_response` y :meth:`section_probe`."""
+    def _section_method(self):
+        """El método de respuesta de la sección del elemento (``SECTION_RESPONSE``)."""
         section = getattr(self, "section", None)
         if section is None:
             raise TypeError(f"{type(self).__name__}(id={self.id}) no tiene sección; su "
                             f"punto material se evalúa con material_response.")
-        return getattr(section, self.SECTION_RESPONSE)(e, self.state.vars[g])
+        return getattr(section, self.SECTION_RESPONSE)
+
+    def _section_law(self, g: int, e):
+        """La respuesta de la sección en el punto ``g`` con su estado
+        confirmado; la comparten :meth:`section_response` y :meth:`section_probe`."""
+        return self._section_method()(e, self.state.vars[g])
+
+    @property
+    def linearized_kinematics(self) -> bool:
+        """La cinemática del estado confirmado es la linealización en ``u = 0``
+        (una base en ``u = 0`` instalada; spec ``Quad4TL`` Q4, ADR 0048 punto
+        7): la leen las salidas de los elementos de cinemática no lineal que
+        reconstruyen sus fuerzas o su energía del estado confirmado. Se deriva
+        de la base, no se guarda."""
+        lin = self._linearization
+        return lin is not None and lin.zero_base
+
+    @property
+    def linearization(self):
+        """Vista del elemento sobre la linealización instalada por un análisis
+        de rigidez fija (:class:`~solidum.core.linearization.ElementLinearization`),
+        o ``None`` sin ella (ADR 0048 punto 3). La pone y la quita el
+        ensamblador; con ella, los ganchos constitutivos responden con la
+        linealización de cada punto en el estado base."""
+        return self._linearization
 
     # ------------------------------------------------------------------
     # Gancho de inicio de paso (ADR 0020, P5)

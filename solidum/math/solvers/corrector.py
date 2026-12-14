@@ -876,6 +876,9 @@ def releases_corrector(solve):
     singular en el último paso) no deja un intento abierto que el commit de
     posproceso de ``solidum.run`` tomaría por un paso sin confirmar.
 
+    Al empezar retira la base de linealización de un análisis de rigidez fija
+    anterior (arranque común del ADR 0048 punto 3).
+
     En los solvers estáticos con rigidez actualizada instala al empezar el
     monitor de estabilidad (ADR 0045, :mod:`solidum.math.solvers.stability`)
     y lo cierra al terminar, también tras una excepción: el resumen va al
@@ -887,6 +890,13 @@ def releases_corrector(solve):
             install_stability_monitor,
         )
         _release_correctors(self)
+        # Arranque común (ADR 0048 punto 3): un análisis con corrector confirma
+        # el estado, así que retira antes de su primer ensamblaje la base de
+        # linealización de un análisis de rigidez fija anterior. Aquí, para
+        # todo solver con corrector, también de los módulos de usuario.
+        assembler = getattr(self, "assembler", None)
+        if assembler is not None and hasattr(assembler, "begin_analysis"):
+            assembler.begin_analysis(None, by=type(self).__name__)
         # Monitor de estabilidad y de rango de pequeñas deformaciones (ADR
         # 0045): en todo solver estático con rigidez actualizada, también en
         # las variantes y en los módulos de usuario, sin una línea propia.
