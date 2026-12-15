@@ -567,7 +567,7 @@ references:
 
 \begin{itemize}
   \item \textbf{Archivo}: \href{https://github.com/jretamav/solidum-fem/blob/main/solidum/elements/truss.py}{solidum/elements/truss.py}
-  \item \textbf{Clase}: \texttt{Truss2DCorot} --- hereda de \texttt{Truss2D} (reutiliza \texttt{\_\_init\_\_}, \texttt{ClassVar}s y metadatos de registro) y sobrescribe \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} y \texttt{compute\_\allowbreak{}internal\_\allowbreak{}forces} para evaluar cosenos directores y longitud en configuración corriente.
+  \item \textbf{Clase}: \texttt{Truss2DCorot} --- hereda de \texttt{Truss2D} (reutiliza \texttt{\_\_init\_\_}, \texttt{ClassVar}s y metadatos de registro) y sobrescribe \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} y \texttt{compute\_\allowbreak{}legacy\_\allowbreak{}output} (el diccionario de \texttt{compute\_\allowbreak{}internal\_\allowbreak{}forces}, método plantilla desde el paso B-0 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0048-linealizacion-completa-en-los-analisis-de-rigidez-fija.md}{ADR 0048}) para evaluar cosenos directores y longitud en configuración corriente.
   \item \textbf{Tests}: \href{https://github.com/jretamav/solidum-fem/blob/main/tests/test_truss.py}{tests/test\_truss.py} \ensuremath{\cdot} \texttt{TestTruss2DCorot} --- tres tests, uno por cada \texttt{acceptance}:
   \item \texttt{test\_\allowbreak{}acceptance\_\allowbreak{}linear\_\allowbreak{}limit\_\allowbreak{}matches\_\allowbreak{}truss2d} (criterio 1).
   \item \texttt{test\_\allowbreak{}acceptance\_\allowbreak{}rigid\_\allowbreak{}body\_\allowbreak{}rotation} (criterio 2).
@@ -974,7 +974,7 @@ references:
 
 \begin{itemize}
   \item \textbf{Archivo}: \href{https://github.com/jretamav/solidum-fem/blob/main/solidum/elements/truss.py}{solidum/elements/truss.py}
-  \item \textbf{Clase}: \texttt{Truss3DCorot} --- hereda de \texttt{Truss3D} (reutiliza \texttt{\_\_init\_\_}, tolerancia a nodos 2D/3D, metadatos de registro) y sobrescribe \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} y \texttt{compute\_\allowbreak{}internal\_\allowbreak{}forces} para evaluar longitud y cosenos directores en configuración corriente.
+  \item \textbf{Clase}: \texttt{Truss3DCorot} --- hereda de \texttt{Truss3D} (reutiliza \texttt{\_\_init\_\_}, tolerancia a nodos 2D/3D, metadatos de registro) y sobrescribe \texttt{compute\_\allowbreak{}element\_\allowbreak{}state} y \texttt{compute\_\allowbreak{}legacy\_\allowbreak{}output} (el diccionario de \texttt{compute\_\allowbreak{}internal\_\allowbreak{}forces}, método plantilla desde el paso B-0 del \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0048-linealizacion-completa-en-los-analisis-de-rigidez-fija.md}{ADR 0048}) para evaluar longitud y cosenos directores en configuración corriente.
   \item \textbf{Tests}: \href{https://github.com/jretamav/solidum-fem/blob/main/tests/test_truss.py}{tests/test\_truss.py} \ensuremath{\cdot} \texttt{TestTruss3DCorot} --- tres tests, uno por cada \texttt{acceptance}:
   \item \texttt{test\_\allowbreak{}acceptance\_\allowbreak{}linear\_\allowbreak{}limit\_\allowbreak{}matches\_\allowbreak{}truss3d} (criterio 1).
   \item \texttt{test\_\allowbreak{}acceptance\_\allowbreak{}rigid\_\allowbreak{}body\_\allowbreak{}rotation} (criterio 2 --- dos rotaciones rígidas distintas, verifica \ensuremath{\sigma}=0 y F\_int=0 en ambas).
