@@ -65,7 +65,7 @@ class Tri3(_PlaneSolidLoads, Element):
         K_e, F_int_e = compute_integrands(B, C_tangent, sigma, detJ, 0.5, self.thickness)
         return K_e, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """σ y ε del único punto central — coincide con el promedio del elemento."""
         gs = self.compute_gauss_state(U_global)
         return {'stress': gs['stress'][0], 'strain': gs['strain'][0]}

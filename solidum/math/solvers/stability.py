@@ -106,6 +106,119 @@ def inertia_scope(domain) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class TangentInertia:
+    """Recuento de autovalores negativos de una tangente reducida simétrica
+    (ADR 0045), el resultado de :func:`tangent_inertia`.
+
+    ``negative`` es el número comprobado, o ``None`` si no lo hay: «no
+    comprobado» (``reason`` dice por qué: la factorización falló o no superó
+    su control de precisión) o «indeterminado» (``indeterminate``: un
+    autovalor no se distingue de cero). ``scaled_eigenvalue`` es el autovalor
+    más cercano a cero de la tangente escalada por su diagonal cuando se
+    calculó para confirmar un candidato a «indeterminado». ``factorized``
+    dice si hubo factorización; ``extra``, lo que devolvió ``use_factor``;
+    ``out_of_memory``, dónde se agotó la memoria (al factorizar o al
+    confirmar), si se agotó.
+    """
+
+    negative: int | None
+    indeterminate: bool
+    reason: str | None
+    scaled_eigenvalue: float | None
+    factorized: bool
+    extra: object = None
+    out_of_memory: str | None = None
+
+
+def inertia_plan(domain, linear_algebra: str) -> tuple[str | None, str | None]:
+    """``(motor, motivo)`` del recuento de autovalores negativos en un modelo
+    resuelto con ``linear_algebra``: el motor de :func:`tangent_inertia`, o
+    ``None`` y el motivo por el que no se evalúa (el alcance de
+    :func:`inertia_scope`, o un resolvedor iterativo, que no da la inercia).
+    Única regla de motor y alcance (revisión del diff de B-0, hallazgo 3): la
+    usan el monitor de estabilidad y los integradores lineales sobre una base."""
+    reason = inertia_scope(domain)
+    if reason is not None:
+        return None, reason
+    engine = inertia_engine(linear_algebra)
+    if engine is None:
+        return None, "el resolvedor iterativo no da la inercia de K_T"
+    return engine, None
+
+
+def tangent_inertia(K_red, engine: str | None, *, use_factor=None) -> TangentInertia:
+    """Inercia de la tangente reducida simétrica ``K_red``: factoriza
+    ``LDLᵀ``, clasifica los pivotes, confirma el «indeterminado» con el
+    autovalor escalado más cercano a cero y libera la factorización.
+
+    Función única del recuento (ADR 0045; revisión del plan del paso B del ADR
+    0048, hallazgo 11): la usan el monitor de estabilidad y los integradores
+    lineales sobre una base, con el motor de :func:`inertia_plan`; sin motor
+    (``None``), «no comprobado». ``use_factor(factor, negative)`` se llama con
+    la factorización viva antes de liberarla (el sentido de λ del arco) y su
+    resultado vuelve en ``extra``. Una ``MemoryError`` al factorizar o al
+    confirmar vuelve en ``out_of_memory`` (quien llama decide si deja de
+    evaluar); un fallo de la factorización (``RuntimeError``) da «no
+    comprobado» con su motivo.
+    """
+    if engine is None:
+        return TangentInertia(None, False, "sin motor de factorización LDLᵀ", None, False)
+    try:
+        factor = LDLTSolver(engine).factorize(K_red)
+    except MemoryError as exc:
+        return TangentInertia(None, False, None, None, False,
+                              out_of_memory=f"al factorizar la tangente ({exc})")
+    except RuntimeError as exc:
+        # Un fallo puntual no apaga el diagnóstico: el paso queda «no comprobado».
+        return TangentInertia(None, False, f"la factorización de la tangente falló ({exc})",
+                              None, False)
+    try:
+        negative, indeterminate, reason = _classify(factor)
+        mu = None
+        if indeterminate:
+            try:
+                negative, indeterminate, mu = _confirm(factor, K_red)
+            except MemoryError as exc:
+                return TangentInertia(None, False, None, None, True, out_of_memory=(
+                    f"al confirmar el autovalor más cercano a cero ({exc})"))
+        extra = use_factor(factor, negative) if use_factor is not None else None
+    finally:
+        factor.release()
+    return TangentInertia(negative, indeterminate, reason, mu, True, extra)
+
+
+def _classify(factor):
+    """``(negativos | None, indeterminado, motivo)`` de una factorización.
+    Sin control de precisión superado, los pivotes no significan nada:
+    «no comprobado». Con él, un pivote casi nulo frente a su diagonal
+    (``SUSPECT_PIVOT_RTOL``) marca «indeterminado» como candidato, que
+    confirma o descarta :func:`_confirm`."""
+    if factor.uncertified_reason is not None:
+        return None, False, factor.uncertified_reason
+    if factor.n_small_pivots > 0:
+        return None, True, None
+    return factor.n_negative_eigenvalues, False, None
+
+
+def _confirm(factor, K_red):
+    """Segunda etapa del «indeterminado» (decisión del usuario del
+    2026-11-29): el filtro de pivote saltó; el paso es «indeterminado»
+    sólo si el autovalor más cercano a cero de la tangente escalada por
+    su diagonal no se distingue de cero frente a la perturbación real de
+    la factorización en esa dirección: ``|μ| ≤ STABILITY_RESIDUAL_FACTOR·ρ``
+    con ``ρ = ‖K̃x − μx‖``. Si no, vale el conteo comprobado. Devuelve
+    ``(negativos | None, indeterminado, μ | None)``; si ARPACK no converge,
+    se queda en «indeterminado», sin ``μ``."""
+    try:
+        mu, rho = nearest_zero_scaled_eigenvalue(K_red, factor.solve, residual=True)
+    except (RuntimeError, ValueError):
+        return None, True, None
+    if abs(mu) <= STABILITY_RESIDUAL_FACTOR * rho:
+        return None, True, mu
+    return factor.n_negative_eigenvalues, False, mu
+
+
 def inertia_engine(linear_algebra: str) -> str | None:
     """Motor de ``LDLTSolver`` de la misma familia que el backend del Newton
     (ADR 0045): Pardiso con Pardiso, SuperLU con LU o Cholesky (y con
@@ -192,12 +305,9 @@ class StabilityMonitor:
         if version == self._topology:
             return
         self._topology = version
-        reason = self._disabled_reason or inertia_scope(domain)
-        engine = None
+        engine, reason = None, self._disabled_reason
         if reason is None:
-            engine = inertia_engine(self._linear_algebra)
-            if engine is None:
-                reason = "el resolvedor iterativo no da la inercia de K_T"
+            engine, reason = inertia_plan(domain, self._linear_algebra)
         self.not_evaluated_reason, self.engine = reason, engine
         measured = []
         for eid, elem in domain.elements.items():
@@ -263,63 +373,29 @@ class StabilityMonitor:
         key = None if path else _digest(K_red)   # en el arco el sentido cambia
         if key is not None and key == self._cache_key:
             return self._cache_value
-        try:
-            factor = LDLTSolver(self.engine).factorize(K_red)
-        except MemoryError as exc:
-            self._disable(f"memoria insuficiente para factorizar la tangente ({exc})")
+
+        def direction_of(factor, negative):
+            if not path or negative is None:
+                return None
+            try:
+                return problem.path_direction(x, state, lambda A, b: factor.solve(b))
+            except (RuntimeError, ValueError):
+                return None
+
+        inertia = tangent_inertia(K_red, self.engine, use_factor=direction_of)
+        if inertia.out_of_memory is not None:
+            self._disable(f"memoria insuficiente {inertia.out_of_memory}")
             return None, False, None, None
-        except RuntimeError as exc:
-            # Un fallo puntual no apaga el diagnóstico: el paso queda «no comprobado».
-            return None, False, f"la factorización de la tangente falló ({exc})", None
+        if not inertia.factorized:
+            return None, False, inertia.reason, None
         self.n_inertia_factorizations += 1
         self._ever_evaluated = True
-        try:
-            negative, indeterminate, reason = self._classify(factor, K_red)
-            if indeterminate:
-                negative, indeterminate = self._confirm(factor, K_red)
-            direction = None
-            if path and negative is not None:
-                try:
-                    direction = problem.path_direction(x, state, lambda A, b: factor.solve(b))
-                except (RuntimeError, ValueError):
-                    direction = None
-        finally:
-            factor.release()
-        value = (negative, indeterminate, reason, direction)
+        if inertia.scaled_eigenvalue is not None:
+            self.last_scaled_eigenvalue = inertia.scaled_eigenvalue
+        value = (inertia.negative, inertia.indeterminate, inertia.reason, inertia.extra)
         if key is not None:
             self._cache_key, self._cache_value = key, value
         return value
-
-    @staticmethod
-    def _classify(factor, K_red):
-        """``(negativos | None, indeterminado, motivo)`` de una factorización.
-        Sin control de precisión superado, los pivotes no significan nada:
-        «no comprobado». Con él, un pivote casi nulo frente a su diagonal
-        (``SUSPECT_PIVOT_RTOL``) marca «indeterminado» como candidato, que
-        confirma o descarta :meth:`_confirm`."""
-        if factor.uncertified_reason is not None:
-            return None, False, factor.uncertified_reason
-        if factor.n_small_pivots > 0:
-            return None, True, None
-        return factor.n_negative_eigenvalues, False, None
-
-    def _confirm(self, factor, K_red):
-        """Segunda etapa del «indeterminado» (decisión del usuario del
-        2026-11-29): el filtro de pivote saltó; el paso es «indeterminado»
-        sólo si el autovalor más cercano a cero de la tangente escalada por
-        su diagonal no se distingue de cero frente a la perturbación real de
-        la factorización en esa dirección: ``|μ| ≤ STABILITY_RESIDUAL_FACTOR·ρ``
-        con ``ρ = ‖K̃x − μx‖``. Si no, vale el conteo comprobado. Devuelve
-        ``(negativos | None, indeterminado)``; si ARPACK no converge, se queda
-        en «indeterminado»."""
-        try:
-            mu, rho = nearest_zero_scaled_eigenvalue(K_red, factor.solve, residual=True)
-        except (RuntimeError, ValueError):
-            return None, True
-        self.last_scaled_eigenvalue = mu
-        if abs(mu) <= STABILITY_RESIDUAL_FACTOR * rho:
-            return None, True
-        return factor.n_negative_eigenvalues, False
 
     def _disable(self, reason: str) -> None:
         self._disabled_reason = reason

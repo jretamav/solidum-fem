@@ -14,6 +14,8 @@
   solvers transitorios cuando ``u0`` o ``u̇0`` incumplen una restricción
   multipunto con maestros (ADR 0004).
 """
+import inspect
+
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
@@ -317,14 +319,59 @@ def external_load(F_func, t: float, ndof: int):
     return raw, np.asarray(raw, dtype=float).reshape(ndof)
 
 
+def fixed_stiffness_option(cls) -> str | None:
+    """La opción booleana que vuelve no lineal a un solver cuya rigidez fija
+    decide la instancia (``FIXED_STIFFNESS`` propiedad), o ``None`` si la
+    decide la clase. Una propiedad sin ``FIXED_STIFFNESS_OPTION`` es un error
+    del contrato (ADR 0048 punto 8; lo exige un barrido)."""
+    flag = inspect.getattr_static(cls, "FIXED_STIFFNESS", None)
+    if not isinstance(flag, property):
+        return None
+    option = getattr(cls, "FIXED_STIFFNESS_OPTION", None)
+    if not isinstance(option, str):
+        raise TypeError(
+            f"{cls.__name__}: FIXED_STIFFNESS es una propiedad de la instancia y la clase no "
+            f"declara FIXED_STIFFNESS_OPTION, la opción booleana que la vuelve no lineal "
+            f"(ADR 0048 punto 8).")
+    return option
+
+
+def solver_fixed_stiffness(cls, options: dict) -> bool:
+    """¿Es de rigidez fija el solver ``cls`` con las ``options`` de su bloque
+    YAML? Sin construirlo: la constante de la clase, o la opción
+    ``FIXED_STIFFNESS_OPTION`` (desactivada por omisión) si la decide la
+    instancia. Lo usan la validación de las etapas del YAML y los mensajes
+    de las alternativas no lineales (una sola regla, revisión del diff del
+    paso A, hallazgo 6)."""
+    option = fixed_stiffness_option(cls)
+    if option is not None:
+        return not bool((options or {}).get(option, False))
+    return inspect.getattr_static(cls, "FIXED_STIFFNESS", False) is True
+
+
 def fixed_stiffness(solver) -> bool:
-    """¿Usa ``solver`` una rigidez fija (``FIXED_STIFFNESS``, leído en la
-    instancia, que puede decidirlo con una propiedad)? Entonces el análisis es
-    la linealización completa del modelo en su base (spec ``Quad4TL`` Q4, Q13
-    y Q16; ADR 0048). Sin la declaración, no: la exige el barrido de solvers
-    del programa principal. (El monitor de estabilidad y el texto de los
-    análisis no lineales alternativos la leen aparte, con otros fines.)"""
-    return getattr(solver, "FIXED_STIFFNESS", False) is True
+    """¿Usa ``solver`` una rigidez fija? Entonces el análisis es la
+    linealización completa del modelo en su base (spec ``Quad4TL`` Q4, Q13 y
+    Q16; ADR 0048). La regla es una sola, :func:`solver_fixed_stiffness`,
+    la misma con la que el lector YAML decide sin construir el solver (ADR 0048
+    punto 8): la constante ``FIXED_STIFFNESS`` de la clase o, si la clase
+    declara ``FIXED_STIFFNESS_OPTION``, el valor de esa opción en la
+    instancia. Sin la declaración, no: la exige el barrido de solvers del
+    programa principal. (El monitor de estabilidad y el texto de los análisis
+    no lineales alternativos la leen aparte, con otros fines.) La opción se
+    lee en el atributo de la instancia con su mismo nombre: un solver que la
+    guarde con otro nombre es un error del contrato."""
+    cls = type(solver)
+    option = fixed_stiffness_option(cls)
+    options = {}
+    if option is not None:
+        if not hasattr(solver, option):
+            raise TypeError(
+                f"{cls.__name__} declara FIXED_STIFFNESS_OPTION = {option!r} pero la instancia no "
+                f"tiene el atributo {option!r}: guarde la opción con su mismo nombre "
+                f"(self.{option} = …; ADR 0048 punto 8).")
+        options = {option: getattr(solver, option)}
+    return solver_fixed_stiffness(cls, options)
 
 
 def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float,

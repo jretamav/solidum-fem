@@ -28,7 +28,7 @@ Los Architecture Decision Records (ADR) son el registro persistente de las decis
 2. *Agregado en `Domain`.* El objeto `SolveResult` se calcula de forma anticipada al final de `solver.solve()` y es inmutable. Expone los desplazamientos globales, las cargas aplicadas, las reacciones y un diccionario de fuerzas internas por elemento.
 3. *Puntos de entrada oficiales.* Las funciones `solidum.run(case)` y `solidum.run_yaml(path)` devuelven directamente un `SolveResult`. Cualquier consumidor externo opera contra esta interfaz.
 
-**Consecuencia.** El consumidor externo no recalcula las fuerzas internas a partir de `U`; la lógica de MEF reside íntegramente en Solidum FEM. La incorporación de un elemento nuevo obliga a implementar `internal_forces` con las claves de su familia: el contrato es explícito.
+**Consecuencia.** El consumidor externo no recalcula las fuerzas internas a partir de `U`; la lógica de MEF reside íntegramente en Solidum FEM. La incorporación de un elemento nuevo obliga a implementar sus fuerzas internas con las claves de su familia (hoy en `compute_element_forces`, que pide el método plantilla `internal_forces`; paso B-0 del ADR 0048): el contrato es explícito.
 
 ## ADR 0003 — Despachador de algoritmo algebraico
 
@@ -460,7 +460,7 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 ## ADR 0048 — Linealización completa en los análisis de rigidez fija
 
-**Fecha**: 2026-12-09 · **Estado**: propuesto; pasos A0 (ganchos constitutivos) y A (base virgen) implementados el 2026-12-14, pasos B y C pendientes.
+**Fecha**: 2026-12-09 · **Estado**: propuesto; pasos A0 (ganchos constitutivos), A (base virgen) y B-0 (salidas por métodos plantilla) implementados el 2026-12-14, pasos B-i, B-ii y C pendientes.
 
 **Contexto.** El usuario decidió (spec `Quad4TL`, Q16) que todo análisis de rigidez fija sea la linealización completa, cinemática y material, en un estado base, sin confirmar variables internas. Para sustituir la respuesta de cada punto por su linealización sin una rama en cada elemento, todos los elementos tienen que llegar al material por un mismo sitio, y no era así: 45 llamadas directas en 18 archivos.
 
@@ -471,6 +471,8 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 **Decisión implementada (paso A).** (1) `LinearizationBase`, objeto de datos con $\mathbf u_b$, $\mathbf K_b$, $\mathbf F_{\text{int}}(\mathbf u_b)$, identificador y clave de validez; única fuente de la rigidez del estático lineal, de los integradores lineales, de la perturbación, del modal, del armónico y del espectral. (2) La regla de la base única en `resolve_linearization_base` y el arranque común `start_analysis`: un análisis que confirma el estado retira la base antes de ensamblar. (3) La base virgen instalada en el modelo hasta que otro análisis la retira: vistas por elemento sobre la respuesta capturada en $\mathbf u = \mathbf 0$ y kernel afín en las familias; commit de salida sólo de los esfuerzos; confirmar con la base instalada, error. (4) Errores: análisis lineal sin `previous=` sobre un modelo con historia; elemento con estado propio; integrador lineal sobre una etapa no lineal (hasta el paso B), al validar el YAML. (5) El aviso (e1) del usuario cuando un análisis continúa un estático lineal cargado de un modelo que no es elástico lineal.
 
 **Consecuencia (paso A).** Con daño a dos veces la carga pico, el estático lineal da $N = F$ sin daño confirmado (antes $N/F = 0.48$ y $d = 0.52$); la perturbación y el modal sobre él, la rigidez elástica; el modal sobre un corrotacional cargado al 60 % del pandeo, la frecuencia sin carga, con el aviso. Los modelos elásticos dan los mismos bits que antes. La consulta del teórico corrigió el diseño antes de programar: la base virgen de un punto es la de su deformación en $\mathbf u = \mathbf 0$, no $\boldsymbol\varepsilon = \mathbf 0$ (un cable pretensado perdía su fuerza).
+
+**Decisión implementada (paso B-0).** Reorganización sin cambio de resultados para el paso B: (1) las salidas del elemento (`internal_forces`, `stored_energy`, `nodal_forces`, `compute_internal_forces`) son métodos plantilla, y el elemento implementa `compute_element_forces`, `compute_stored_energy`, `compute_nodal_forces` y `compute_legacy_output`; (2) la componente fuera del plano de la salida se lee sólo por `point_out_of_plane_stress`/`point_out_of_plane_strain` y `Family.points_out_of_plane_stress`, con prueba sintáctica; (3) una función única del recuento de autovalores negativos, `tangent_inertia`, que usa el monitor de estabilidad; (4) una sola regla de la rigidez fija para el YAML y para la instancia, sin mixin. Bit a bit en 65 casos de elementos y 18 modelos YAML completos.
 
 ## Evolución de esta lista
 

@@ -324,7 +324,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         F_int_local[9] += torque
         return self.T.T @ K_local @ self.T, self.T.T @ F_int_local
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Diccionario legado de post-proceso (no es el contrato del ADR 0002).
 
         Con material, además ``stress`` y ``strain`` axiales del material;
@@ -358,8 +358,8 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
             out['section_forces'] = s
         return out
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N, Vy, Vz, T, My, Mz en nodos i, j.
 
         Convención stress-resultant / RHR pura (Reglas.md §5). F_local tiene

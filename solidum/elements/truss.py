@@ -152,7 +152,7 @@ class Truss2D(_TrussLine, Element):
         F_int_e = (sigma * self.A) * d
         return K_e, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Utilidad para reportes de post-procesamiento."""
         u_e = self.get_local_displacements(U_global)
         c, s, L = self.c, self.s, self.L0
@@ -167,8 +167,8 @@ class Truss2D(_TrussLine, Element):
         """Cosenos directores unitarios del eje ``i → j``."""
         return np.array([self.c, self.s])
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N en ejes locales, tracción positiva (§5).
 
         Sin carga distribuida el axial es uniforme y el valor en i y j
@@ -176,7 +176,7 @@ class Truss2D(_TrussLine, Element):
         carga distribuida, ejes globales) se devuelven las fuerzas de extremo
         netas ``F_int − f_eq`` proyectadas sobre el eje, distintas en i y j.
         """
-        N = self.compute_internal_forces(U_global)['axial_force']
+        N = self.compute_legacy_output(U_global)['axial_force']
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)
@@ -319,7 +319,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
 
         return K_M + K_G, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material_response(0, epsilon)
@@ -399,7 +399,7 @@ class Truss3D(_TrussLine, Element):
 
         return K_e, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         cx, cy, cz, L = self.cx, self.cy, self.cz, self.L0
         B = np.array([-cx, -cy, -cz, cx, cy, cz]) / L
@@ -413,8 +413,8 @@ class Truss3D(_TrussLine, Element):
         """Cosenos directores unitarios del eje ``i → j``."""
         return np.array([self.cx, self.cy, self.cz])
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N en ejes locales, tracción positiva (§5).
 
         Sin carga distribuida el axial es uniforme y el valor en i y j
@@ -422,7 +422,7 @@ class Truss3D(_TrussLine, Element):
         carga distribuida, ejes globales) se devuelven las fuerzas de extremo
         netas ``F_int − f_eq`` proyectadas sobre el eje, distintas en i y j.
         """
-        N = self.compute_internal_forces(U_global)['axial_force']
+        N = self.compute_legacy_output(U_global)['axial_force']
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)
@@ -559,7 +559,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
         F_int_e = N * d
         return K_M + K_G, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material_response(0, epsilon)

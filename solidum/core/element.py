@@ -67,7 +67,42 @@ _FINAL_METHODS = {
     "interface_energy": _HOOK_ADVICE,
     "material_probe": _HOOK_ADVICE,
     "section_probe": _HOOK_ADVICE,
+    "internal_forces": "implemente las fuerzas internas del elemento en "
+                       "compute_element_forces",
+    "stored_energy": "implemente la energía almacenada del elemento en compute_stored_energy",
+    "nodal_forces": "implemente las fuerzas nodales del elemento en compute_nodal_forces",
+    "compute_internal_forces": "las fuerzas internas (ElementForces) van en "
+                               "compute_element_forces; el diccionario legado de "
+                               "posproceso, en compute_legacy_output",
+    "point_out_of_plane_stress": "la componente fuera del plano la da el material "
+                                 "(out_of_plane_stress)",
+    "point_out_of_plane_strain": "la componente fuera del plano la da el material "
+                                 "(out_of_plane_strain)",
 }
+
+
+def _implements(elem, name: str) -> bool:
+    """El elemento (su clase o la propia instancia) redefine la implementación
+    ``name`` de :class:`Element`."""
+    hook = getattr(elem, name, None)
+    return callable(hook) and getattr(hook, "__func__", hook) is not getattr(Element, name)
+
+
+def defines_nodal_forces(elem) -> bool:
+    """El elemento implementa sus fuerzas nodales sin evaluar el material
+    (redefine :meth:`Element.compute_nodal_forces`): la pareja obligatoria de
+    :meth:`Element.compute_stored_energy` (ADR 0043 §5). Lo comprueba la
+    salida al crear las columnas de energía."""
+    return _implements(elem, "compute_nodal_forces")
+
+
+def defines_element_forces(elem) -> bool:
+    """El elemento tiene fuerzas internas seccionales (redefine
+    :meth:`Element.compute_element_forces`: barras, cables y marcos). La
+    salida recorre sólo esos elementos para las fuerzas internas. Quien las
+    implementa da también ``internal_forces_from_nodal`` (lo exige un
+    barrido), el detector de la perturbación lineal."""
+    return _implements(elem, "compute_element_forces")
 
 
 def converts_own_state(elem) -> bool:
@@ -290,11 +325,15 @@ class Element(ABC):
     los ganchos responden con la linealización de cada punto en el estado
     base y las variables confirmadas (:mod:`solidum.core.linearization`).
 
-    Fuera de los ganchos quedan, por ahora, las consultas de salida de la
-    componente fuera del plano (``out_of_plane_stress``,
-    ``out_of_plane_strain``): con la base virgen reciben la linealización
-    exacta en todo el registro (consulta del teórico del 2026-12-14); con una
-    base no virgen, dos materiales necesitan un gancho (ADR 0048 punto 4).
+    Las consultas de salida de la componente fuera del plano tienen su propio
+    punto de acceso, :meth:`point_out_of_plane_stress` y
+    :meth:`point_out_of_plane_strain` (en las familias,
+    ``Family.points_out_of_plane_stress``): ningún lector llama directamente
+    a ``out_of_plane_*`` del material (lo vigila una prueba sintáctica). Con la
+    base virgen reciben la linealización exacta en todo el registro (consulta
+    del teórico del 2026-12-14); con una base no virgen, dos materiales
+    necesitan su tangente, que el paso B del ADR 0048 añade en ese punto
+    (punto 4).
 
     material_response(g, strain) → (σ, D, q de prueba)
         Punto material σ–ε: sólidos, barras, cables y marcos con material.
@@ -360,6 +399,16 @@ class Element(ABC):
         Materiales que usa el elemento (por defecto ``[self.material]``).
         Lo recorren las comprobaciones agregadas del ensamblador (densidad
         para masa y peso propio) y de los solvers (simetría).
+    compute_element_forces(U, equivalent_load), compute_stored_energy(U, trial),
+    compute_nodal_forces(U, trial), compute_legacy_output(U)
+        La implementación de las salidas del elemento: sus fuerzas internas
+        (elementos 1D), su energía almacenada y sus fuerzas nodales sin
+        evaluar el material (ADR 0043 §5) y el diccionario legado de
+        posproceso. Se piden por los métodos plantilla :meth:`internal_forces`,
+        :meth:`stored_energy`, :meth:`nodal_forces` y
+        :meth:`compute_internal_forces`, que ninguna subclase redefine (ADR
+        0048 punto 6): con una base de linealización instalada, eligen la
+        respuesta del modelo linealizado.
 
     Métodos heredados (no sobreescribir salvo necesidad)
     ----------------------------------------------------
@@ -793,6 +842,39 @@ class Element(ABC):
         confirmado; la comparten :meth:`section_response` y :meth:`section_probe`."""
         return self._section_method()(e, self.state.vars[g])
 
+    def point_out_of_plane_stress(self, g: int, sigma, trial: bool = False) -> float:
+        """``σ_zz`` del punto ``g`` para el esfuerzo del plano ``sigma =
+        [σ_xx, σ_yy, σ_xy]`` (en un sólido de cinemática no lineal, el PK2 y su
+        ``S_33``), con las variables internas confirmadas del punto o, con
+        ``trial``, las de prueba: ``out_of_plane_stress`` del material.
+
+        Punto de acceso único de la salida por elemento a la componente fuera
+        del plano (ADR 0048 punto 4); el de las familias es
+        ``Family.points_out_of_plane_stress``. Ningún lector llama al
+        material directamente (lo vigila una prueba sintáctica), para que un
+        análisis de rigidez fija sobre una base no virgen pueda dar aquí la
+        linealización de la fórmula del material en la base (paso B). Hoy es
+        la fórmula del material con el estado del punto, que con la base
+        virgen ya es la linealización exacta.
+        """
+        return float(self.material.out_of_plane_stress(sigma, self._point_vars(g, trial)))
+
+    def point_out_of_plane_strain(self, g: int, sigma, trial: bool = False) -> float | None:
+        """``ε_zz`` del punto ``g`` para el esfuerzo del plano ``sigma``, o
+        ``None`` si el material no la da: ``out_of_plane_strain`` del material
+        con las variables internas confirmadas (o de prueba) del punto. Mismo
+        punto de acceso único que :meth:`point_out_of_plane_stress`."""
+        return self.material.out_of_plane_strain(sigma, self._point_vars(g, trial))
+
+    def _point_vars(self, g: int, trial: bool):
+        """Variables internas confirmadas (o de prueba) del punto ``g``
+        (``None`` si el elemento no tiene estado). Un punto que no existe es
+        un error del lector, no el estado virgen."""
+        state = getattr(self, "state", None)
+        if state is None:
+            return None
+        return (state.vars_trial if trial else state.vars)[g]
+
     @property
     def linearized_kinematics(self) -> bool:
         """La cinemática del estado confirmado es la linealización en ``u = 0``
@@ -931,14 +1013,48 @@ class Element(ABC):
     def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float | None:
         """Energía almacenada del elemento con el estado confirmado (o de
         prueba, con ``trial``), o ``None`` si el elemento no la conoce por sí
-        mismo.
+        mismo (:meth:`compute_stored_energy`).
+
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
+        comprueba ``__init_subclass__``): elige la energía del modelo que
+        corresponde. Hoy es siempre la del elemento,
+        :meth:`compute_stored_energy`.
+        """
+        return self.compute_stored_energy(U_global, trial)
+
+    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+        """Fuerzas nodales ``f_e`` del elemento (ejes globales, orden de
+        ``compute_element_state``) con el estado confirmado (o de prueba), sin
+        evaluar el material: la pareja de :meth:`stored_energy` (ADR 0043 §5),
+        :meth:`compute_nodal_forces`.
+
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine:
+        hoy es siempre :meth:`compute_nodal_forces` del elemento.
+        """
+        return self.compute_nodal_forces(U_global, trial)
+
+    def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+        """``f_e`` del estado confirmado (o de prueba) sin evaluar el material.
+
+        Lo define todo elemento que redefine :meth:`compute_stored_energy`
+        (ADR 0043 §5; lo comprueba la salida al crear las columnas de energía
+        con :func:`defines_nodal_forces`). Por omisión no existe.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} no define compute_nodal_forces: sus fuerzas nodales "
+            f"salen de evaluar el elemento (compute_element_state).")
+
+    def compute_stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float | None:
+        """Energía almacenada del elemento con el estado confirmado (o de
+        prueba, con ``trial``), o ``None`` si el elemento no la conoce por sí
+        mismo. Se pide por el método plantilla :meth:`stored_energy`.
 
         Con ``None`` (los elementos de cinemática lineal), las energías de la
         historia toman ``½·u_e·f_e``, que es la energía elástica recuperable
         sólo si los materiales del elemento descargan por la secante hasta el
         origen (``SECANT_UNLOADING``, ADR 0038). Un elemento cuya energía no es
         ``½·u_e·f_e`` la devuelve aquí y define además
-        ``nodal_forces(U_global, trial)``, el ``f_e`` del mismo estado, para
+        :meth:`compute_nodal_forces`, el ``f_e`` del mismo estado, para
         que la salida pueda sustituir su término ``½·u_e·f_e`` (ADR 0043 §5):
 
         - las interfaces (fricción, holgura inicial): la de su ley, ``Σ_g m_g·ψ_g``;
@@ -1010,7 +1126,39 @@ class Element(ABC):
 
     def internal_forces(self, U_global: np.ndarray,
                         equivalent_load: np.ndarray | None = None) -> ElementForces | None:
+        """Fuerzas internas en ejes locales — **solo elementos estructurales
+        1D** (contrato en :meth:`compute_element_forces`).
+
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
+        comprueba ``__init_subclass__``): elige las fuerzas internas del modelo
+        que corresponde. Hoy son siempre las del elemento,
+        :meth:`compute_element_forces`.
+        """
+        return self.compute_element_forces(U_global, equivalent_load)
+
+    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+        """Diccionario legado de posproceso (no es el contrato del ADR 0002):
+        ``{N, V, M}`` en los marcos, ``{axial_force, stress, strain}`` en las
+        barras, ``{stress, strain}`` promediados en los sólidos.
+
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine:
+        hoy es siempre :meth:`compute_legacy_output` del elemento.
+        """
+        return self.compute_legacy_output(U_global)
+
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
+        """La implementación del diccionario legado de
+        :meth:`compute_internal_forces`. Por omisión no existe: los elementos
+        nuevos implementan :meth:`compute_element_forces` (1D; se pide por
+        :meth:`internal_forces`) o :meth:`compute_gauss_state` (sólidos)."""
+        raise NotImplementedError(
+            f"{type(self).__name__} no tiene el diccionario legado compute_internal_forces; "
+            f"use internal_forces (elementos 1D) o compute_gauss_state (sólidos).")
+
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces | None:
         """Fuerzas internas en ejes locales — **solo elementos estructurales 1D**.
+        Se piden por el método plantilla :meth:`internal_forces`.
 
         ``equivalent_load`` es el vector nodal consistente (ejes globales,
         layout del elemento) de la carga distribuida aplicada al elemento —
@@ -1049,7 +1197,7 @@ class Element(ABC):
             (promedio, centroide, ponderado por volumen) la decide cada
             consumidor según su semántica — no la inventa este contrato.
 
-            Las subclases barra/viga/cable sobrescriben este método y
+            Las subclases barra/viga/cable implementan este método y
             devuelven el ``ElementForces`` tipado.
 
         Notes
@@ -1062,7 +1210,8 @@ class Element(ABC):
         tensorial vs ``(N, V, M, T)`` resultantes seccionales.
 
         Adicionalmente, varios elementos exponen un método legado
-        :meth:`compute_internal_forces` que devuelve un ``dict`` ad-hoc
+        :meth:`compute_internal_forces` (implementado en
+        :meth:`compute_legacy_output`) que devuelve un ``dict`` ad-hoc
         por familia (``{N, V, M}`` para frames, ``{stress, strain}``
         promediado para sólidos). Es la API histórica para post-proceso
         libre (VTK exporter, scripts) y **no es el contrato del ADR 0002**.

@@ -346,7 +346,7 @@ class TotalLagrangianSolid:
         F, E, _, _ = self._point_kinematics(U_global, linearized)
         S33 = None
         if S.shape[1] == 3:
-            S33 = np.array([float(self.material.out_of_plane_stress(S[g], vars_[g]))
+            S33 = np.array([self.point_out_of_plane_stress(g, S[g], trial)
                             for g in range(S.shape[0])])
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
@@ -371,7 +371,7 @@ class TotalLagrangianSolid:
             S_g, _, _ = self.material_response(g, E[g].copy())
             S[g] = S_g
             if E.shape[1] == 3:
-                S33[g] = float(self.material.out_of_plane_stress(S[g], self.state.vars[g]))
+                S33[g] = self.point_out_of_plane_stress(g, S[g])
         cauchy, pk2 = stress_measures(F, S, S33 if E.shape[1] == 3 else None)
         pts, _ = self.batch_quadrature()
         d = pts.shape[1]
@@ -394,7 +394,7 @@ class TotalLagrangianSolid:
     # Energía almacenada (ADR 0038, enmienda del 2026-11-29; spec §14)
     # ------------------------------------------------------------------
 
-    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+    def compute_stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
         """``Σ_g ½·S:E·dV₀`` con ``S`` del estado guardado y ``E`` de
         ``U_global``. ``½·u_e·f_e`` contaría el movimiento de cuerpo rígido.
         Es la energía recuperable sólo con materiales de la secante (la salida
@@ -404,7 +404,7 @@ class TotalLagrangianSolid:
         # S·E en Voigt: cortante tensorial por cortante engineering = S:E.
         return 0.5 * float(np.sum(np.sum(S * E, axis=1) * dV))
 
-    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+    def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """``f_e = Σ_g B_L(F)ᵀ·S·dV₀`` en ``U_global`` con ``S`` del estado
         guardado: las fuerzas internas de ese estado, sin evaluar el material."""
         S, _, linearized = self._stored(trial)
@@ -421,9 +421,9 @@ class TotalLagrangianSolid:
         E = self.green_lagrange_strains(U_global)
         worst = float(np.max(np.abs(_principal_values(E))))
         if E.shape[1] == 3:
-            S, vars_, _ = self._stored(trial=False)
+            S, _, _ = self._stored(trial=False)
             for g in range(S.shape[0]):
-                e33 = self.material.out_of_plane_strain(S[g], vars_[g])
+                e33 = self.point_out_of_plane_strain(g, S[g])
                 if e33 is not None:
                     worst = max(worst, abs(float(e33)))
         return {"green_lagrange": worst}

@@ -71,7 +71,7 @@ from solidum.core.element_forces import ElementForces
 from solidum.core.interface_material import all_component_names
 from solidum.core.point_quantity import JUMP, STRAIN, point_quantity
 from solidum.utils.element_selection import pad3, select_elements
-from solidum.core.element import converts_own_state
+from solidum.core.element import converts_own_state, defines_nodal_forces
 from solidum.logging import get_logger
 
 _log = get_logger("output")
@@ -408,9 +408,9 @@ class OutputWriter:
         self._stage_distributed_loads = bool(stage_distributed_loads or distributed_loads)
         # Fuerzas internas de los elementos estructurales 1D del instante en
         # curso, una vez por instante (VTK, historia, diagramas; ADR 0044 §5).
-        from solidum.core.element import Element
+        from solidum.core.element import defines_element_forces
         self._force_elements = [el for el in domain.elements.values()
-                                if type(el).internal_forces is not Element.internal_forces]
+                                if defines_element_forces(el)]
         self._forces_now = None
         self._samples_const = None
         self._samples_ref = equivalent_loads_of(F_ext)
@@ -1212,9 +1212,9 @@ def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
         # también el f_e del mismo estado; y G_e (force_matrix) es fija, de
         # desplazamientos pequeños. Se comprueba aquí, al crear la columna, y
         # no en el primer paso.
-        if not callable(getattr(el, "nodal_forces", None)):
-            raise TypeError(f"{type(el).__name__}(id={el.id}) define stored_energy sin "
-                            f"nodal_forces (ADR 0043 §5).")
+        if not defines_nodal_forces(el):
+            raise TypeError(f"{type(el).__name__}(id={el.id}) define compute_stored_energy sin "
+                            f"compute_nodal_forces (ADR 0043 §5).")
         if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and _is_interface(el):
             raise ValueError(
                 f"{type(el).__name__}(id={el.id}): las energías de la historia usan la matriz "
@@ -1390,7 +1390,7 @@ class _ElementProbe:
             if self.var in STRESS_VARS:
                 parts_sig.append(sig)
                 need_szz = self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal")
-                parts_out.append(np.asarray(fam.material.batch_out_of_plane_stress(sig, S[rows]))
+                parts_out.append(np.asarray(fam.points_out_of_plane_stress(sig, rows, trial))
                                  if need_szz else np.zeros(len(rows)))
             else:
                 k = fam.schema.names.index(self.var)
@@ -1416,7 +1416,7 @@ class _ElementProbe:
                     loose_sig.append(sig)
                     szz = 0.0
                     if self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal"):
-                        szz = float(el.material.out_of_plane_stress(sig, vars_[g]))
+                        szz = el.point_out_of_plane_stress(g, sig, trial)
                     loose_out.append(szz)
                 else:
                     loose_out.append(float(vars_[g][self.var]))

@@ -261,7 +261,7 @@ class LocalJumpElement(Element):
         n_g, d, ndof = self._WRB.shape
         return (self.measures[:, None, None] * self._WRB).transpose(2, 0, 1).reshape(ndof, n_g * d)
 
-    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+    def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """Fuerzas nodales ``f_e`` de las tracciones del estado confirmado (o
         de prueba), sin evaluar la ley. ``U_global`` no interviene: ``G_e`` es
         fija en desplazamientos pequeños."""
@@ -490,7 +490,7 @@ class InterfaceElement(LocalJumpElement):
         u_e = np.asarray(u_e, dtype=np.float64)
         return self._N @ u_e[self._pair_dofs[0]]
 
-    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+    def compute_stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
         """Energía almacenada ``Σ_g m_g·ψ_g`` con el estado confirmado (o de
         prueba) (ADR 0043 §5). ``ψ`` es la de la ley, con la holgura actual en
         ``g_n``: con holgura inicial o con fricción no es ``½·u_e·f_e``. Lanza

@@ -466,3 +466,393 @@ def test_el_barrido_de_estado_propio_detecta_una_clase_sin_declarar():
 
     assert clases_sin_declarar_estado_propio([ConEstado]) == ["ConEstado redefine commit_state"]
     assert clases_sin_declarar_estado_propio([Declarada]) == []
+
+
+# --- 4. Plantillas de las salidas (paso B-0 del ADR 0048) -------------------
+#
+# ``internal_forces``, ``stored_energy``, ``nodal_forces`` y
+# ``compute_internal_forces`` son métodos plantilla (están en
+# ``_FINAL_METHODS``: el guardián y el barrido de arriba los cubren); el
+# elemento implementa ``compute_element_forces``, ``compute_stored_energy``,
+# ``compute_nodal_forces`` y ``compute_legacy_output``. El paso B elige ahí el
+# camino de Taylor con una base capturada; sin base, nada cambia.
+
+#: (plantilla, implementación del elemento, argumentos tras U).
+PLANTILLAS_DE_SALIDA = (("internal_forces", "compute_element_forces", ()),
+                        ("stored_energy", "compute_stored_energy", (False,)),
+                        ("stored_energy", "compute_stored_energy", (True,)),
+                        ("nodal_forces", "compute_nodal_forces", (False,)),
+                        ("nodal_forces", "compute_nodal_forces", (True,)),
+                        ("compute_internal_forces", "compute_legacy_output", ()))
+
+
+def _resultado(fn, *args):
+    try:
+        return ("ok", fn(*args))
+    except Exception as exc:  # noqa: BLE001 — el error es parte del resultado
+        return ("error", type(exc).__name__, str(exc))
+
+
+def _mismo(a, b):
+    if a[0] != b[0]:
+        return False
+    if a[0] == "error":
+        return a == b
+    x, y = a[1], b[1]
+    if x is None or y is None:
+        return x is y
+    if hasattr(x, "components"):
+        return _iguales(x.components, y.components)
+    return _iguales(x, y)
+
+
+@pytest.mark.parametrize("nombre,variante", _casos_del_arnes())
+def test_sin_base_cada_plantilla_de_salida_da_la_implementacion_del_elemento(nombre, variante):
+    elemento = _construir_caso(nombre, variante)
+    n = 0
+    for nodo in elemento.nodes:
+        for gdl in elemento.DOF_NAMES:
+            nodo.dofs[gdl] = n
+            n += 1
+    rng = np.random.default_rng(11)
+    escala = 1.0e-5 if nombre.startswith("Interface") else 2.0e-3
+    U = escala * rng.standard_normal(n)
+    elemento.compute_element_state(elemento.get_local_displacements(U))
+    elemento.commit_state()
+    # Estado de prueba distinto del confirmado, para que ``trial`` cuente
+    # (revisión del diff de B-0, hallazgo 7).
+    elemento.compute_element_state(elemento.get_local_displacements(
+        U + escala * rng.standard_normal(n)))
+    assert elemento.linearization is None
+    f_eq = 1.0e3 * rng.standard_normal(n)
+    for plantilla, implementacion, extra in PLANTILLAS_DE_SALIDA:
+        if plantilla == "internal_forces":
+            extra = (f_eq,)
+        a = _resultado(getattr(elemento, plantilla), U, *extra)
+        b = _resultado(getattr(elemento, implementacion), U, *extra)
+        assert _mismo(a, b), f"{nombre}.{plantilla}"
+
+
+def test_quien_da_su_energia_da_sus_fuerzas_nodales():
+    """ADR 0043 §5: la salida sustituye ``½·u_e·f_e`` por la energía del
+    elemento sólo con el ``f_e`` del mismo estado. Barrido sobre toda subclase
+    cargada (módulos de usuario incluidos), con su detector."""
+    from solidum.core.element import defines_nodal_forces
+
+    def sin_pareja(clases):
+        return [k.__qualname__ for k in clases
+                if k.compute_stored_energy is not Element.compute_stored_energy
+                and not defines_nodal_forces(object.__new__(k))]
+
+    clases = _elementos_del_paquete()
+    assert not sin_pareja(clases)
+    assert any(k.compute_stored_energy is not Element.compute_stored_energy for k in clases)
+
+    class SoloEnergia(ElementRegistry.get("Tri3")):
+        def compute_stored_energy(self, U_global, trial=False):
+            return 0.0
+    assert sin_pareja([SoloEnergia]) == ["test_quien_da_su_energia_da_sus_fuerzas_nodales."
+                                         "<locals>.SoloEnergia"]
+
+
+def test_las_fuerzas_internas_de_un_elemento_tienen_su_conversion_y_su_giro_de_ejes():
+    """Revisión del diff de B-0, hallazgo 8: quien implementa sus fuerzas
+    internas (``compute_element_forces``) da también su conversión desde
+    unas fuerzas nodales (``internal_forces_from_nodal``), que usan la
+    perturbación y el camino de Taylor; y un elemento de cinemática no lineal,
+    el giro de sus ejes (``internal_forces_axes_rate``). Sin ellas, la rama
+    lineal perdería sus N/V/M sin aviso."""
+    def faltan(clases):
+        malas = []
+        for k in clases:
+            if k.compute_element_forces is Element.compute_element_forces:
+                continue
+            if k.internal_forces_from_nodal is Element.internal_forces_from_nodal:
+                malas.append(f"{k.__qualname__}: internal_forces_from_nodal")
+            if (k.GEOMETRICALLY_NONLINEAR
+                    and k.internal_forces_axes_rate is Element.internal_forces_axes_rate):
+                malas.append(f"{k.__qualname__}: internal_forces_axes_rate")
+        return malas
+
+    clases = _elementos_del_paquete()
+    assert not faltan(clases)
+    assert any(k.GEOMETRICALLY_NONLINEAR and k.compute_element_forces
+               is not Element.compute_element_forces for k in clases)
+
+    class SinConversion(ElementRegistry.get("Truss2DCorot")):
+        internal_forces_from_nodal = Element.internal_forces_from_nodal
+        internal_forces_axes_rate = Element.internal_forces_axes_rate
+    assert len(faltan([SinConversion])) == 2
+
+
+# Las plantillas son la única entrada a las salidas del elemento (revisión del
+# diff de B-0, hallazgos 1 y 2): fuera de ``core/element.py`` nadie pide una
+# implementación de otro objeto, y ningún elemento llama a una plantilla desde
+# dentro (dos despachos anidados).
+
+#: Implementaciones de las salidas (las pide sólo su plantilla).
+IMPLEMENTACIONES_DE_SALIDA = frozenset({"compute_element_forces", "compute_stored_energy",
+                                        "compute_nodal_forces", "compute_legacy_output"})
+#: Plantillas de las salidas (no se llaman desde un elemento).
+PLANTILLAS = frozenset({"internal_forces", "stored_energy", "nodal_forces",
+                        "compute_internal_forces"})
+
+
+def implementaciones_pedidas(arbol: ast.AST, origen: str) -> list[str]:
+    """Referencias a una implementación de salida de un receptor que no es el
+    propio elemento (``self``/``super()``), o tomadas con ``getattr``."""
+    malas = []
+    for nodo in ast.walk(arbol):
+        if (isinstance(nodo, ast.Attribute) and isinstance(nodo.ctx, ast.Load)
+                and nodo.attr in IMPLEMENTACIONES_DE_SALIDA and not _es_propio(nodo.value)):
+            malas.append(f"{origen}:{nodo.lineno} pide {nodo.attr} de otro objeto")
+        elif (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+              and nodo.func.id == "getattr" and len(nodo.args) >= 2
+              and isinstance(nodo.args[1], ast.Constant)
+              and nodo.args[1].value in IMPLEMENTACIONES_DE_SALIDA):
+            malas.append(f"{origen}:{nodo.lineno} toma {nodo.args[1].value} con getattr")
+    return malas
+
+
+def plantillas_desde_el_elemento(arbol: ast.AST, origen: str) -> list[str]:
+    """Llamadas ``self.<plantilla>(…)`` o ``super().<plantilla>(…)`` dentro de
+    un archivo de elementos."""
+    return [f"{origen}:{nodo.lineno} llama a la plantilla {nodo.func.attr}"
+            for nodo in ast.walk(arbol)
+            if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+            and nodo.func.attr in PLANTILLAS and _es_propio(nodo.func.value)]
+
+
+def _archivos_de_clases_de_elemento() -> set[Path]:
+    """``solidum/elements/`` entero y los archivos de toda clase del MRO de una
+    subclase de ``Element`` del paquete (``OWN_STATE`` incluido), salvo la
+    propia clase base."""
+    archivos = {a.resolve() for a in ELEMENTOS.rglob("*.py")}
+    for elemento in _elementos_del_paquete():
+        for k in elemento.__mro__:
+            if k is not Element and k.__module__.startswith("solidum."):
+                archivos.add(Path(inspect.getsourcefile(k)).resolve())
+    return archivos
+
+
+def test_nadie_pide_una_salida_del_elemento_sin_su_plantilla():
+    base = (PAQUETE / "core" / "element.py").resolve()
+    malas = []
+    for archivo in sorted(PAQUETE.rglob("*.py")):
+        archivo = archivo.resolve()
+        if archivo != base:
+            malas += implementaciones_pedidas(ast.parse(archivo.read_text(encoding="utf-8")),
+                                              archivo.relative_to(PAQUETE).as_posix())
+    assert not malas, ("Pida las salidas por internal_forces, stored_energy, nodal_forces o "
+                       "compute_internal_forces (ADR 0048 punto 6):\n  " + "\n  ".join(malas))
+    for archivo in sorted(_archivos_de_clases_de_elemento()):
+        malas += plantillas_desde_el_elemento(ast.parse(archivo.read_text(encoding="utf-8")),
+                                              archivo.relative_to(PAQUETE).as_posix())
+    assert not malas, ("Dentro de un elemento, llame a la implementación (compute_*), no a la "
+                       "plantilla:\n  " + "\n  ".join(malas))
+    # No vacuidad: el detector ve una implementación pedida y el barrido
+    # recorre los archivos de los elementos.
+    assert implementaciones_pedidas(ast.parse("x = el.compute_stored_energy(U, t)"), "x")
+    assert len(_archivos_de_clases_de_elemento()) > 20
+
+
+@pytest.mark.parametrize("codigo", [
+    "e = el.compute_stored_energy(U, trial)",
+    "f = elem.compute_element_forces(U)",
+    "g = getattr(el, 'compute_nodal_forces')",
+    "h = otro.compute_legacy_output",
+])
+def test_la_prueba_de_plantillas_detecta_cada_implementacion_pedida(codigo):
+    assert implementaciones_pedidas(ast.parse(codigo), "x")
+
+
+@pytest.mark.parametrize("codigo", [
+    "N = self.compute_internal_forces(U)['axial_force']",
+    "f = self.nodal_forces(U, trial)",
+    "e = super().stored_energy(U, trial)",
+])
+def test_la_prueba_de_plantillas_detecta_una_plantilla_llamada_desde_el_elemento(codigo):
+    assert plantillas_desde_el_elemento(ast.parse(codigo), "x")
+
+
+@pytest.mark.parametrize("codigo", [
+    "N = self.compute_legacy_output(U)['axial_force']",
+    "e = super().compute_stored_energy(U, trial)",
+    "f = el.internal_forces(U, equivalent_load=f_eq)",
+])
+def test_la_prueba_de_plantillas_admite_las_entradas(codigo):
+    arbol = ast.parse(codigo)
+    assert not implementaciones_pedidas(arbol, "x")
+    assert not plantillas_desde_el_elemento(arbol, "x")
+
+
+# --- 5. Componente fuera del plano: acceso único (paso B-0 del ADR 0048) -----
+#
+# Toda lectura de ``σ_zz`` o ``ε_zz`` de la salida pasa por
+# ``Element.point_out_of_plane_stress``/``point_out_of_plane_strain`` o por
+# ``Family.points_out_of_plane_stress``: el paso B da ahí, con una base no
+# virgen, la linealización de la fórmula del material en la base (revisión del
+# plan del paso B, hallazgo 6). Prueba sintáctica sobre todo ``solidum/``,
+# salvo los archivos de los materiales (que se llaman entre sí) y el cuerpo de
+# los tres puntos de acceso.
+
+FUERA_DEL_PLANO = frozenset({"out_of_plane_stress", "out_of_plane_strain",
+                             "batch_out_of_plane_stress"})
+#: ``(archivo relativo a solidum/, función)`` que pueden llamar al material.
+ACCESOS_FUERA_DEL_PLANO = {("core/element.py", "point_out_of_plane_stress"),
+                           ("core/element.py", "point_out_of_plane_strain"),
+                           ("math/batch/family.py", "points_out_of_plane_stress")}
+
+
+def _nombra_fuera_del_plano(texto: str) -> bool:
+    """Una cadena del código que nombra el método del material (o empieza su
+    nombre: f-string, concatenación): sin espacios, para no ver los textos."""
+    return (not any(c.isspace() for c in texto)
+            and (texto in FUERA_DEL_PLANO or texto.startswith(("out_of_plane_",
+                                                               "batch_out_of_plane_"))))
+
+
+def _docstrings(arbol: ast.AST) -> set[int]:
+    """``id`` de las constantes que son docstrings."""
+    ids = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            cuerpo = nodo.body
+            if (cuerpo and isinstance(cuerpo[0], ast.Expr)
+                    and isinstance(cuerpo[0].value, ast.Constant)
+                    and isinstance(cuerpo[0].value.value, str)):
+                ids.add(id(cuerpo[0].value))
+    return ids
+
+
+def lecturas_fuera_del_plano(arbol: ast.AST, origen: str, permitidas=frozenset()) -> list[str]:
+    """Referencias a ``out_of_plane_*`` fuera de las funciones ``permitidas``,
+    como ``origen:línea``: el atributo leído y toda cadena del código que nombre
+    el método (``getattr`` con el nombre, con una f-string o una concatenación,
+    el nombre en una variable, ``methodcaller``, ``__dict__``…; revisión del
+    diff de B-0, hallazgo 6). Los docstrings y los textos con espacios no
+    cuentan."""
+    excluidos = _docstrings(arbol)
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and nodo.name in permitidas:
+            excluidos.update(id(n) for n in ast.walk(nodo))
+    malas = []
+    for nodo in ast.walk(arbol):
+        if id(nodo) in excluidos:
+            continue
+        if (isinstance(nodo, ast.Attribute) and isinstance(nodo.ctx, ast.Load)
+                and nodo.attr in FUERA_DEL_PLANO):
+            malas.append(f"{origen}:{nodo.lineno} usa {nodo.attr}")
+        elif (isinstance(nodo, ast.Constant) and isinstance(nodo.value, str)
+              and _nombra_fuera_del_plano(nodo.value)):
+            malas.append(f"{origen}:{nodo.lineno} nombra {nodo.value!r}")
+    return malas
+
+
+def _archivos_de_materiales() -> set[Path]:
+    """Archivos que definen una clase del MRO de un material cargado (los del
+    paquete y los de los módulos de usuario)."""
+    from solidum.core.material import Material
+    _cargar_modulos_de_usuario()
+    archivos = {PAQUETE / "core" / "material.py"}
+    for material in _subclases(Material):
+        for k in material.__mro__:
+            if k.__module__.startswith("solidum."):
+                archivos.add(Path(inspect.getsourcefile(k)).resolve())
+    return archivos
+
+
+def test_nadie_lee_la_componente_fuera_del_plano_sin_el_acceso_unico():
+    materiales = _archivos_de_materiales()
+    malas = []
+    for archivo in sorted(PAQUETE.rglob("*.py")):
+        archivo = archivo.resolve()
+        if archivo in materiales:
+            continue
+        rel = archivo.relative_to(PAQUETE).as_posix()
+        permitidas = {f for a, f in ACCESOS_FUERA_DEL_PLANO if a == rel}
+        malas += lecturas_fuera_del_plano(ast.parse(archivo.read_text(encoding="utf-8")),
+                                          rel, permitidas)
+    assert not malas, ("Lea σ_zz/ε_zz por Element.point_out_of_plane_stress/strain o "
+                       "Family.points_out_of_plane_stress (ADR 0048 punto 4):\n  "
+                       + "\n  ".join(malas))
+    # No vacuidad: los tres accesos existen y llaman al material.
+    for rel, funcion in ACCESOS_FUERA_DEL_PLANO:
+        arbol = ast.parse((PAQUETE / rel).read_text(encoding="utf-8"))
+        assert lecturas_fuera_del_plano(arbol, rel), rel
+
+
+@pytest.mark.parametrize("codigo", [
+    "s = el.material.out_of_plane_stress(sig, v)",
+    "e = self.material.out_of_plane_strain(S[g], vars_[g])",
+    "z = fam.material.batch_out_of_plane_stress(sig, S)",
+    "f = el.material.out_of_plane_stress",
+    "f = getattr(m, 'out_of_plane_stress')",
+    "f = getattr(m, f'out_of_plane_{q}')",
+    "f = getattr(m, 'out_of_plane_' + q)",
+    "nombre = 'out_of_plane_strain'",
+    "f = operator.methodcaller('out_of_plane_stress', s, v)",
+    "f = type(m).__dict__['batch_out_of_plane_stress']",
+    "f = inspect.getattr_static(m, 'out_of_plane_stress')",
+])
+def test_la_prueba_fuera_del_plano_detecta_cada_lectura_directa(codigo):
+    assert lecturas_fuera_del_plano(ast.parse(codigo), "x")
+
+
+@pytest.mark.parametrize("codigo", [
+    "s = el.point_out_of_plane_stress(g, sig, trial)",
+    "e = self.point_out_of_plane_strain(g, S[g])",
+    "z = fam.points_out_of_plane_stress(sig, rows, trial)",
+    "def f():\n    '''Lee ``out_of_plane_stress`` por el acceso.'''",
+    "raise ValueError('el material no da out_of_plane_strain')",
+])
+def test_la_prueba_fuera_del_plano_admite_los_accesos(codigo):
+    assert not lecturas_fuera_del_plano(ast.parse(codigo), "x")
+
+
+def test_el_acceso_fuera_del_plano_da_la_formula_del_material_con_el_estado_pedido():
+    """Por elemento y por familia: la fórmula del material con las variables
+    confirmadas (o de prueba) del punto pedido, en deformación plana con
+    plasticidad (``σ_zz`` depende de la deformación plástica)."""
+    from solidum.core.domain import Domain
+    from solidum.math.assembly import Assembler
+    mat = MaterialRegistry.get("VonMises2D")(E=2.0e11, nu=0.3, sigma_y=2.0e8, H=1.0e9,
+                                              hypothesis="plane_strain")
+    el = _construir("Quad4", mat)
+    rng = np.random.default_rng(5)
+    el.compute_element_state(4.0e-3 * rng.standard_normal(8))
+    el.commit_state()
+    el.compute_element_state(6.0e-3 * rng.standard_normal(8))
+    assert not _iguales(el.state.vars, el.state.vars_trial)
+    sig = 1.0e8 * np.array([1.0, -0.5, 0.3])
+    for g in range(el.state.num_ip):
+        for trial, vars_ in ((False, el.state.vars), (True, el.state.vars_trial)):
+            esperado = float(mat.out_of_plane_stress(sig, vars_[g]))
+            assert el.point_out_of_plane_stress(g, sig, trial) == esperado
+            assert el.point_out_of_plane_strain(g, sig, trial) == mat.out_of_plane_strain(
+                sig, vars_[g])
+    # Familia: los puntos pedidos, en el orden pedido, con sus filas de estado.
+    dom = Domain()
+    nodos = [dom.add_node(i + 1, c) for i, c in enumerate(
+        ([0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [1.0, 1.0], [2.0, 1.0]))]
+    Quad4 = ElementRegistry.get("Quad4")
+    dom.add_element(Quad4(1, [nodos[0], nodos[1], nodos[4], nodos[3]], mat))
+    dom.add_element(Quad4(2, [nodos[1], nodos[2], nodos[5], nodos[4]], mat))
+    for k in (0, 3):
+        nodos[k].fix_dof("ux", 0.0)
+        nodos[k].fix_dof("uy", 0.0)
+    dom.generate_equation_numbers()
+    asm = Assembler(dom, batch=True)
+    asm.assemble_non_linear_system(np.zeros(dom.total_dofs))
+    (fam,) = asm.families
+    P = fam.n_elements * fam.n_gp
+    st = fam.state
+    st.S_committed[:] = rng.standard_normal(st.S_committed.shape) * 1.0e-3
+    st.S_trial[:] = rng.standard_normal(st.S_trial.shape) * 1.0e-3
+    sigmas = 1.0e8 * rng.standard_normal((P, 3))
+    filas = np.array([5, 0, 3], dtype=np.int64)
+    for trial, S in ((False, st.S_committed), (True, st.S_trial)):
+        np.testing.assert_array_equal(fam.points_out_of_plane_stress(sigmas[filas], filas, trial),
+                                      mat.batch_out_of_plane_stress(sigmas[filas], S[filas]))
+        np.testing.assert_array_equal(fam.points_out_of_plane_stress(sigmas, None, trial),
+                                      mat.batch_out_of_plane_stress(sigmas, S))

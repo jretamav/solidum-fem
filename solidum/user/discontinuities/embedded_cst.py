@@ -429,7 +429,7 @@ class CST_Embedded2D(Element):
     # Post-procesamiento (compute_gauss_state extendido)
     # ------------------------------------------------------------------
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         gs = self.compute_gauss_state(U_global)
         return {'stress': gs['stress'][0], 'strain': gs['strain'][0]}
 

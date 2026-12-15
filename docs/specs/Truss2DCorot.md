@@ -129,7 +129,7 @@ references:
 ## Implementación
 
 - **Archivo**: [solidum/elements/truss.py](../../solidum/elements/truss.py)
-- **Clase**: `Truss2DCorot` — hereda de `Truss2D` (reutiliza `__init__`, `ClassVar`s y metadatos de registro) y sobrescribe `compute_element_state` y `compute_internal_forces` para evaluar cosenos directores y longitud en configuración corriente.
+- **Clase**: `Truss2DCorot` — hereda de `Truss2D` (reutiliza `__init__`, `ClassVar`s y metadatos de registro) y sobrescribe `compute_element_state` y `compute_legacy_output` (el diccionario de `compute_internal_forces`, método plantilla desde el paso B-0 del ADR 0048) para evaluar cosenos directores y longitud en configuración corriente.
 - **Tests**: [tests/test_truss.py](../../tests/test_truss.py) · `TestTruss2DCorot` — tres tests, uno por cada `acceptance`:
   - `test_acceptance_linear_limit_matches_truss2d` (criterio 1).
   - `test_acceptance_rigid_body_rotation` (criterio 2).

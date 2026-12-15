@@ -799,6 +799,98 @@ class TestAlcance(unittest.TestCase):
 # Arquitectura
 # ---------------------------------------------------------------------------
 
+class TestInerciaDeLaTangente(unittest.TestCase):
+    """``tangent_inertia``: la función única del recuento (ADR 0045; paso B-0
+    del ADR 0048, hallazgo 11 del arquitecto), que usan el monitor y, en el
+    paso B, los integradores lineales sobre una base."""
+
+    def test_cuenta_los_autovalores_negativos_y_libera_la_factorizacion(self):
+        K = sp.csc_matrix(np.diag([4.0, -2.0, 3.0, -1.0]))
+        liberadas = []
+        real = LDLTSolver.factorize
+
+        def factorize(solver, A, **kw):
+            factor = real(solver, A, **kw)
+            release = factor.release
+            factor.release = lambda: (liberadas.append(True), release())
+            return factor
+        with mock.patch.object(LDLTSolver, "factorize", factorize):
+            r = stab.tangent_inertia(K, "superlu",
+                                     use_factor=lambda f, n: (n, f.solve(np.ones(4))))
+        self.assertTrue(r.factorized)
+        self.assertEqual(r.negative, 2)
+        self.assertFalse(r.indeterminate)
+        self.assertIsNone(r.reason)
+        self.assertEqual(r.extra[0], 2)
+        np.testing.assert_allclose(r.extra[1], [0.25, -0.5, 1.0 / 3.0, -1.0])
+        self.assertEqual(liberadas, [True])
+
+    def test_libera_la_factorizacion_aunque_falle_quien_la_usa(self):
+        liberadas = []
+        real = LDLTSolver.factorize
+
+        def factorize(solver, A, **kw):
+            factor = real(solver, A, **kw)
+            release = factor.release
+            factor.release = lambda: (liberadas.append(True), release())
+            return factor
+
+        def falla(factor, negative):
+            raise KeyError("quien la usa")
+        with mock.patch.object(LDLTSolver, "factorize", factorize):
+            with self.assertRaises(KeyError):
+                stab.tangent_inertia(sp.csc_matrix(np.eye(3)), "superlu", use_factor=falla)
+        self.assertEqual(liberadas, [True])
+
+    def test_un_fallo_de_la_factorizacion_es_no_comprobado_y_la_memoria_se_informa(self):
+        with mock.patch.object(LDLTSolver, "factorize", side_effect=RuntimeError("pivote")):
+            r = stab.tangent_inertia(sp.csc_matrix(np.eye(2)), "superlu")
+        self.assertFalse(r.factorized)
+        self.assertIsNone(r.negative)
+        self.assertIn("pivote", r.reason)
+        with mock.patch.object(LDLTSolver, "factorize", side_effect=MemoryError("sin RAM")):
+            r = stab.tangent_inertia(sp.csc_matrix(np.eye(2)), "superlu")
+        self.assertFalse(r.factorized)
+        self.assertEqual(r.out_of_memory, "al factorizar la tangente (sin RAM)")
+
+    def test_la_memoria_agotada_al_confirmar_se_informa_y_se_libera(self):
+        """Revisión del diff de B-0, hallazgo 4: como al factorizar; antes la
+        excepción abortaba el análisis."""
+        liberadas = []
+        real = LDLTSolver.factorize
+
+        def factorize(solver, A, **kw):
+            factor = real(solver, A, **kw)
+            release = factor.release
+            factor.release = lambda: (liberadas.append(True), release())
+            factor.n_small_pivots = 1          # candidato a «indeterminado»
+            return factor
+        with mock.patch.object(LDLTSolver, "factorize", factorize), \
+                mock.patch.object(stab, "nearest_zero_scaled_eigenvalue",
+                                  side_effect=MemoryError("ARPACK")):
+            r = stab.tangent_inertia(sp.csc_matrix(np.eye(3)), "superlu")
+        self.assertEqual(r.out_of_memory, "al confirmar el autovalor más cercano a cero (ARPACK)")
+        self.assertIsNone(r.negative)
+        self.assertEqual(liberadas, [True])
+
+    def test_sin_motor_es_no_comprobado(self):
+        r = stab.tangent_inertia(sp.csc_matrix(np.eye(2)), None)
+        self.assertFalse(r.factorized)
+        self.assertIsNone(r.negative)
+        self.assertIsNotNone(r.reason)
+
+    def test_el_plan_de_inercia_da_el_motor_o_el_motivo(self):
+        """Hallazgo 3: una sola regla de motor y alcance para el monitor y los
+        integradores."""
+        dom, _, _ = columna(2)
+        self.assertEqual(stab.inertia_plan(dom, "lu"), ("superlu", None))
+        motor, motivo = stab.inertia_plan(dom, "iterative:amg")
+        self.assertIsNone(motor)
+        self.assertIn("iterativo", motivo)
+        with mock.patch.object(stab, "inertia_scope", return_value="la tangente no es simétrica"):
+            self.assertEqual(stab.inertia_plan(dom, "lu"), (None, "la tangente no es simétrica"))
+
+
 class TestArquitectura(unittest.TestCase):
 
     def test_resultados_identicos_con_y_sin_monitor(self):

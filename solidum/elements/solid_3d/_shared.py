@@ -950,7 +950,7 @@ class _HigherOrderSolid3D(_SolidLoads3D, Element):
     # Salida por punto de Gauss (ADR 0012)
     # ------------------------------------------------------------------
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Promedio del campo σ y ε sobre los puntos de Gauss del elemento.
 
         Para acceso no promediado por punto de integración úsese

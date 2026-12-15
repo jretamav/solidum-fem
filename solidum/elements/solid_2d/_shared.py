@@ -594,7 +594,7 @@ class _HigherOrderSolid2D(_PlaneSolidLoads, Element):
             F_int_e += F_contrib
         return K_e, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """API legada: devuelve ``{stress, strain}`` promediados sobre
         los puntos de Gauss del elemento (consumida por el VTK exporter
         y scripts de post-proceso libre).

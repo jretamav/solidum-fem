@@ -127,7 +127,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
 
         return K_M + K_G, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material_response(0, epsilon)
@@ -145,8 +145,8 @@ class Cable2DCorot(CorotAxialMixin, Element):
         _, c_t, s_t, _ = self._current_geometry(u_e, self._kinematics_flag(False))
         return np.array([c_t, s_t])
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N en ejes locales, tracción positiva (§5).
 
         La unilateralidad (N≥0, cero cuando slack) está delegada al material;
@@ -157,7 +157,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         carga distribuida, ejes globales) se devuelven las fuerzas de extremo
         netas ``F_int − f_eq`` proyectadas sobre el eje, distintas en i y j.
         """
-        N = self.compute_internal_forces(U_global)['axial_force']
+        N = self.compute_legacy_output(U_global)['axial_force']
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)
@@ -326,7 +326,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         F_int_e = N * d
         return K_M + K_G, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         epsilon = self._current_geometry(u_e, self._kinematics_flag(False))[-1] / self.L0
         sigma, _, _ = self.material_response(0, epsilon)
@@ -344,8 +344,8 @@ class Cable3DCorot(CorotAxialMixin, Element):
         _, cx, cy, cz, _ = self._current_geometry(u_e, self._kinematics_flag(False))
         return np.array([cx, cy, cz])
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N en ejes locales, tracción positiva (§5).
 
         La unilateralidad está delegada al material (ver Cable2DCorot).
@@ -355,7 +355,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         carga distribuida, ejes globales) se devuelven las fuerzas de extremo
         netas ``F_int − f_eq`` proyectadas sobre el eje, distintas en i y j.
         """
-        N = self.compute_internal_forces(U_global)['axial_force']
+        N = self.compute_legacy_output(U_global)['axial_force']
         N_i = N_j = N
         if equivalent_load is not None:
             u_e = self.get_local_displacements(U_global)

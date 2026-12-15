@@ -72,6 +72,7 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _dof_labels,
     _log,
+    fixed_stiffness,
     massless_error,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
@@ -154,14 +155,15 @@ class CentralDifferenceSolver(TransientTerminationMixin):
     #: Opción booleana que vuelve no lineal al solver (ADR 0048 punto 8): con
     #: ella, ``FIXED_STIFFNESS`` es una propiedad de la instancia, y el lector
     #: YAML y los mensajes la leen sin construir el solver
-    #: (``model_checks.solver_fixed_stiffness``).
+    #: (``_shared.solver_fixed_stiffness``).
     FIXED_STIFFNESS_OPTION = "nonlinear"
 
     @property
     def FIXED_STIFFNESS(self) -> bool:  # noqa: N802 — contrato declarativo
-        """Rigidez fija (ADR 0043): la versión lineal usa la de ``U = 0``; con
-        ``nonlinear=True`` se reevalúan las fuerzas internas en cada paso."""
-        return not self.nonlinear
+        """Rigidez fija (ADR 0043): la versión lineal usa la de su base; con
+        ``nonlinear=True`` se reevalúan las fuerzas internas en cada paso. La
+        decide la regla única de la opción (``fixed_stiffness``)."""
+        return fixed_stiffness(self)
 
     def __init__(
         self,

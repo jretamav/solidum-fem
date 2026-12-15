@@ -39,7 +39,9 @@ comiteado: es una función pura de ``(dominio, U)``; la historia interna
 (plasticidad, daño) entra por el estado committed de cada punto de Gauss,
 como en cualquier reevaluación.
 
-En 2D la componente ``σ_zz`` la aporta ``material.out_of_plane_stress``:
+En 2D la componente ``σ_zz`` la aporta el material (``out_of_plane_stress``,
+por el acceso único ``Element.point_out_of_plane_stress`` o
+``Family.points_out_of_plane_stress``):
 nula en plane stress y ``≠ 0`` en plane strain, donde el Von Mises en plano
 ``√(σ_xx² + σ_yy² − σ_xx·σ_yy + 3τ²)`` sería el invariante equivocado. Las
 componentes ``yz``/``xz`` son cero en 2D. ``Internal_State`` es el promedio
@@ -301,7 +303,7 @@ def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> n
     :data:`STRESS_COMPONENT_NAMES`. Camino por elemento.
 
     Evalúa ``compute_gauss_state(U)`` y promedia sobre los puntos de Gauss.
-    En 2D completa ``σ_zz`` con ``material.out_of_plane_stress`` punto a
+    En 2D completa ``σ_zz`` con ``point_out_of_plane_stress`` punto a
     punto (usa el estado committed de cada punto, como la propia
     reevaluación). Ceros si ``U`` es ``None`` o el elemento no es un sólido
     mecánico. Un elemento que convierte su propio estado lo lee del estado
@@ -322,11 +324,9 @@ def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> n
     if avg.size == 6:
         return avg
     if avg.size == 3:
-        state_vars = getattr(getattr(elem, "state", None), "vars", None)
         szz = 0.0
         for idx, sig in enumerate(stresses):
-            sv = state_vars[idx] if state_vars is not None and idx < len(state_vars) else None
-            szz += float(elem.material.out_of_plane_stress(sig, sv))
+            szz += elem.point_out_of_plane_stress(idx, sig)
         szz /= stresses.shape[0]
         out[0], out[1], out[2], out[3] = avg[0], avg[1], szz, avg[2]
         return out
@@ -528,7 +528,7 @@ def _internal_force_fields(elements, slot, conn_by_type: dict,
     de cada elemento que lo implementa, sin carga equivalente (fuerzas
     nodales ``K·u``: exactas sin carga distribuida sobre el elemento).
     """
-    from solidum.core.element import Element
+    from solidum.core.element import defines_element_forces
 
     if element_forces is None and U is None:
         return {}
@@ -538,7 +538,7 @@ def _internal_force_fields(elements, slot, conn_by_type: dict,
             continue
         if element_forces is not None:
             forces = element_forces.get(elem.id)
-        elif type(elem).internal_forces is Element.internal_forces:
+        elif not defines_element_forces(elem):
             forces = None
         else:
             forces = elem.internal_forces(U)
@@ -606,8 +606,7 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False):
     szz = None
     if sig.shape[2] == 3:
         P = N * fam.n_gp
-        rows = fam.material.batch_out_of_plane_stress(
-            sig.reshape(P, 3), fam.state.S_committed)
+        rows = fam.points_out_of_plane_stress(sig.reshape(P, 3))
         szz = np.asarray(rows, dtype=float).reshape(N, fam.n_gp).mean(axis=1)
     stress[:] = _six_components(avg, szz)
     return stress, flux, state
@@ -1067,7 +1066,7 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
     sig_v = (st.sig_trial if trial else st.sig_committed)[rows]
     szz = None
     if sig_v.shape[1] == 3:
-        szz = np.asarray(fam.material.batch_out_of_plane_stress(sig_v, S), dtype=float)
+        szz = np.asarray(fam.points_out_of_plane_stress(sig_v, rows, trial), dtype=float)
     sig = _six_components(sig_v, szz)
     ids = np.repeat([e.id for e in members], n_gp)
     point = np.tile(np.arange(1, n_gp + 1), len(members))
@@ -1131,8 +1130,7 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
     for g in range(n_gp):
         s = np.atleast_1d(np.asarray(stresses[g], dtype=float))
         if s.size == 3:
-            sv = states[g] if states is not None else None
-            szz = float(elem.material.out_of_plane_stress(s, sv))
+            szz = elem.point_out_of_plane_stress(g, s, trial)
             sig[g] = _six_components(s.reshape(1, 3), np.array([szz]))[0]
         elif s.size == 6:
             sig[g] = s

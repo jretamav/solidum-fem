@@ -502,6 +502,43 @@ def test_un_solver_cuya_rigidez_fija_decide_la_instancia_declara_su_opcion():
         fixed_stiffness_option(SinOpcion)
 
 
+@pytest.mark.parametrize("nonlinear", [False, True])
+def test_la_rigidez_fija_de_la_instancia_sale_de_la_misma_regla_que_la_del_yaml(nonlinear):
+    """Paso B-0 del ADR 0048 (revisión del plan, hallazgo 15): sin mixin, una
+    sola regla. ``fixed_stiffness(solver)`` y la propiedad de la clase dan lo
+    que ``solver_fixed_stiffness`` decide con el valor de la opción de la
+    instancia, y una propiedad que contradiga la opción no cambia lo que el
+    análisis cree."""
+    from solidum.math.solvers._shared import fixed_stiffness
+    from solidum.math.solvers.model_checks import solver_fixed_stiffness
+    dom, F = _barra(Elastic1D(E=E, density=1.0))
+    cls = SolverRegistry.get("CentralDifferenceSolver")
+    s = cls(Assembler(dom), t_end=1.0e-6, dt=1.0e-6, nonlinear=nonlinear)
+    esperado = solver_fixed_stiffness(cls, {"nonlinear": nonlinear})
+    assert esperado is (not nonlinear)
+    assert fixed_stiffness(s) is esperado
+    assert s.FIXED_STIFFNESS is esperado
+
+    class Contradice(cls):
+        @property
+        def FIXED_STIFFNESS(self):  # noqa: N802
+            return self.nonlinear
+    s = Contradice(Assembler(dom), t_end=1.0e-6, dt=1.0e-6, nonlinear=nonlinear)
+    assert fixed_stiffness(s) is esperado
+
+
+def test_un_solver_que_guarda_su_opcion_con_otro_nombre_da_un_error_claro():
+    """Revisión del diff de B-0, hallazgo 9: la opción se lee en el atributo de
+    la instancia con su mismo nombre; si falta, el error lo dice (antes, un
+    ``AttributeError`` sin consejo)."""
+    from solidum.math.solvers._shared import fixed_stiffness
+    dom, F = _barra(Elastic1D(E=E, density=1.0))
+    s = CentralDifferenceSolver(Assembler(dom), t_end=1.0e-6, dt=1.0e-6)
+    s._nonlinear = s.__dict__.pop("nonlinear")
+    with pytest.raises(TypeError, match="guarde la opción con su mismo nombre"):
+        fixed_stiffness(s)
+
+
 # --- Vigencia de la base ----------------------------------------------------------
 
 

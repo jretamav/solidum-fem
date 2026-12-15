@@ -147,14 +147,14 @@ class _QuadraticTruss(LineElementMixin, Element):
                         for g in range(2)])
         return eps, sig
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Utilidad de post-proceso: axial, esfuerzo y deformación en los dos
         puntos de Gauss."""
         eps, sig = self._gauss_axial(U_global)
         return {'axial_force': self.A * sig, 'stress': sig, 'strain': eps}
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): ``N`` en los extremos, tracción positiva
         (Reglas §5), por extrapolación lineal desde los puntos de Gauss.
 

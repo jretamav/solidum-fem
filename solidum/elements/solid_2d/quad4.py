@@ -90,7 +90,7 @@ class Quad4(_PlaneSolidLoads, Element):
 
         return K_e, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Promedios de σ y ε sobre el elemento (utilidad rápida).
 
         Para visualizar el campo no promediado úsese ``compute_gauss_state``.

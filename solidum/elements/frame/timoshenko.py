@@ -130,7 +130,7 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
         F_int_e = self.T.T @ F_int_local
         return K_global, F_int_e
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         u_e = self.get_local_displacements(U_global)
         _, F_int = self.compute_element_state(u_e)
         # Doble rotación ``T @ (T.T @ F_int_local)`` = identidad (T ortogonal);
@@ -150,8 +150,8 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
             'strain': epsilon,
         }
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N, V, M en nodos i, j, convención §5."""
         u_e = self.get_local_displacements(U_global)
         _, F_int = self.compute_element_state(u_e)

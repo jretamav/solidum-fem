@@ -170,7 +170,7 @@ def test_la_energia_se_comprueba_al_crear_la_columna(tmp_path, defecto, error):
     d = _modelo(ContactPenalty(K_n=1.0), gap=0.0, uy_top=-1.0, ux_top=0.0)
     el = d.elements[1]
     if defecto == "sin_nodal_forces":
-        el.nodal_forces = None
+        el.compute_nodal_forces = None
     else:
         el.GEOMETRICALLY_NONLINEAR = True
     asm = Assembler(d)

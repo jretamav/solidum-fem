@@ -438,6 +438,24 @@ class Family:
         S = self.state.S_trial if trial else self.state.S_committed
         return S[:, col].reshape(self.n_elements, self.n_gp).mean(axis=1)
 
+    def points_out_of_plane_stress(self, sigma: np.ndarray, rows=None,
+                                   trial: bool = False) -> np.ndarray:
+        """``σ_zz`` ``(P,)`` de los puntos ``rows`` de la familia (índices de
+        fila de sus arreglos de estado; ``None``: todos, en orden) para sus
+        esfuerzos del plano ``sigma`` ``(P, 3)``, con las variables internas
+        confirmadas o, con ``trial``, las de prueba:
+        ``batch_out_of_plane_stress`` del material.
+
+        Punto de acceso único de la salida por familias a la componente fuera
+        del plano (ADR 0048 punto 4), el de ``Element.point_out_of_plane_stress``
+        en los elementos sueltos: ningún lector llama al material
+        directamente (prueba sintáctica), para que una base no virgen pueda
+        dar aquí la linealización en la base (paso B)."""
+        S = self.state.S_trial if trial else self.state.S_committed
+        if rows is not None:
+            S = S[rows]
+        return self.material.batch_out_of_plane_stress(sigma, S)
+
 
 def build_families(elements: list, dof_indices: list[list[int]],
                    memory_budget: int | None = None,

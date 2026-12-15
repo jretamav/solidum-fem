@@ -146,7 +146,7 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
         K_local, F_int_local = self._integrate_section(self._B, self._wL, u_local)
         return self.T.T @ K_local @ self.T, self.T.T @ F_int_local
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Diccionario legado de post-proceso (no es el contrato del ADR 0002).
 
         Con material: fuerzas de extremo, ``stress`` y ``strain`` axiales del
@@ -182,8 +182,8 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
             out['section_forces'] = s
         return out
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N, V, M en nodos i, j, convención §5."""
         u_e = self.get_local_displacements(U_global)
         _, F_int = self._evaluate_without_trace(u_e)

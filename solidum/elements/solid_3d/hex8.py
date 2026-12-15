@@ -112,7 +112,7 @@ class Hex8(_SolidLoads3D, Element):
     # Salida por punto de Gauss (ADR 0012: sólidos no exponen internal_forces)
     # ------------------------------------------------------------------
 
-    def compute_internal_forces(self, U_global: np.ndarray) -> dict:
+    def compute_legacy_output(self, U_global: np.ndarray) -> dict:
         """Promedio del campo σ y ε sobre los puntos de Gauss (utilidad rápida).
 
         Para visualizar el campo no promediado úsese ``compute_gauss_state``.

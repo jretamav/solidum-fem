@@ -162,7 +162,7 @@ Resumen ágil de Reglas.md §4 (la fuente es ese párrafo).
 
 ## 7. Convenciones críticas a no olvidar
 
-- **Signos**: convención única del proyecto (Reglas.md §5). 2D interno = stress-resultant; 2D público (`internal_forces`) = sagging-positivo de vigas. La traducción B↔A vive dentro de `internal_forces()` de cada elemento 2D.
+- **Signos**: convención única del proyecto (Reglas.md §5). 2D interno = stress-resultant; 2D público (`internal_forces`) = sagging-positivo de vigas. La traducción B↔A vive dentro de las fuerzas internas de cada elemento 2D (`compute_element_forces`, que pide el método plantilla `internal_forces()`).
 - **Idioma**: política híbrida por capa (Reglas.md §6 — política revisada 2026-05-20 al abrir el repo al público). Externa pública (README, CITATION, CONTRIBUTING, paper.md, manuscritos) en **inglés**; manuales **bilingües ES+EN** (español canónico, inglés generado por la IA con glosario terminológico — glosario pendiente en `manuals/glossary.md`); documental navegacional (STATUS, ROADMAP, ONBOARDING, MATRIZ, catálogos) en **español**; interna técnica (specs, ADRs, docstrings, commits) en **español**; identificadores de código en **inglés**. Detalle en `Reglas.md` §6.
 - **Térmico** (Reglas.md §5): `q̄ > 0` ⇔ flujo **saliente** del dominio (enfriamiento); borde sin condición ⇒ adiabático. El problema térmico **no usa notación Voigt** — `∇T` es un vector genuino, así que la matriz `B` es el gradiente crudo `∂N/∂x` y los elementos declaran `FLUX_DIM`, no `STRAIN_DIM`. Defaults **invertidos** respecto a la dinámica estructural: capacidad `lumped` y `θ = 1`, ambos por el principio del máximo de la ecuación de difusión.
 - **Unidades**: el sistema no convierte. El usuario es responsable de la consistencia (Reglas.md §5 + ADR 0008).

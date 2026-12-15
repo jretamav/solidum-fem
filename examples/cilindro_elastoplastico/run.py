@@ -120,7 +120,7 @@ def presion_media(domain) -> np.ndarray:
     out = []
     for el in domain.elements.values():
         for k, sig in enumerate(el.state.stresses):
-            szz = el.material.out_of_plane_stress(sig, el.state.vars[k])
+            szz = el.point_out_of_plane_stress(k, sig)
             out.append((sig[0] + sig[1] + szz) / 3)
     return np.array(out)
 

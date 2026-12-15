@@ -311,7 +311,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         ])
         return B, v, q
 
-    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+    def compute_stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
         """``½·q·v = ½·(N·Δl + M₁·θ̄₁ + M₂·θ̄₂)`` en el sistema básico (ADR 0038,
         «Enmienda del 2026-11-29»); con sección es ``½·Σ_g w_g·L₀·s_g·e_g``.
         ``½·u_e·f_e`` contaría además el movimiento de cuerpo rígido."""
@@ -319,7 +319,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         return 0.5 * float(q @ v) + self._initial_force_energy(u_e, trial)
 
-    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+    def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """``f_e = Bᵀ·q`` con la geometría corriente en ``U_global`` y ``q``
         del estado confirmado (o de prueba)."""
         B, _, q = self._basic_state(U_global, trial)
@@ -330,7 +330,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
             f = f + G0 @ np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         return f
 
-    def compute_internal_forces(self, U_global):
+    def compute_legacy_output(self, U_global):
         """Diccionario legado de post-proceso (no es el contrato del ADR 0002).
 
         Fuerzas de extremo proyectadas en el sistema corotado. Con material,
@@ -364,8 +364,8 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
             out['section_forces'] = q
         return out
 
-    def internal_forces(self, U_global: np.ndarray,
-                        equivalent_load: np.ndarray | None = None) -> ElementForces:
+    def compute_element_forces(self, U_global: np.ndarray,
+                               equivalent_load: np.ndarray | None = None) -> ElementForces:
         """API pública (ADR 0002): N, V, M en nodos i, j, convención §5.
 
         Usa los cosenos directores de la configuración corriente (corotacional);

@@ -142,7 +142,7 @@ class CorotAxialMixin(CorotLinearizationMixin):
         s = (self.state.stresses_trial if trial else self.state.stresses)[0]
         return 0.0 if s is None else float(np.asarray(s, dtype=float).reshape(-1)[0])
 
-    def stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
+    def compute_stored_energy(self, U_global: np.ndarray, trial: bool = False) -> float:
         """``½·σ·ε·A·L₀`` (ADR 0038, «Enmienda del 2026-11-29»): la fuerza axial
         por el alargamiento, ``½·N·(l − L₀)``. ``½·u_e·f_e`` contaría además el
         movimiento de cuerpo rígido de la barra (con 90° de giro, 1001 veces
@@ -152,7 +152,7 @@ class CorotAxialMixin(CorotLinearizationMixin):
         u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         return energy + self._initial_force_energy(u_e, trial)
 
-    def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
+    def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """``f_e = N·[−e, e]`` con el eje corriente en ``U_global`` y ``N``
         del estado confirmado (o de prueba): la fuerza interna del elemento
         en ese estado, sin evaluar el material. Con el estado de un análisis

@@ -85,6 +85,10 @@ from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONS
 from solidum.core.dof_names import translation_dims
 from solidum.math.linalg.base import backward_error, backward_error_scaling  # noqa: F401 (reexportados, ADR 0045)
 from solidum.math.solvers._shared import _log
+from solidum.math.solvers._shared import (  # noqa: F401 (reexportadas, ADR 0048 punto 8)
+    fixed_stiffness_option,
+    solver_fixed_stiffness,
+)
 from solidum.math.solvers.diagnostics import IllPosedSystemError, MechanismError
 
 _AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
@@ -719,36 +723,6 @@ def warn_if_ill_conditioned(kappa: float | None, solver: str = "") -> bool:
         f"número de elementos). κ̃ se estima sobre la matriz escalada por su "
         f"diagonal: no depende de las unidades.")
     return True
-
-
-def fixed_stiffness_option(cls) -> str | None:
-    """La opción booleana que vuelve no lineal a un solver cuya rigidez fija
-    decide la instancia (``FIXED_STIFFNESS`` propiedad), o ``None`` si la
-    decide la clase. Una propiedad sin ``FIXED_STIFFNESS_OPTION`` es un error
-    del contrato (ADR 0048 punto 8; lo exige un barrido)."""
-    flag = inspect.getattr_static(cls, "FIXED_STIFFNESS", None)
-    if not isinstance(flag, property):
-        return None
-    option = getattr(cls, "FIXED_STIFFNESS_OPTION", None)
-    if not isinstance(option, str):
-        raise TypeError(
-            f"{cls.__name__}: FIXED_STIFFNESS es una propiedad de la instancia y la clase no "
-            f"declara FIXED_STIFFNESS_OPTION, la opción booleana que la vuelve no lineal "
-            f"(ADR 0048 punto 8).")
-    return option
-
-
-def solver_fixed_stiffness(cls, options: dict) -> bool:
-    """¿Es de rigidez fija el solver ``cls`` con las ``options`` de su bloque
-    YAML? Sin construirlo: la constante de la clase, o la opción
-    ``FIXED_STIFFNESS_OPTION`` (desactivada por omisión) si la decide la
-    instancia. Lo usan la validación de las etapas del YAML y los mensajes
-    de las alternativas no lineales (una sola regla, revisión del diff del
-    paso A, hallazgo 6)."""
-    option = fixed_stiffness_option(cls)
-    if option is not None:
-        return not bool((options or {}).get(option, False))
-    return inspect.getattr_static(cls, "FIXED_STIFFNESS", False) is True
 
 
 def nonlinear_alternatives(kind: str | None) -> str | None:
