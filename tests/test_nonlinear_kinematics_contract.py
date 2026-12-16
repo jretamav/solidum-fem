@@ -53,12 +53,15 @@ def test_todo_elemento_de_cinematica_no_lineal_redefine_su_linealizacion():
 
 
 def test_todo_solido_de_cinematica_no_lineal_convierte_su_estado():
-    """Sin ``point_output``, la salida escribiría el PK2 guardado rotulado como
-    Cauchy (ADR 0046 punto 5)."""
+    """Sin ``compute_point_output``, la salida escribiría el PK2 guardado
+    rotulado como Cauchy (ADR 0046 punto 5)."""
+    vistos = 0
     for cls in _con_modulos_de_usuario():
         q = point_quantity(cls)
         if cls.GEOMETRICALLY_NONLINEAR and q.kind == STRAIN and q.dim in (3, 6):
-            assert callable(getattr(cls, "point_output", None)), cls.__name__
+            assert converts_own_state(cls), cls.__name__
+            vistos += 1
+    assert vistos >= 10
 
 
 @pytest.mark.parametrize("nombre", NO_LINEALES)

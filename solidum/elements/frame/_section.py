@@ -79,6 +79,10 @@ class FrameSectionMixin:
 
     SECTION_DIM: ClassVar[int] = 2
     SECTION_RESPONSE: ClassVar[str] = "response_2d"
+    # Sus magnitudes por punto son resultantes de sección, no esfuerzo por
+    # punto: los lectores del esfuerzo por punto de la salida (nube, sondas)
+    # no lo leen (``Element.POINT_STRESS_OUTPUT``; ADR 0048, paso C).
+    POINT_STRESS_OUTPUT: ClassVar[bool] = False
 
     # Camino con material mientras la subclase no declare una sección.
     section = None

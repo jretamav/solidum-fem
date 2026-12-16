@@ -78,6 +78,11 @@ _FINAL_METHODS = {
                                  "(out_of_plane_stress)",
     "point_out_of_plane_strain": "la componente fuera del plano la da el material "
                                  "(out_of_plane_strain)",
+    "output_point_stresses": "el esfuerzo de cada punto en el modelo linealizado sobre una "
+                             "base capturada va en linearized_point_stresses",
+    "point_output": "la salida de un elemento que convierte su estado va en "
+                    "compute_point_output; su linealización sobre una base capturada, en "
+                    "linearized_point_output",
 }
 
 
@@ -139,10 +144,38 @@ def defines_element_forces(elem) -> bool:
 
 
 def converts_own_state(elem) -> bool:
-    """El elemento convierte su propio estado para la salida: define
-    ``point_output(U, trial)`` (contrato de la docstring de :class:`Element`;
-    ADR 0046 punto 5). Lo consultan la salida VTK y la historia."""
-    return callable(getattr(elem, "point_output", None))
+    """El elemento convierte su propio estado para la salida: implementa
+    :meth:`Element.compute_point_output` (contrato de la docstring de
+    :class:`Element`; ADR 0046 punto 5). Se pide por la plantilla
+    :meth:`Element.point_output`. Lo consultan la salida VTK y la historia."""
+    return _implements(elem, "compute_point_output")
+
+
+def missing_output_linearization(element) -> list[str]:
+    """Ganchos que le faltan a ``element`` (instancia o clase) para dar su
+    salida por punto en el modelo linealizado sobre una base capturada (ADR
+    0048, paso C): ``linearized_point_stresses`` si tiene esfuerzo por punto
+    que lee la salida (``has_point_stress_output``) y no lo redefine ni es de
+    cinemática lineal con ``compute_gauss_state`` (la reevaluación por
+    omisión), y ``linearized_point_output`` si convierte su estado y no lo
+    redefine. Criterio único del barrido de contrato y de la comprobación
+    antes de calcular de una rama (``branch_output_errors``; revisión del
+    diff del paso C-i, hallazgo 9). Los elementos con estado propio no se
+    linealizan (su salida fuera de la base es error por otra vía)."""
+    from solidum.core.point_quantity import has_point_stress_output
+    cls = element if isinstance(element, type) else type(element)
+    if getattr(cls, "OWN_STATE", False):
+        return []
+    missing = []
+    if has_point_stress_output(element):
+        own = cls.linearized_point_stresses is not Element.linearized_point_stresses
+        default = (not getattr(cls, "GEOMETRICALLY_NONLINEAR", False)
+                   and callable(getattr(cls, "compute_gauss_state", None)))
+        if not (own or default):
+            missing.append("linearized_point_stresses")
+    if converts_own_state(cls) and cls.linearized_point_output is Element.linearized_point_output:
+        missing.append("linearized_point_output")
+    return missing
 
 
 class ElementInversionError(Exception):
@@ -325,6 +358,13 @@ class Element(ABC):
         de cualquier elemento sin código propio, y la verificación por
         soluciones manufacturadas (``solidum.verification``) deduce su orden
         de convergencia.
+    POINT_STRESS_OUTPUT : ClassVar[bool], default=True
+        Un elemento con deformación por punto (``STRAIN_DIM``) guarda en su
+        registro un esfuerzo por punto que leen la nube de puntos y las sondas
+        de la historia (``point_quantity.has_point_stress_output``). Lo
+        declaran falso los que guardan resultantes de sección (los marcos,
+        ``FrameSectionMixin``). Se declara, no se deduce de los grados de giro
+        (ADR 0048, paso C).
     OWN_STATE : ClassVar[bool], default=False
         El elemento guarda estado constitutivo fuera de ``ElementState`` (ADR
         0048 punto 4): su respuesta no pasa entera por los ganchos
@@ -370,11 +410,16 @@ class Element(ABC):
 
     Con una base capturada, los elementos de cinemática no lineal dan en
     :meth:`linearized_response` y en las plantillas de salida el desarrollo de
-    Taylor de su respuesta en la base (ADR 0048 punto 6), y los lectores de su
-    estado guardado sólo valen en la base (:meth:`ensure_output_at_base`). Un
-    elemento con ``OWN_STATE`` no se linealiza: ``__init_subclass__`` guarda su
-    ``compute_element_state`` y su ``compute_gauss_state``, que fuera de la
-    base de una etapa son error.
+    Taylor de su respuesta en la base (ADR 0048 punto 6). El esfuerzo de cada
+    punto que lee la salida tiene su acceso único, :meth:`output_point_stresses`
+    (en las familias, ``Family.output_point_stresses``), y la de los elementos
+    que convierten su estado, :meth:`point_output`: con una base capturada y
+    ``U`` fuera de la base, el del modelo linealizado en ``U``, calculado desde
+    ``U`` sin tocar el estado (ADR 0048, paso C); ningún lector de la salida
+    lee el registro de esfuerzos directamente (lo vigila una prueba
+    sintáctica). Un elemento con ``OWN_STATE`` no se linealiza:
+    ``__init_subclass__`` guarda su ``compute_element_state`` y su
+    ``compute_gauss_state``, que fuera de la base de una etapa son error.
 
     material_response(g, strain) → (σ, D, q de prueba)
         Punto material σ–ε: sólidos, barras, cables y marcos con material.
@@ -420,16 +465,29 @@ class Element(ABC):
         anota en ``state.linearized_trial`` con qué cinemática calculó sus
         esfuerzos. Los análisis no la llaman directamente: llaman a
         :meth:`linearized_response`, que ninguna subclase redefine.
-    point_output(U, trial=False)
-        Contrato por pato de los elementos que convierten su estado para la
-        salida (``converts_own_state``; ADR 0046 punto 5): ``{"stress",
-        "pk2_stress"}`` ``(n_g, 6)`` en ``[xx, yy, zz, xy, yz, xz]`` (Cauchy y
-        PK2), ``{"strain", "green_lagrange_strain"}`` ``(n_g, n_v)`` (Almansi y
+    compute_point_output(U, trial=False)
+        Implementación de los elementos que convierten su estado para la
+        salida (``converts_own_state``; ADR 0046 punto 5), que se pide por la
+        plantilla :meth:`point_output`: ``{"stress", "pk2_stress"}``
+        ``(n_g, 6)`` en ``[xx, yy, zz, xy, yz, xz]`` (Cauchy y PK2),
+        ``{"strain", "green_lagrange_strain"}`` ``(n_g, n_v)`` (Almansi y
         Green-Lagrange, Voigt *engineering*) y ``"F"`` ``(n_g, d, d)``, desde
         el estado guardado y sin evaluar el material. Lo define todo sólido
         (deformación con 3 ó 6 componentes) de cinemática no lineal (lo exige
         un barrido); sin él, la salida escribiría el esfuerzo guardado (PK2)
-        rotulado como Cauchy.
+        rotulado como Cauchy. Su linealización sobre una base capturada va en
+        :meth:`linearized_point_output`.
+    linearized_point_stresses(U), linearized_point_output(U)
+        El esfuerzo de cada punto (la medida que guarda el elemento: σ, PK2,
+        la tracción de una interfaz) y la salida convertida en el modelo
+        linealizado sobre una base capturada, fuera de la base, calculados
+        desde ``U`` sin tocar el estado (ADR 0048, paso C). Los piden las
+        plantillas :meth:`output_point_stresses` y :meth:`point_output`. Por
+        omisión, en cinemática lineal, la reevaluación por los ganchos de
+        ``compute_gauss_state`` (los sólidos); en cinemática no lineal no
+        existen y su lectura es error: todo elemento de cinemática no lineal
+        con un lector de su esfuerzo por punto los redefine (lo exige un
+        barrido).
     compute_self_weight(g)
         Peso propio consistente para la aceleración ``g``. La base lo
         deriva de ``compute_body_load(ρ·g)`` con la densidad del material
@@ -476,6 +534,7 @@ class Element(ABC):
     CHARACTERISTIC_LENGTH_FACTOR: ClassVar[float | None] = None
     CRACK_BAND_LOCALIZATION: ClassVar[dict | None] = None
     SEEDS_CHARACTERISTIC_LENGTH: ClassVar[bool] = False
+    POINT_STRESS_OUTPUT: ClassVar[bool] = True
     OWN_STATE: ClassVar[bool] = False
     # Referencia débil al dominio que contiene el elemento (pieza P10, ADR
     # 0042). La ponen sólo ``Domain.add_element`` y ``Domain.replace_element``;
@@ -808,6 +867,44 @@ class Element(ABC):
             return K_b, f_b + K_b @ du
         return self.compute_linearized_state(u_e)
 
+    def _base_displacements(self):
+        """``u_b``, los desplazamientos locales del elemento (orden de
+        ``compute_element_state``) en la base capturada instalada, o ``None``
+        sin ella (sin base, con la virgen, con la vista de guarda). Único sitio
+        que los lee (revisión del diff del paso C-i, hallazgo 6): la vista de un
+        elemento suelto con registro los guarda (``lin.u_b``); la compartida
+        de una familia o de los sueltos sin registro los toma del campo global
+        de la base (``lin.base_U``)."""
+        lin = self._linearization
+        if lin is None or not lin.captured:
+            return None
+        if lin.u_b is not None:
+            return lin.u_b
+        if lin.base_U is None:
+            return None
+        return np.asarray(self.get_local_displacements(lin.base_U), dtype=np.float64)
+
+    def _base_increment(self, U_global: np.ndarray):
+        """``Δu_e = u_e − u_b`` (vector local, orden de
+        ``compute_element_state``) si hay una base capturada sobre una etapa no
+        lineal y ``U_global`` se aparta de ella en los grados de libertad del
+        elemento; ``None`` sin base, con la virgen, con la vista de guarda o en
+        ``U = u_b``. Predicado puro, único sitio que decide «fuera de la base»
+        por elemento (revisión del plan del paso C, hallazgo 8; su gemelo por
+        arreglos es ``Family._elements_off_base``, con una prueba de
+        equivalencia): no evalúa el elemento ni toca su estado.
+
+        Con la base **virgen** no decide nada: tras el commit de salida de un
+        estático lineal el registro vale en ``U_lin``, no en ``u = 0``, y el
+        acceso lee el registro guardado; una perturbación sobre un estático
+        lineal lo leería en su ``U`` (hueco conocido, anterior al paso C, que
+        cierra el paso C-ii; revisión del diff de C-i, hallazgo 2)."""
+        u_b = self._base_displacements()
+        if u_b is None:
+            return None
+        du = np.asarray(self.get_local_displacements(U_global), dtype=np.float64) - u_b
+        return du if np.any(du) else None
+
     def _taylor_at(self, U_global: np.ndarray, what: str):
         """``(K_b, f_b, Δu_e, vista)`` si la salida ``what`` del
         elemento en ``U_global`` es la del desarrollo de Taylor en una base
@@ -821,47 +918,142 @@ class Element(ABC):
         lin = self._linearization
         if lin is None or lin.zero_base:
             return None
-        u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
         if lin.guard_only:
-            lin.require_base(self, u_e, what)
+            lin.require_base(self, self.get_local_displacements(U_global), what)
             return None
         if not self.GEOMETRICALLY_NONLINEAR:
             return None
-        du = u_e - lin.u_b
-        if not np.any(du):
+        du = self._base_increment(U_global)
+        if du is None:
             return None
         K_b, f_b = lin.base_response(self)
         return K_b, f_b, du, lin
 
     def _at_base(self, U_global: np.ndarray) -> bool:
         """Hay una base capturada y ``U_global`` son sus desplazamientos en los
-        grados de libertad del elemento: las salidas leen el estado
-        confirmado, que es el de la base."""
-        lin = self._linearization
-        return (lin is not None and lin.captured
-                and self.GEOMETRICALLY_NONLINEAR and lin.u_b is not None
-                and np.array_equal(np.asarray(self.get_local_displacements(U_global),
-                                              dtype=np.float64), lin.u_b))
+        grados de libertad de un elemento de cinemática no lineal: las
+        salidas leen el estado confirmado, que es el de la base."""
+        return (self.GEOMETRICALLY_NONLINEAR and self._base_displacements() is not None
+                and self._base_increment(U_global) is None)
 
     def ensure_output_at_base(self, U_global: np.ndarray, what: str) -> None:
-        """Comprueba que ``what`` (una salida que lee el estado guardado del
-        elemento: sus esfuerzos, sus variables internas) es la del modelo
-        linealizado en ``U_global``.
+        """Comprueba que ``what``, una salida antigua que lee el estado
+        guardado del elemento (el diccionario legado de
+        :meth:`compute_internal_forces`), es la del modelo linealizado en
+        ``U_global``.
 
         Con una base capturada sobre una etapa no lineal, el estado guardado
-        de un elemento de cinemática no lineal es el de la base: fuera de
-        ``u_b`` su salida es la linealización de sus medidas, que llega en el
-        paso C del ADR 0048, y hasta entonces es error (revisión del plan del
-        paso B, hallazgo 2); en ``U = u_b`` es exacta. Con la vista de guarda
-        de un elemento con estado propio, fuera de ``u_b`` también es error.
-        Sin base, con la virgen o con cinemática lineal no comprueba nada: el
-        estado de prueba es el de la evaluación del modelo linealizado."""
+        es el de la base: en un elemento de cinemática no lineal que no
+        convierte su estado (barras, cables y marcos corrotacionales), fuera de
+        ``u_b`` esa salida no está disponible y es error; sus magnitudes están
+        en :meth:`internal_forces` y en :meth:`output_point_stresses` (revisión
+        del plan del paso C, hallazgo 6). Con la vista de guarda de un
+        elemento con estado propio, fuera de ``u_b`` también es error. Sin
+        base, con la virgen, con cinemática lineal o en un elemento que
+        convierte su estado (que da su salida linealizada) no comprueba nada."""
         lin = self._linearization
         if lin is None or lin.zero_base:
             return
-        if not (self.GEOMETRICALLY_NONLINEAR or lin.guard_only):
+        if lin.guard_only:
+            lin.require_base(self, self.get_local_displacements(U_global), what)
             return
-        lin.require_base(self, self.get_local_displacements(U_global), what)
+        if self.GEOMETRICALLY_NONLINEAR and not converts_own_state(self):
+            if self._base_increment(U_global) is not None:
+                raise ValueError(lin.stored_state_message(self, what))
+
+    # ------------------------------------------------------------------
+    # Esfuerzo por punto de la salida (ADR 0048, paso C)
+    # ------------------------------------------------------------------
+
+    def output_point_stresses(self, U_global: np.ndarray, trial: bool = False) -> list:
+        """El esfuerzo de cada punto que describe la salida en ``U_global``:
+        la medida que guarda el elemento (σ en Voigt, el PK2 de un sólido de
+        cinemática no lineal, la tracción de una interfaz, σ escalar de una
+        barra), una lista de arreglos 1D, uno por punto.
+
+        Método plantilla (ADR 0048, paso C) que ninguna subclase redefine:
+        acceso único de los lectores de la salida (nube de puntos, sondas de la
+        historia) al esfuerzo de un elemento suelto; el de las familias es
+        ``Family.output_point_stresses``. Sin base, con la virgen o en
+        ``U = u_b``, el registro guardado (confirmado o, con ``trial``, de
+        prueba), como siempre. Con una base capturada sobre una etapa no lineal
+        y ``U`` fuera de ella, el del modelo linealizado en ``U``,
+        :meth:`linearized_point_stresses`, calculado desde ``U`` sin tocar el
+        estado; ``trial`` no interviene (el estado de prueba es el de la base).
+        Con la vista de guarda de un elemento con estado propio, fuera de
+        ``u_b`` es error."""
+        lin = self._linearization
+        if lin is not None and lin.guard_only:
+            lin.require_base(self, self.get_local_displacements(U_global),
+                             "el esfuerzo por punto de la salida")
+        if self._base_increment(U_global) is None:
+            st = self.state
+            stored = st.stresses_trial if trial else st.stresses
+            return [np.atleast_1d(np.asarray(s, dtype=float)) for s in stored]
+        out = self.linearized_point_stresses(U_global)
+        return [np.atleast_1d(np.asarray(s, dtype=float)) for s in out]
+
+    def linearized_point_stresses(self, U_global: np.ndarray):
+        """El esfuerzo de cada punto (la medida que guarda el elemento) en el
+        modelo linealizado sobre una base capturada, en ``U_global`` fuera de
+        la base, desde ``U`` y sin tocar el estado: lo pide la plantilla
+        :meth:`output_point_stresses`.
+
+        Por omisión, en un elemento de cinemática lineal con
+        ``compute_gauss_state`` (los sólidos), su reevaluación en ``U``: los
+        ganchos ya responden con la linealización de cada punto en la base. En
+        los demás no existe (error): un elemento de cinemática no lineal la
+        redefine con la linealización de sus medidas, y uno de cinemática
+        lineal sin ``compute_gauss_state`` (barras, interfaces), con la
+        reevaluación de sus puntos por los ganchos (lo exige un barrido)."""
+        if not self.GEOMETRICALLY_NONLINEAR and callable(getattr(self, "compute_gauss_state",
+                                                                  None)):
+            return np.asarray(self.compute_gauss_state(U_global)["stress"], dtype=float)
+        from solidum.core.linearization import linearized_output_unavailable
+        raise linearized_output_unavailable(self, "el esfuerzo por punto de la salida",
+                                            "linearized_point_stresses")
+
+    def point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
+        """Medidas de salida en cada punto de un elemento que convierte su
+        estado (``converts_own_state``; ADR 0046 punto 5): Cauchy y PK2,
+        Almansi y Green-Lagrange y ``F`` (claves en
+        :meth:`compute_point_output`).
+
+        Método plantilla (ADR 0048, paso C) que ninguna subclase redefine, con
+        el despacho de :meth:`output_point_stresses`: sin base, con la virgen o
+        en ``U = u_b``, :meth:`compute_point_output` desde el estado guardado
+        (confirmado o de prueba); con una base capturada y ``U`` fuera de
+        ella, :meth:`linearized_point_output`, la salida del modelo
+        linealizado en ``U`` (``trial`` no interviene)."""
+        if not converts_own_state(self):
+            raise NotImplementedError(
+                f"{type(self).__name__} no convierte su estado para la salida (no define "
+                f"compute_point_output): su esfuerzo por punto se lee con "
+                f"output_point_stresses.")
+        lin = self._linearization
+        if lin is not None and lin.guard_only:
+            lin.require_base(self, self.get_local_displacements(U_global),
+                             "la salida por punto (point_output)")
+        if self._base_increment(U_global) is None:
+            return self.compute_point_output(U_global, trial)
+        return self.linearized_point_output(U_global)
+
+    def compute_point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
+        """La implementación de :meth:`point_output` de un elemento que
+        convierte su estado, desde el estado guardado (contrato en la docstring
+        de :class:`Element`). Por omisión no existe."""
+        raise NotImplementedError(
+            f"{type(self).__name__} no define compute_point_output.")
+
+    def linearized_point_output(self, U_global: np.ndarray) -> dict:
+        """La salida de :meth:`point_output` en el modelo linealizado sobre una
+        base capturada, en ``U_global`` fuera de la base, desde ``U`` y sin
+        tocar el estado. Por omisión no existe (error): la redefine todo
+        elemento que convierte su estado y puede estar en una base capturada
+        (lo exige un barrido)."""
+        from solidum.core.linearization import linearized_output_unavailable
+        raise linearized_output_unavailable(self, "la salida por punto (point_output)",
+                                            "linearized_point_output")
 
     # ------------------------------------------------------------------
     # Respuesta constitutiva: ganchos de la clase base (ADR 0048, P11)
@@ -1311,8 +1503,11 @@ class Element(ABC):
 
         Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine: es
         :meth:`compute_legacy_output` del elemento. Lee su estado guardado:
-        con una base capturada, en un elemento de cinemática no lineal sólo en
-        ``U = u_b`` (:meth:`ensure_output_at_base`).
+        con una base capturada, en un elemento de cinemática no lineal que no
+        convierte su estado sólo en ``U = u_b`` (:meth:`ensure_output_at_base`;
+        decidido en el paso C del ADR 0048: es la API antigua, sin lectores en
+        el programa, y sus magnitudes están en :meth:`internal_forces` y en
+        :meth:`output_point_stresses`).
         """
         self.ensure_output_at_base(U_global, "el diccionario de salida compute_internal_forces")
         return self.compute_legacy_output(U_global)

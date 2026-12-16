@@ -69,7 +69,7 @@ import numpy as np
 
 from solidum.core.element_forces import ElementForces
 from solidum.core.interface_material import all_component_names
-from solidum.core.point_quantity import JUMP, STRAIN, point_quantity
+from solidum.core.point_quantity import JUMP, STRAIN, has_point_stress_output, point_quantity
 from solidum.utils.element_selection import pad3, select_elements
 from solidum.core.element import converts_own_state, defines_nodal_forces
 from solidum.logging import get_logger
@@ -177,13 +177,15 @@ def branch_name_clash(name: str, others) -> str | None:
 def branch_output_errors(domain, output_config: dict) -> list[str]:
     """Errores, antes de calcular ninguna etapa, de la salida de un tramo de
     perturbación en el tiempo (un integrador lineal sobre una etapa no
-    lineal; ADR 0048 puntos 8 y 10) que no puede escribirse todavía: la de
-    los elementos cuya salida lee su estado guardado, que con la base de la
-    etapa sólo vale en ``u_b``. Los sólidos de Lagrangiano total (su esfuerzo
-    sobre una base no nula es el paso C del ADR 0048), los elementos con
-    estado propio (su reevaluación fuera de la base es error) y las sondas de
-    la historia o la nube de puntos de los elementos de cinemática no lineal
-    (paso C)."""
+    lineal; ADR 0048 puntos 8 y 10) que no puede escribirse: la de los
+    elementos con estado propio (``OWN_STATE``), cuya linealización sobre la
+    etapa no se puede formar y cuya reevaluación fuera de la base es error.
+    Desde el paso C, la salida por punto de los demás (sólidos de
+    Lagrangiano total, barras y cables corrotacionales, sondas y nube de
+    puntos) es la del modelo linealizado en cada instante. ``output_config``
+    se conserva en la firma para las comprobaciones de la salida que lo
+    necesiten."""
+    from solidum.core.element import missing_output_linearization
     errors = []
     elements = list(domain.elements.values())
     own = sorted({type(e).__name__ for e in elements if getattr(type(e), "OWN_STATE", False)})
@@ -193,40 +195,18 @@ def branch_output_errors(domain, output_config: dict) -> list[str]:
             f"elementos con estado propio ({', '.join(own)}): su linealización sobre esa etapa "
             f"no se puede formar, y reevaluarlos fuera del estado de la etapa es error (ADR "
             f"0048).")
-    tl = sorted({type(e).__name__ for e in elements
-                 if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False) and converts_own_state(e)})
-    if tl:
+    # Validación temprana (revisión del diff del paso C-i, hallazgo 9): un
+    # elemento sin la linealización de su salida por punto fallaría al
+    # escribir el primer instante de la rama, después de calcularla.
+    faltan = {}
+    for e in elements:
+        for hook in missing_output_linearization(e):
+            faltan.setdefault(type(e).__name__, set()).add(hook)
+    for name in sorted(faltan):
         errors.append(
-            f"un integrador lineal sobre una etapa no lineal no escribe todavía la salida de los "
-            f"sólidos de Lagrangiano total ({', '.join(tl)}): sus esfuerzos y deformaciones sobre "
-            f"una base no nula son el paso C del ADR 0048.")
-    cfg = output_config or {}
-    nonlinear = [e for e in elements if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False)
-                 and not converts_own_state(e)]
-    if nonlinear and bool(((cfg.get("results") or {}).get("integration_points", False))):
-        names = sorted({type(e).__name__ for e in nonlinear})
-        errors.append(
-            f"output.results.integration_points: un integrador lineal sobre una etapa no lineal "
-            f"no escribe todavía la nube de puntos de los elementos de cinemática no lineal "
-            f"({', '.join(names)}): su salida por punto sobre una base no nula es el paso C del "
-            f"ADR 0048.")
-    hist = cfg.get("history") or {}
-    for i, col in enumerate(hist.get("columns") or []):
-        sel = col.get("element") if isinstance(col, dict) else None
-        if not isinstance(sel, dict) or sel.get("var") in FORCE_COMPONENTS + INTERFACE_VARS:
-            continue
-        ctx = f"output.history.columns[{i}] ({col.get('name')})"
-        try:
-            chosen = select_elements(domain, sel, ctx)
-        except ValueError:
-            continue            # el error del selector lo da la historia
-        bad = sorted({e.id for e in chosen if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False)})
-        if bad:
-            errors.append(
-                f"{ctx}: un integrador lineal sobre una etapa no lineal no registra todavía "
-                f"{sel.get('var')!r} por punto en los elementos de cinemática no lineal "
-                f"{bad[:10]}: su salida por punto sobre una base no nula es el paso C del ADR "
-                f"0048. Sus fuerzas internas (N, V, M…) sí se registran.")
+            f"un integrador lineal sobre una etapa no lineal no puede escribir la salida por "
+            f"punto de {name}: el elemento no da la linealización de sus medidas sobre esa "
+            f"etapa ({', '.join(sorted(faltan[name]))}; ADR 0048, paso C).")
     return errors
 
 
@@ -1504,11 +1484,11 @@ class _ElementProbe:
         # Sólo elementos de desplazamientos con esfuerzos por punto de integración
         # (sólidos y barras): no los térmicos (flujo), ni las interfaces
         # (salto y tracción en ejes locales), ni los marcos (resultantes de
-        # sección). Clasificación única: solidum.core.point_quantity.
-        mechanical = (point_quantity(el).kind == STRAIN
-                      and not {"rx", "ry", "rz"} & set(getattr(el, "DOF_NAMES", ())))
+        # sección). Predicado único de los lectores del esfuerzo por punto
+        # (solidum.core.point_quantity; ADR 0048, paso C).
+        mechanical = has_point_stress_output(el) and point_quantity(el).kind == STRAIN
         state = getattr(el, "state", None)
-        if not mechanical or state is None or not len(getattr(state, "stresses", None) or ()):
+        if not mechanical or state is None or not int(getattr(state, "num_ip", 0) or 0):
             return False
         if self.var in STRESS_VARS:
             return True
@@ -1550,9 +1530,8 @@ class _ElementProbe:
                 if self.var == "jump":
                     out.append(np.asarray(el.jumps(el.get_local_displacements(U)))[:, k])
                 else:
-                    st = el.state
-                    out.append([float(np.atleast_1d(t)[k])
-                                for t in (st.stresses_trial if trial else st.stresses)])
+                    # Acceso único (ADR 0048, paso C).
+                    out.append([float(t[k]) for t in el.output_point_stresses(U, trial)])
             return np.concatenate([np.asarray(v, dtype=float).reshape(-1) for v in out])
         # Elementos de una familia del ensamblaje por lotes: lectura directa de
         # sus arreglos de estado; el resto, elemento a elemento.
@@ -1563,8 +1542,9 @@ class _ElementProbe:
                 continue
             st = fam.state
             S = st.S_trial if trial else st.S_committed
-            sig = (st.sig_trial if trial else st.sig_committed)[rows]
             if self.var in STRESS_VARS:
+                # Acceso único por familias (ADR 0048, paso C).
+                sig = fam.output_point_stresses(U, rows, trial)
                 parts_sig.append(sig)
                 need_szz = self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal")
                 parts_out.append(np.asarray(fam.points_out_of_plane_stress(sig, rows, trial))
@@ -1574,11 +1554,9 @@ class _ElementProbe:
                 parts_out.append(S[rows, fam.schema.offsets[k]])
         loose_sig, loose_out = [], []
         for el in loose:
-            # Lee el estado guardado: con una base capturada, el de un elemento
-            # de cinemática no lineal sólo vale en la base (ADR 0048, paso C).
-            el.ensure_output_at_base(U, f"la sonda de {self.var}")
             if self.var in STRESS_VARS and converts_own_state(el):
-                # Cauchy o PK2 completos desde el estado guardado (ADR 0046).
+                # Cauchy o PK2 completos (ADR 0046), por la plantilla: fuera de
+                # una base capturada, los del modelo linealizado en U (paso C).
                 full = np.asarray(el.point_output(U, trial=trial)[self.var], dtype=float)
                 if self.n_sigma == 3:
                     loose_sig.extend(full[:, [0, 1, 3]])
@@ -1587,19 +1565,20 @@ class _ElementProbe:
                     loose_sig.extend(full)
                     loose_out.extend(np.zeros(full.shape[0]))
                 continue
-            st = el.state
-            stresses = st.stresses_trial if trial else st.stresses
-            vars_ = st.vars_trial if trial else st.vars
-            for g in range(len(stresses)):
-                if self.var in STRESS_VARS:
-                    sig = np.atleast_1d(np.asarray(stresses[g], dtype=float))
+            if self.var in STRESS_VARS:
+                # Acceso único (ADR 0048, paso C).
+                for g, sig in enumerate(el.output_point_stresses(U, trial)):
                     loose_sig.append(sig)
                     szz = 0.0
                     if self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal"):
                         szz = el.point_out_of_plane_stress(g, sig, trial)
                     loose_out.append(szz)
-                else:
-                    loose_out.append(float(vars_[g][self.var]))
+                continue
+            # Variables internas: las de la base (Diálogo de Quad4TL, Q16 (d)).
+            st = el.state
+            vars_ = st.vars_trial if trial else st.vars
+            for g in range(st.num_ip):
+                loose_out.append(float(vars_[g][self.var]))
         out = np.concatenate([*(np.asarray(p, dtype=float).reshape(-1) for p in parts_out),
                               np.asarray(loose_out, dtype=float)])
         if self.var not in STRESS_VARS:
@@ -1702,7 +1681,7 @@ class _ZoneEnergy:
         known_ids = {id(el) for el in known}
         self.groups = [_ZoneGroup(members, known_ids) for members in groups.values()]
         for g in self.groups:
-            if np.any(g.stresses(trial=False) != 0.0):
+            if np.any(g.zone_stresses(trial=False) != 0.0):
                 raise ValueError(f"{ctx}: la zona tiene esfuerzos iniciales: sus energías no se "
                                  f"pueden obtener de ½·u·f_int.")
         self.W = 0.0
@@ -1710,7 +1689,7 @@ class _ZoneEnergy:
     def value(self, U: np.ndarray, trial: bool) -> float:
         E = 0.0
         for g in self.groups:
-            f = np.einsum("mij,mj->mi", g.G, g.stresses(trial))
+            f = np.einsum("mij,mj->mi", g.G, g.zone_stresses(trial))
             u = U[g.dofs]
             self.W += 0.5 * float(np.sum((f + g.f_prev) * (u - g.u_prev)))
             if g.stored.any():
@@ -1797,7 +1776,12 @@ class _ZoneGroup:
         self._plan = (fam_plan, loose)
         return self._plan
 
-    def stresses(self, trial: bool) -> np.ndarray:
+    def zone_stresses(self, trial: bool) -> np.ndarray:
+        """``σ_e`` en fila de cada miembro de la zona: el registro de prueba (o
+        confirmado) que dejó la evaluación del escritor en ``U`` (ADR 0038). No
+        pasa por el acceso único de la salida (paso C del ADR 0048): la energía
+        necesita ``f_e = G_e·σ_e`` de esa misma evaluación, y las zonas rechazan
+        los elementos de cinemática no lineal."""
         fam_plan, loose = self._gather_plan()
         out = np.zeros((len(self.members), self.n_flat))
         for fam, idx, rows in fam_plan:

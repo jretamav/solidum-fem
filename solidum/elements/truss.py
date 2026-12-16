@@ -59,6 +59,19 @@ class _TrussLine(LineElementMixin):
     def section_rigidities(self) -> np.ndarray:
         return np.array([linear_tangent(self.material) * self.A])
 
+    def linearized_point_stresses(self, U_global: np.ndarray) -> np.ndarray:
+        """``σ`` del punto único en ``U_global`` con una base capturada: su
+        reevaluación por el gancho del material, que responde con la
+        linealización del punto en la base (cinemática lineal; ADR 0048, paso
+        C). No toca el estado: es una consulta auxiliar, por la sonda
+        (``material_probe``; revisión del diff de C-i, hallazgo 11)."""
+        u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
+        e = np.asarray(self._axis_direction(u_e), dtype=np.float64)
+        k = e.size
+        epsilon = float(e @ (u_e[k:2 * k] - u_e[:k])) / float(self.L0)
+        sigma = self.material_probe(0, epsilon)[0]
+        return np.array([[float(np.asarray(sigma, dtype=float).reshape(-1)[0])]])
+
     def _evaluate_without_trace(self, u_e: np.ndarray):
         """``compute_element_state(u_e)`` sin dejar huella en el trial: la
         evaluación para post-proceso no es un iterado del paso en curso."""

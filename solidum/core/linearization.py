@@ -41,9 +41,13 @@ Con una constante (``constant``), todos los puntos de material comparten el
 mismo registro: la base virgen de las familias por lotes, ``(0, σ₀, D₀)`` del
 material (deformación nula en ``u = 0``; consulta del teórico del 2026-12-14).
 
-**Base capturada** sobre una etapa no lineal (paso B del ADR 0048): la vista
-guarda además los desplazamientos del elemento en la base, ``u_b`` (y la carga
-equivalente de la base, para el giro de ejes de las fuerzas internas). Un
+**Base capturada** sobre una etapa no lineal (paso B del ADR 0048): todo
+elemento mecánico recibe una vista, también con una ley elástica lineal, para
+que su salida sepa que hay una base (paso C: fuera de ella, el esfuerzo por
+punto es el del modelo linealizado en ``U``, no el guardado). La vista de un
+elemento suelto guarda sus desplazamientos en la base, ``u_b`` (y la carga
+equivalente de la base, para el giro de ejes de las fuerzas internas); la de
+una familia, el campo global de la base (``base_U``). Un
 elemento de cinemática no lineal responde entonces con el desarrollo de Taylor
 de su respuesta en la base, ``f_b + K_b·(u − u_b)`` (punto 6), con ``K_b`` y
 ``f_b`` recalculados bajo demanda (:meth:`ElementLinearization.base_response`).
@@ -292,7 +296,9 @@ class ElementLinearization:
     vec(D_b)]``), la vista es **una por familia**, compartida por sus
     elementos: el registro del punto ``g`` de un elemento es la fila
     ``elem.state.elem_index·n_gp + g``, sin copia (revisión del diff de B-i,
-    hallazgo 4).
+    hallazgo 4). La vista compartida no tiene ``u_b``: cada elemento lee sus
+    desplazamientos de la base en ``base_U`` (``Element._base_increment``).
+    Una familia de material elástico lineal también recibe una, sin filas.
     """
 
     __slots__ = ("base_id", "zero_base", "capturing", "constant",
@@ -464,21 +470,41 @@ class ElementLinearization:
         raise ValueError(self.unavailable_message(elem, what))
 
     def unavailable_message(self, elem, what: str) -> str:
+        """Texto del error de la vista de guarda de un elemento con estado
+        propio (``OWN_STATE``) fuera de ``u_b``."""
         # Textos de hechos, sin recomendar qué hacer (Reglas §3, segunda
         # pregunta; revisión del diff de B-i, hallazgo 11).
         name = f"{type(elem).__name__}(id={elem.id})"
-        if self.guard_only:
-            return (f"{name}: {what} fuera del estado base de la etapa no lineal que continúa "
-                    f"este análisis de rigidez fija no está disponible. El elemento tiene "
-                    f"estado propio fuera de sus puntos de integración (OWN_STATE) y su "
-                    f"linealización en esa base no se puede formar (ADR 0048): su respuesta "
-                    f"sería la de la ley no lineal, no la del modelo linealizado.")
         return (f"{name}: {what} fuera del estado base de la etapa no lineal que continúa "
-                f"este análisis de rigidez fija todavía no está disponible: es la "
-                f"linealización de las medidas de un elemento de cinemática no lineal en "
-                f"esa base (ADR 0048, paso C). Los desplazamientos, las reacciones, las "
-                f"fuerzas nodales y la energía sí lo están; en el estado base, también esta "
-                f"salida.")
+                f"este análisis de rigidez fija no está disponible. El elemento tiene "
+                f"estado propio fuera de sus puntos de integración (OWN_STATE) y su "
+                f"linealización en esa base no se puede formar (ADR 0048): su respuesta "
+                f"sería la de la ley no lineal, no la del modelo linealizado.")
+
+    def stored_state_message(self, elem, what: str) -> str:
+        """Texto del error de una salida antigua que lee el estado guardado de
+        un elemento de cinemática no lineal fuera de ``u_b`` (el diccionario
+        legado ``compute_internal_forces``; paso C del ADR 0048)."""
+        name = f"{type(elem).__name__}(id={elem.id})"
+        return (f"{name}: {what} fuera del estado base de la etapa no lineal que continúa "
+                f"este análisis de rigidez fija no está disponible: lee el estado guardado "
+                f"del elemento, que es el de la base, y el elemento es de cinemática no "
+                f"lineal (ADR 0048, paso C). Sus fuerzas internas (internal_forces), su "
+                f"esfuerzo por punto (output_point_stresses), sus fuerzas nodales y su "
+                f"energía sí lo están.")
+
+
+def linearized_output_unavailable(elem, what: str, hook: str) -> ValueError:
+    """Error de un elemento que no da la linealización de su salida por punto
+    sobre una base capturada (``hook``: ``linearized_point_stresses`` o
+    ``linearized_point_output``; ADR 0048, paso C): un error, nunca el
+    esfuerzo de la base leído como el del instante."""
+    return ValueError(
+        f"{type(elem).__name__}(id={elem.id}): {what} fuera del estado base de la etapa no "
+        f"lineal que continúa este análisis de rigidez fija no está disponible: el elemento "
+        f"no da la linealización de sus medidas en esa base ({hook}; ADR 0048, paso C). Los "
+        f"desplazamientos, las reacciones, las fuerzas nodales y la energía sí lo están; en "
+        f"el estado base, también esta salida.")
 
 
 def taylor_element_forces(elem, K_b, f_b, U_b, du_e, equivalent_load=None,

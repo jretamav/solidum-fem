@@ -56,3 +56,20 @@ def point_quantity(element) -> PointQuantity:
         if isinstance(value, int) and not isinstance(value, bool):
             return PointQuantity(kind, value)
     return _NONE
+
+
+def has_point_stress_output(element) -> bool:
+    """``element`` (instancia o clase) tiene un esfuerzo por punto que lee la
+    salida (nube de puntos, sondas de la historia): una interfaz (tracción) o
+    un elemento con deformación y esfuerzo por punto (sólidos, barras y
+    cables) que no declara lo contrario con ``POINT_STRESS_OUTPUT = False``
+    (los marcos, cuyas magnitudes por punto son resultantes de sección). Se
+    declara, no se deduce de los grados de giro: una lámina N+1 con giros y
+    esfuerzo por punto entra sin cambiar nada (revisión del diff del paso C-i
+    del ADR 0048, hallazgo 8). Predicado único de los lectores y del barrido
+    del acceso ``Element.output_point_stresses`` (ADR 0048, paso C; revisión
+    del plan, hallazgo 7)."""
+    kind = point_quantity(element).kind
+    if kind == JUMP:
+        return True
+    return kind == STRAIN and bool(getattr(element, "POINT_STRESS_OUTPUT", True))

@@ -84,6 +84,10 @@ class LinearizationBase:
                  topology_version=None, equivalent_loads: dict | None = None):
         self.id = next(_ids)
         self.U = np.array(U, dtype=np.float64, copy=True).reshape(-1)
+        # De sólo lectura: las familias y las vistas compartidas lo leen sin
+        # copia para decidir qué elementos están fuera de la base (revisión del
+        # diff del paso C-i del ADR 0048, hallazgo 12).
+        self.U.setflags(write=False)
         self.K = None
         self.F_int = None
         self.virgin = bool(virgin)

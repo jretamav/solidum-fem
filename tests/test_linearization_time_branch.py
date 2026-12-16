@@ -631,10 +631,10 @@ def test_los_nombres_de_las_ramas_no_chocan_con_otros_archivos(tmp_path, nombres
         YamlParser(str(path)).parse()
 
 
-def test_salida_que_queda_para_el_paso_c_es_error_antes_de_calcular(tmp_path):
-    """Los sólidos de Lagrangiano total sobre una base no nula (paso C) y las
-    sondas por punto de los elementos de cinemática no lineal: error al
-    empezar, antes de calcular ninguna etapa (ADR 0048 punto 8)."""
+def test_la_salida_de_los_solidos_tl_en_una_rama_ya_no_es_error_antes_de_calcular(tmp_path):
+    """Paso C del ADR 0048: los sólidos de Lagrangiano total sobre una base no
+    nula escriben su salida en la rama en el tiempo (antes, error antes de
+    calcular). Los valores, en ``tests/test_linearized_point_output.py``."""
     texto = textwrap.dedent("""\
         materials:
           - {id: 1, type: Elastic2D, E: 2.0e8, nu: 0.3, hypothesis: plane_strain, density: 2.0}
@@ -656,21 +656,16 @@ def test_salida_que_queda_para_el_paso_c_es_error_antes_de_calcular(tmp_path):
         """)
     path = tmp_path / "m.yaml"
     path.write_text(texto, encoding="utf-8")
-    model = solidum.load_yaml(path)
-    with pytest.raises(YamlValidationError, match="paso C"):
-        model.solve(write_output=True)
-    assert not (tmp_path / "m_historia.csv").exists()
-    assert model.assembler.domain.committed_history is False     # no calculó nada
-    # Sin salida, el integrador calcula: sus desplazamientos son correctos.
-    res = solidum.load_yaml(path).solve()
+    res = solidum.load_yaml(path).solve(write_output=True)
     assert res["vibra"].perturbation
+    assert (tmp_path / "m_vibra_final.vtu").exists()
 
 
-def test_la_sonda_de_esfuerzo_de_un_corrotacional_solo_vale_en_la_base(tmp_path):
-    """La sonda de esfuerzo de la historia de un elemento de cinemática no
-    lineal lee su estado guardado: con la base de una etapa no lineal sólo
-    vale en u_b (paso C del ADR 0048, guarda del paso B-i); fuera, error, no
-    un valor de ningún modelo."""
+def test_la_sonda_de_esfuerzo_de_un_corrotacional_da_la_del_modelo_linealizado(tmp_path):
+    """La sonda de esfuerzo de la historia de una barra corrotacional en una
+    rama en el tiempo: en u_b, el estado de la etapa; fuera, el del modelo
+    linealizado, ``σ_b + E_t,b·e_b·(Δu_j − Δu_i)/L₀`` (paso C del ADR 0048;
+    antes, error)."""
     dom = Domain()
     n = [dom.add_node(1, [0.0, 0.0]), dom.add_node(2, [1.0, 0.2]), dom.add_node(3, [2.0, 0.0])]
     mat = Elastoplastic1D(E=2.0e11, sigma_y=2.5e8, H=1.0e9, density=RHO)
@@ -688,15 +683,27 @@ def test_la_sonda_de_esfuerzo_de_un_corrotacional_solo_vale_en_la_base(tmp_path)
     cfg = {"file_name": "m", "history": {"columns": [
         {"name": "s", "element": {"id": 1, "var": "stress", "component": "xx"}}]}}
     w = OutputWriter(dom, asm, cfg, tmp_path / "m.yaml", None, static=False, linearized=True)
+    el = dom.elements[1]
     w.step(1, r.U, 0.0)                                  # en la base: el estado de la etapa
-    with pytest.raises(ValueError, match="paso C"):
-        w.step(2, tr.u_history[:, -1], tr.t_history[-1])
+    U = tr.u_history[:, -1]
+    w.step(2, U, tr.t_history[-1])
+    w.finish()
+    filas = list(csv.DictReader(open(tmp_path / "m_historia.csv", encoding="utf-8")))
+    eps_b, sigma_b, Et_b = el.linearization.material_record(el, 0)
+    geometry = el._current_geometry(el.linearization.u_b, False)
+    e_b = np.asarray(geometry[1:-1])
+    du = (U - r.U)[el.get_global_dof_indices()]
+    esperado = sigma_b + Et_b * float(e_b @ (du[2:] - du[:2])) / el.L0
+    assert float(filas[0]["s"]) == pytest.approx(float(el.state.stresses[0]), rel=1e-8)   # 9 cifras del CSV
+    assert float(filas[1]["s"]) == pytest.approx(esperado, rel=1e-8)
+    assert abs(esperado - sigma_b) > 1e-4 * abs(sigma_b)         # la prueba actúa
 
 
-def test_la_comprobacion_previa_rechaza_las_sondas_por_punto_de_los_corrotacionales():
-    """Antes de calcular: con una rama en el tiempo, la nube de puntos y las
-    sondas por punto de los elementos de cinemática no lineal son del paso C;
-    sus fuerzas internas no."""
+def test_la_comprobacion_previa_solo_rechaza_los_elementos_con_estado_propio():
+    """Antes de calcular, con una rama en el tiempo: la nube de puntos y las
+    sondas por punto de los elementos de cinemática no lineal ya se escriben
+    (paso C del ADR 0048); sólo la salida de los elementos con estado propio
+    es error."""
     from solidum.utils.output_writer import branch_output_errors
     dom = Domain()
     n = [dom.add_node(1, [0.0, 0.0]), dom.add_node(2, [1.0, 0.2])]
@@ -706,9 +713,16 @@ def test_la_comprobacion_previa_rechaza_las_sondas_por_punto_de_los_corrotaciona
                                                                "component": "xx"}}]}}
     fuerza = {"history": {"columns": [{"name": "N", "element": {"id": 1, "var": "N"}}]}}
     nube = {"results": {"integration_points": True}}
-    assert any("Sus fuerzas internas" in e for e in branch_output_errors(dom, sonda))
-    assert any("nube de puntos" in e for e in branch_output_errors(dom, nube))
-    assert branch_output_errors(dom, fuerza) == []
+    for cfg in (sonda, nube, fuerza):
+        assert branch_output_errors(dom, cfg) == []
+
+    class _ConEstadoPropio(Truss2D):
+        OWN_STATE = True
+
+    propio = Domain()
+    m = [propio.add_node(1, [0.0, 0.0]), propio.add_node(2, [1.0, 0.0])]
+    propio.add_element(_ConEstadoPropio(1, m, Elastic1D(E=2.0e11), A=1.0e-4))
+    assert any("estado propio" in e for e in branch_output_errors(propio, {}))
 
 
 # --- Revisión del diff de B-ii (arquitecto) -------------------------------------

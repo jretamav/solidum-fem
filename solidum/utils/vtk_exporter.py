@@ -127,7 +127,7 @@ from solidum.core.dof_names import ROTATIONS as _ROTATIONAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONAL_DOFS
 from solidum.core.domain import Domain
-from solidum.core.point_quantity import FLUX, JUMP, STRAIN, point_quantity
+from solidum.core.point_quantity import FLUX, JUMP, STRAIN, has_point_stress_output, point_quantity
 from solidum.core.section import Section
 from solidum.logging import get_logger
 from solidum.math.batch.postprocess import group_by_family
@@ -246,8 +246,10 @@ def cell_type_for(elem) -> str | None:
 
 
 def _is_mechanical_solid(elem) -> bool:
-    return point_quantity(elem).kind == STRAIN and len(elem.nodes) > 2 \
-        and hasattr(elem, "compute_gauss_state")
+    # Subconjunto del predicado único de los lectores del esfuerzo por punto
+    # (ADR 0048, paso C): los sólidos.
+    return has_point_stress_output(elem) and point_quantity(elem).kind == STRAIN \
+        and len(elem.nodes) > 2 and hasattr(elem, "compute_gauss_state")
 
 
 def _is_interface_cell(elem) -> bool:
@@ -1019,8 +1021,9 @@ def _interface_points(elem, U: np.ndarray, trial: bool, names: list[str]):
     disp = side_a(u_e) if side_a is not None else np.zeros_like(X)
     st = elem.state
     jumps = np.asarray(elem.jumps(u_e), dtype=float)
-    tractions = np.array([np.atleast_1d(np.asarray(t, dtype=float))
-                          for t in (st.stresses_trial if trial else st.stresses)])
+    # Acceso único (ADR 0048, paso C): fuera de una base capturada, la del
+    # modelo linealizado en U.
+    tractions = np.array(elem.output_point_stresses(U, trial))
     states = st.vars_trial if trial else st.vars
     fields = {}
     comps = elem.jump_components()
@@ -1063,7 +1066,8 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
     st = fam.state
     rows = (rows_e[:, None] * n_gp + np.arange(n_gp)[None, :]).reshape(-1)
     S = (st.S_trial if trial else st.S_committed)[rows]
-    sig_v = (st.sig_trial if trial else st.sig_committed)[rows]
+    # Acceso único por familias (ADR 0048, paso C).
+    sig_v = fam.output_point_stresses(U, rows, trial)
     szz = None
     if sig_v.shape[1] == 3:
         szz = np.asarray(fam.points_out_of_plane_stress(sig_v, rows, trial), dtype=float)
@@ -1114,12 +1118,8 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
     st = getattr(elem, "state", None)
     if Nf is None or st is None:
         return None
-    # Lee el estado guardado: con una base capturada, el de un elemento de
-    # cinemática no lineal sólo vale en la base (ADR 0048, paso C).
-    elem.ensure_output_at_base(U, "la nube de puntos")
-    stresses = st.stresses_trial if trial else st.stresses
     states = st.vars_trial if trial else st.vars
-    n_gp = len(stresses)
+    n_gp = st.num_ip
     if n_gp != Nf.shape[0]:
         return None
     dim = pts.shape[1]
@@ -1130,8 +1130,12 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
                         for nd in elem.nodes])
     disp = Nf @ u_nodes
     sig = np.zeros((n_gp, 6))
-    for g in range(n_gp):
-        s = np.atleast_1d(np.asarray(stresses[g], dtype=float))
+    # El esfuerzo de quien convierte su estado lo pone _converted_points
+    # (revisión del plan del paso C, hallazgo 5); el de los demás, por el
+    # acceso único: fuera de una base capturada, el del modelo linealizado en
+    # U (ADR 0048, paso C).
+    stresses = [] if converts_own_state(elem) else elem.output_point_stresses(U, trial)
+    for g, s in enumerate(stresses):
         if s.size == 3:
             szz = elem.point_out_of_plane_stress(g, s, trial)
             sig[g] = _six_components(s.reshape(1, 3), np.array([szz]))[0]

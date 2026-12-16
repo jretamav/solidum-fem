@@ -375,6 +375,6 @@ def test_la_zona_usa_la_regla_de_integracion_de_cada_elemento():
     U = np.random.default_rng(0).normal(size=dom.total_dofs) * 1e-3
     f_ref = [el.compute_element_state(U[el.get_global_dof_indices()])[1] for el in (e1, e2)]
     grupo = _ZoneGroup([e1, e2])
-    f = np.einsum("mij,mj->mi", grupo.G, grupo.stresses(trial=True))
+    f = np.einsum("mij,mj->mi", grupo.G, grupo.zone_stresses(trial=True))
     for m in range(2):
         np.testing.assert_allclose(f[m], f_ref[m], rtol=1e-12, atol=1e-12 * np.abs(f_ref[m]).max())

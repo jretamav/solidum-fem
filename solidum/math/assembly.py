@@ -1213,7 +1213,10 @@ class Assembler:
         captura la respuesta de cada punto cuya ley no es elástica lineal
         (captura **ansiosa**; revisión del plan del paso B, pregunta 1): las
         familias guardan sus filas ``[ε_b, σ_b, vec(D_b)]`` y pasan a la ley
-        afín por punto; los elementos sueltos, el registro de su vista. Desde
+        afín por punto; los elementos sueltos, el registro de su vista. Toda
+        familia y todo elemento mecánico reciben la base, también con una ley
+        elástica lineal: fuera de ella, su esfuerzo de salida se recalcula en
+        ``U`` (paso C). Desde
         aquí, toda reevaluación del modelo (la salida, la API de Python) es la
         del modelo linealizado en la base: los ganchos dan ``σ_b + D_b·(ε −
         ε_b)`` con las variables ``q_b``, y los elementos de cinemática no
@@ -1247,11 +1250,24 @@ class Assembler:
         self._base = base
         try:
             for fam in self._families:
-                if fam.is_thermal or _law_is_linear_elastic(fam.material):
+                if fam.is_thermal:
                     continue
-                fam.install_point_linearization(base.id, fam.capture_base_rows(U))
+                if _law_is_linear_elastic(fam.material):
+                    # Sin linealización por punto (la ley es la suya), pero
+                    # con la base: su salida fuera de ella se recalcula en U
+                    # (paso C del ADR 0048, revisión del plan, hallazgo 1).
+                    fam.install_output_base(base.id, base.U)
+                    continue
+                fam.install_point_linearization(base.id, fam.capture_base_rows(U), base.U)
             elements = self._elements()
             views = []
+            # Todo elemento mecánico recibe la base, también con una ley
+            # elástica lineal: su salida sabe así que hay una (paso C del ADR
+            # 0048, revisión del plan, hallazgo 1). Los que no tienen nada que
+            # registrar ni cinemática no lineal comparten una vista sin
+            # registro que lee sus desplazamientos en el campo de la base
+            # (memoria O(1); revisión del diff de C-i, hallazgo 5).
+            shared = None
             for pos in self._loose:
                 elem = elements[pos]
                 if point_quantity(elem).kind == FLUX:
@@ -1268,6 +1284,11 @@ class Assembler:
                         n_points=0 if state is None else state.num_ip,
                         u_b=u_b, base_U=base.U, equivalent_load=loads.get(elem.id))
                     views.append((elem, view))
+                else:
+                    if shared is None:
+                        shared = ElementLinearization(base.id, zero_base=False,
+                                                      capturing=False, base_U=base.U)
+                    elem._linearization = shared
             # La pasada de captura: cinemática completa en u_b con el estado
             # confirmado (la rigidez del ADR 0031), no el modelo linealizado.
             self._capturing = True

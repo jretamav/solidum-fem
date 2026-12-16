@@ -137,6 +137,27 @@ class CorotAxialMixin(CorotLinearizationMixin):
         length = self._current_geometry(u_e, self._kinematics_flag(False))[0]
         return chord_direction_rate(e, length, du[k:2 * k] - du[:k])
 
+    def linearized_point_stresses(self, U_global: np.ndarray) -> np.ndarray:
+        """``σ`` del punto único en el modelo linealizado en ``U_global`` sobre
+        la base capturada (ADR 0048, paso C; Diálogo de la spec, Q16 (d)):
+        ``ε_lin = ε_b + e_b·(Δu_j − Δu_i)/L₀``, la derivada de
+        ``ε = (l − L₀)/L₀`` en la base (``L₀`` la longitud sin esfuerzo, también
+        en un cable pretensado), y ``σ_lin`` la respuesta afín del material en
+        ``ε_lin``, ``σ_b + E_t,b·δε`` (``material_probe``). Sin peso propio
+        coincide con ``N_lin/A`` de las fuerzas internas de Taylor: el giro del
+        eje no cambia ``N`` (``f_b ∥ e_b``, ``Δe ⊥ e_b``; teórico, revisión del
+        plan del paso C, hallazgo 1). Puro: no evalúa el elemento."""
+        du = self._base_increment(U_global)
+        if du is None:
+            return np.array([[self._state_stress(trial=False)]])
+        geometry = self._current_geometry(self._base_displacements(), False)
+        e_b = np.asarray(geometry[1:-1], dtype=np.float64)
+        k = e_b.size
+        L0 = float(self.L0)
+        eps = float(geometry[-1]) / L0 + float(e_b @ (du[k:2 * k] - du[:k])) / L0
+        sigma = self.material_probe(0, eps)[0]
+        return np.array([[float(np.asarray(sigma, dtype=float).reshape(-1)[0])]])
+
     def _state_stress(self, trial: bool) -> float:
         """``σ`` del punto único con el estado confirmado (o de prueba): el
         que equilibró el paso, sin volver a evaluar el material (ADR 0038 §3)."""

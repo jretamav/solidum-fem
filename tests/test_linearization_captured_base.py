@@ -511,7 +511,7 @@ def test_la_base_guarda_las_cargas_equivalentes_de_la_etapa():
     assert rt.equivalent_loads.keys() == r.equivalent_loads.keys()
 
 
-# --- Lectores del estado guardado (hasta el paso C) ---------------------------
+# --- Lectores del estado guardado (paso C) ------------------------------------
 
 
 def _armadura_de_von_mises():
@@ -544,11 +544,13 @@ def test_el_diccionario_legado_de_un_corrotacional_solo_existe_en_la_base():
         el.compute_internal_forces(p.U)
 
 
-def test_la_salida_de_un_solido_tl_sobre_la_base_solo_existe_en_u_b(tmp_path):
+def test_la_salida_de_un_solido_tl_fuera_de_la_base_es_la_del_modelo_linealizado(tmp_path):
     """Regresión de la revisión del plan del paso B (hallazgo 2): tras un
     análisis de rigidez fija sobre una etapa TL, la salida en el estado de la
-    etapa sigue funcionando y no cambia (el VTK del YAML [no lineal TL, modal]);
-    fuera de la base es error hasta el paso C."""
+    etapa sigue funcionando y no cambia (el VTK del YAML [no lineal TL, modal]).
+    Fuera de la base, desde el paso C del ADR 0048, la del modelo linealizado:
+    ``F`` es la de la base y ``compute_gauss_state`` coincide con
+    ``point_output`` (los valores, en ``tests/test_linearized_point_output.py``)."""
     from solidum.utils.vtk_exporter import VtkExporter
     dom, asm, tip = _placa(Elastic2D(E=2.0e9, nu=0.3, density=1.0e3), True, cls=Quad4TL)
     r = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm, num_steps=4),
@@ -561,11 +563,14 @@ def test_la_salida_de_un_solido_tl_sobre_la_base_solo_existe_en_u_b(tmp_path):
         np.testing.assert_array_equal(antes[k], despues[k])
     VtkExporter(dom).export(str(tmp_path / "etapa.vtu"), r.U)
     p = _perturbacion(dom, asm, r, _punta(dom, tip, -1.0e3))
-    with pytest.raises(ValueError, match="paso C"):
-        el.point_output(p.U)
-    with pytest.raises(ValueError, match="paso C"):
-        el.compute_gauss_state(p.U)
-    # Las salidas del modelo linealizado sí existen: fuerzas nodales y energía.
+    fuera = el.point_output(p.U)
+    np.testing.assert_array_equal(fuera["F"], antes["F"])
+    assert np.max(np.abs(fuera["stress"] - antes["stress"])) > 0.0
+    gs = el.compute_gauss_state(p.U)
+    np.testing.assert_array_equal(gs["stress"], fuera["stress"][:, [0, 1, 3]])
+    np.testing.assert_array_equal(gs["stress_zz"], fuera["stress"][:, 2])
+    np.testing.assert_array_equal(gs["strain"], fuera["strain"])
+    # Las salidas del modelo linealizado: fuerzas nodales y energía.
     K_b, f_b = el.linearization.base_response(el)
     du = (p.U - r.U)[el.get_global_dof_indices()]
     np.testing.assert_allclose(el.nodal_forces(p.U), f_b + K_b @ du, rtol=1e-12,
@@ -705,4 +710,4 @@ def test_una_familia_de_otra_formulacion_no_se_linealiza_sobre_una_etapa():
     fam = asm.families[0]
     fam.element_class = type("Quad4LotesNoLineal", (Quad4,), {"GEOMETRICALLY_NONLINEAR": True})
     with pytest.raises(NotImplementedError, match="ADR 0046"):
-        fam.install_point_linearization(1, np.zeros((fam.n_elements * fam.n_gp, 15)))
+        fam.install_point_linearization(1, np.zeros((fam.n_elements * fam.n_gp, 15)), r.U)

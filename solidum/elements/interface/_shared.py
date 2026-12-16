@@ -263,11 +263,19 @@ class LocalJumpElement(Element):
 
     def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """Fuerzas nodales ``f_e`` de las tracciones del estado confirmado (o
-        de prueba), sin evaluar la ley. ``U_global`` no interviene: ``G_e`` es
-        fija en desplazamientos pequeños."""
-        s = self.state.stresses_trial if trial else self.state.stresses
-        return self.force_matrix() @ np.concatenate([np.atleast_1d(np.asarray(t, dtype=float))
-                                                     for t in s])
+        de prueba), sin evaluar la ley; ``G_e`` es fija en desplazamientos
+        pequeños. Las tracciones, por el acceso único: con una base capturada y
+        ``U_global`` fuera de ella, las del modelo linealizado en ``U`` (N3 del
+        ADR 0048; revisión del diff del paso C-i, hallazgo 1)."""
+        return self.force_matrix() @ np.concatenate(self.output_point_stresses(U_global, trial))
+
+    def linearized_point_stresses(self, U_global: np.ndarray) -> np.ndarray:
+        """La tracción local de cada punto en ``U_global`` con una base
+        capturada: la respuesta de la ley en el salto de ``U``, que es la
+        linealización del punto en la base (ADR 0048, paso C), la de
+        :meth:`interface_points`. No toca el estado."""
+        return np.array([np.atleast_1d(np.asarray(q.traction, dtype=float))
+                         for q in self.interface_points(U_global)])
 
     def interface_points(self, U_global: np.ndarray) -> list[InterfacePointState]:
         """Salto, tracción y estado de la ley en cada punto, desde el estado

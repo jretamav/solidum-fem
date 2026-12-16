@@ -10,6 +10,9 @@ gradiente de deformación ``F``, sin volver a evaluar el material.
 - :func:`almansi_strain` — deformación de Almansi ``e = F⁻ᵀ·E·F⁻¹``.
 - :func:`current_angle` — ángulo de una dirección guardada en la referencia,
   llevado a la configuración deformada.
+- :func:`linearized_stress_measures` y :func:`linearized_almansi` — las mismas
+  medidas en el modelo linealizado en un estado base (spec ``NewmarkSolver``
+  §3; ADR 0048, paso C): la base más su derivada direccional en el incremento.
 
 Convenciones (Reglas §5): Voigt del proyecto, cortante tensorial en los
 esfuerzos y *engineering* (``γ = 2ε``) en las deformaciones. Los esfuerzos se
@@ -87,6 +90,103 @@ def stress_measures(F: np.ndarray, S: np.ndarray, S33=None) -> tuple[np.ndarray,
         pk2[:, 3] = S[:, 2]
         return cauchy, pk2
     return _voigt_from_tensor(sig, engineering=False), S.copy()
+
+
+def _embedded(T: np.ndarray, t33=None) -> np.ndarray:
+    """``(n, 3, 3)`` con el bloque del plano de ``T`` ``(n, 2, 2)`` y ``t33``
+    en la componente 33 (los demás términos fuera del plano, nulos); un
+    ``(n, 3, 3)`` se devuelve tal cual."""
+    if T.shape[1] == 3:
+        return T
+    out = np.zeros((T.shape[0], 3, 3))
+    out[:, :2, :2] = T
+    if t33 is not None:
+        out[:, 2, 2] = t33
+    return out
+
+
+def linearized_stress_measures(F_b: np.ndarray, S_b: np.ndarray, dF: np.ndarray,
+                               dS: np.ndarray, S33_b=None, dS33=None
+                               ) -> tuple[np.ndarray, np.ndarray]:
+    """Cauchy y PK2 ``(n, 6)`` del modelo linealizado en un estado base:
+    ``σ_b + δσ`` y ``S_b + δS`` (spec ``NewmarkSolver`` §3; ADR 0048, paso C).
+
+    Con ``l = δF·F_b⁻¹``:
+    ``δσ = J_b⁻¹·F_b·δS·F_bᵀ + l·σ_b + σ_b·lᵀ − tr(l)·σ_b``, la derivada
+    direccional de ``σ = J⁻¹·F·S·Fᵀ`` en la base. ``σ_b`` es el de
+    :func:`stress_measures` con ``(F_b, S_b)``: con ``δF = 0`` y ``δS = 0`` el
+    resultado es el de la base, bit a bit.
+
+    Parameters
+    ----------
+    F_b, dF : (n, d, d)
+        Gradiente de deformación de la base y su incremento ``∇₀δu``.
+    S_b, dS : (n, 3) o (n, 6)
+        PK2 de la base en Voigt y su incremento ``S_lin − S_b`` (el del
+        material en ``E_b + δE``, con la ley afín del punto).
+    S33_b, dS33 : (n,), opcionales
+        En 2D, ``S_33`` de la base y su incremento (deformación plana; cero en
+        esfuerzo plano). Los tensores del plano se embeben en 3×3 con
+        ``F_33 = 1`` y ``δF_33 = 0``: la componente 33 da
+        ``δσ_33 = δS_33/J − tr(l)·σ_33,b`` sin rama aparte.
+
+    Ningún lector convierte ``S_b + δS`` con :func:`stress_measures`: perdería
+    los términos de ``l`` (revisión del plan del paso C, teórico, hallazgo 2).
+    """
+    F_b = np.asarray(F_b, dtype=np.float64)
+    dF = np.asarray(dF, dtype=np.float64)
+    S_b = np.asarray(S_b, dtype=np.float64)
+    dS = np.asarray(dS, dtype=np.float64)
+    n = S_b.shape[0]
+    two_d = S_b.shape[1] == 3
+    cauchy_b, pk2_b = stress_measures(F_b, S_b, S33_b)
+    s33_b = np.zeros(n) if (not two_d or S33_b is None) else np.asarray(
+        S33_b, dtype=np.float64).reshape(n)
+    ds33 = np.zeros(n) if (not two_d or dS33 is None) else np.asarray(
+        dS33, dtype=np.float64).reshape(n)
+    F3 = _embedded(F_b, 1.0)
+    dF3 = _embedded(dF)
+    dS3 = _embedded(_tensor_from_voigt(dS, engineering=False), ds33)
+    sig_b = _embedded(_tensor_from_voigt(cauchy_b[:, [0, 1, 3]], engineering=False),
+                      cauchy_b[:, 2]) if two_d else _tensor_from_voigt(cauchy_b,
+                                                                         engineering=False)
+    J = np.linalg.det(F_b)
+    l = np.einsum("nij,njk->nik", dF3, np.linalg.inv(F3))
+    tr = np.trace(l, axis1=1, axis2=2)
+    d_sig = (np.einsum("nij,njk,nlk->nil", F3, dS3, F3) / J[:, None, None]
+             + np.einsum("nij,njk->nik", l, sig_b) + np.einsum("nij,nkj->nik", sig_b, l)
+             - tr[:, None, None] * sig_b)
+    cauchy = cauchy_b + _voigt_from_tensor(d_sig, engineering=False)
+    pk2 = pk2_b.copy()
+    if two_d:
+        pk2[:, 0] += dS[:, 0]
+        pk2[:, 1] += dS[:, 1]
+        pk2[:, 2] = s33_b + ds33
+        pk2[:, 3] += dS[:, 2]
+    else:
+        pk2 += dS
+    return cauchy, pk2
+
+
+def linearized_almansi(F_b: np.ndarray, E_b: np.ndarray, dF: np.ndarray,
+                       dE: np.ndarray) -> np.ndarray:
+    """Deformación de Almansi del modelo linealizado en un estado base,
+    ``e_b + δe`` en Voigt *engineering* (spec ``NewmarkSolver`` §3; ADR 0048,
+    paso C), con ``l = δF·F_b⁻¹``:
+    ``δe = F_b⁻ᵀ·δE·F_b⁻¹ − lᵀ·e_b − e_b·l``, la derivada direccional de
+    ``e = F⁻ᵀ·E·F⁻¹``. ``e_b`` es el de :func:`almansi_strain`: con ``δF = 0`` y
+    ``δE = 0``, el de la base bit a bit. En 2D, del plano (``δe_33 = 0`` y sin
+    acoplamiento con el plano: ``E_33 = 0`` en la cinemática con ``F_33 = 1``)."""
+    F_b = np.asarray(F_b, dtype=np.float64)
+    dF = np.asarray(dF, dtype=np.float64)
+    e_b = almansi_strain(F_b, E_b)
+    Finv = np.linalg.inv(F_b)
+    l = np.einsum("nij,njk->nik", dF, Finv)
+    eb = _tensor_from_voigt(e_b, engineering=True)
+    dEt = _tensor_from_voigt(np.asarray(dE, dtype=np.float64), engineering=True)
+    d_e = (np.einsum("nji,njk,nkl->nil", Finv, dEt, Finv)
+           - np.einsum("nji,njk->nik", l, eb) - np.einsum("nij,njk->nik", eb, l))
+    return e_b + _voigt_from_tensor(d_e, engineering=True)
 
 
 def almansi_strain(F: np.ndarray, E: np.ndarray) -> np.ndarray:

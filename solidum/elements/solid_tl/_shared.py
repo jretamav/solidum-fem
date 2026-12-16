@@ -327,9 +327,10 @@ class TotalLagrangianSolid:
         linearized = st.linearized_trial if trial else self.linearized_kinematics
         return np.array([np.asarray(s, dtype=np.float64) for s in S]), vars_, linearized
 
-    def point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
+    def compute_point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
         """Medidas de salida en cada punto desde el estado guardado, sin volver
-        a evaluar el material (ADR 0046 punto 5; spec §14):
+        a evaluar el material (ADR 0046 punto 5; spec §14), que pide la
+        plantilla ``point_output``:
 
         - ``stress``: Cauchy ``(n_g, 6)`` ``[xx, yy, zz, xy, yz, xz]``, en ejes
           globales de la configuración deformada;
@@ -342,8 +343,8 @@ class TotalLagrangianSolid:
         fórmula de fuera del plano aplicada a ``S``. Si el estado viene de un
         análisis lineal (linealización en ``u = 0``), ``F = I``: las cuatro
         medidas son las del padre. Con una base capturada sobre una etapa no
-        lineal, sólo en ``U = u_b`` (paso C del ADR 0048)."""
-        self.ensure_output_at_base(U_global, "la salida por punto (point_output)")
+        lineal y ``U`` fuera de ella, la plantilla pide en su lugar
+        :meth:`linearized_point_output`."""
         S, vars_, linearized = self._stored(trial)
         F, E, _, _ = self._point_kinematics(U_global, linearized)
         S33 = None
@@ -364,26 +365,34 @@ class TotalLagrangianSolid:
         ``green_lagrange_strain``. Las posiciones ``points_global`` son las de
         la referencia (el punto material). Con el estado de un análisis lineal,
         los valores del padre. Con una base capturada sobre una etapa no
-        lineal, sólo en ``U = u_b`` (paso C del ADR 0048)."""
-        self.ensure_output_at_base(U_global, "el estado por punto (compute_gauss_state)")
-        linearized = self.linearized_kinematics
-        F, E, _, _ = self._point_kinematics(U_global, linearized)
-        n_g = E.shape[0]
-        S = np.empty_like(E)
-        S33 = np.zeros(n_g)
-        for g in range(n_g):
-            S_g, _, _ = self.material_response(g, E[g].copy())
-            S[g] = S_g
-            if E.shape[1] == 3:
-                S33[g] = self.point_out_of_plane_stress(g, S[g])
-        cauchy, pk2 = stress_measures(F, S, S33 if E.shape[1] == 3 else None)
+        lineal y ``U`` fuera de ella, las medidas del modelo linealizado en
+        ``U`` (las de :meth:`linearized_point_output`; ADR 0048, paso C)."""
+        du = self._base_increment(U_global)
+        if du is not None:
+            m = self._linearized_point_measures(du)
+            F, E, cauchy, pk2, S, S33 = (m["F"], m["green_lagrange_strain"], m["stress"],
+                                         m["pk2_stress"], m["S"], m["S33"])
+            strain = m["strain"]
+        else:
+            linearized = self.linearized_kinematics
+            F, E, _, _ = self._point_kinematics(U_global, linearized)
+            n_g = E.shape[0]
+            S = np.empty_like(E)
+            S33 = np.zeros(n_g)
+            for g in range(n_g):
+                S_g, _, _ = self.material_response(g, E[g].copy())
+                S[g] = S_g
+                if E.shape[1] == 3:
+                    S33[g] = self.point_out_of_plane_stress(g, S[g])
+            cauchy, pk2 = stress_measures(F, S, S33 if E.shape[1] == 3 else None)
+            strain = almansi_strain(F, E)
         pts, _ = self.batch_quadrature()
         d = pts.shape[1]
         Nf = self.batch_shape_functions(pts)
         coords = self.get_coordinate_matrix(ndim=d)
         out = {"points_natural": pts.copy(),
                "points_global": None if Nf is None else Nf @ coords,
-               "strain": almansi_strain(F, E), "green_lagrange_strain": E}
+               "strain": strain, "green_lagrange_strain": E}
         if E.shape[1] == 3:
             out["stress"] = cauchy[:, [0, 1, 3]]
             out["stress_zz"] = cauchy[:, 2]
@@ -393,6 +402,79 @@ class TotalLagrangianSolid:
             out["stress"] = cauchy
             out["pk2_stress"] = pk2
         return out
+
+    # ------------------------------------------------------------------
+    # Salida del modelo linealizado sobre una base capturada (ADR 0048, paso C)
+    # ------------------------------------------------------------------
+
+    def _linearized_point_measures(self, du: np.ndarray) -> dict:
+        """Medidas de cada punto en el modelo linealizado en la base capturada,
+        para el incremento local ``du = u_e − u_b`` (spec ``NewmarkSolver``
+        §3): la cinemática de la base (``F_b``, ``E_b``, ``B_L(u_b)``), los
+        incrementos ``δF = ∇₀δu`` y ``δE = B_L(u_b)·δu``, el PK2 ``S_lin`` del
+        material en ``E_b + δE`` (la respuesta afín del punto; sin registro, la
+        ley elástica lineal, exacta) con su ``S_33`` (2D) por el acceso fuera
+        del plano, y las medidas convertidas por las funciones linealizadas
+        (``F`` es ``F_b``: la que lleva los ángulos a la deformada). ``S_b``,
+        el PK2 confirmado (el de la base).
+
+        Puro (revisión del plan del paso C, hallazgo 8): no llama a la
+        evaluación del elemento ni a ``base_response``, y no toca el estado."""
+        from solidum.math.finite_strain import linearized_almansi, linearized_stress_measures
+        d, coords, pts, wts, scale = self._tl_setup()
+        kin, _, nv = _KERNELS[d]
+        n = len(self.nodes)
+        u_b = np.ascontiguousarray(self._base_displacements(), dtype=np.float64)
+        du = np.asarray(du, dtype=np.float64)
+        n_g = pts.shape[0]
+        F_b = np.empty((n_g, d, d))
+        E_b = np.empty((n_g, nv))
+        dF = np.empty((n_g, d, d))
+        dE = np.empty((n_g, nv))
+        dN_dx = np.empty((d, n))
+        B = np.empty((nv, d * n))
+        du_nodes = du.reshape(n, d)
+        for g in range(n_g):
+            self._tl_gradient(pts[g], coords, dN_dx)
+            kin(dN_dx, u_b, F_b[g], E_b[g], B)
+            # δH_kI = Σ_a δu_ak·N_a,I
+            dF[g] = du_nodes.T @ dN_dx.T
+            dE[g] = B @ du
+        S_b, _, _ = self._stored(trial=False)
+        S_lin = np.array([np.asarray(self.material_probe(g, E_b[g] + dE[g])[0],
+                                     dtype=np.float64).reshape(nv) for g in range(n_g)])
+        S33 = S33_b = None
+        if nv == 3:
+            S33_b = np.array([self.point_out_of_plane_stress(g, S_b[g]) for g in range(n_g)])
+            S33 = np.array([self.point_out_of_plane_stress(g, S_lin[g]) for g in range(n_g)])
+        cauchy, pk2 = linearized_stress_measures(
+            F_b, S_b, dF, S_lin - S_b, S33_b, None if S33 is None else S33 - S33_b)
+        return {"stress": cauchy, "pk2_stress": pk2,
+                "strain": linearized_almansi(F_b, E_b, dF, dE),
+                "green_lagrange_strain": E_b + dE, "F": F_b,
+                "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33}
+
+    def linearized_point_stresses(self, U_global: np.ndarray) -> np.ndarray:
+        """El PK2 de cada punto (la medida que guarda el elemento) en el modelo
+        linealizado en ``U_global`` sobre la base capturada: ``S_lin``, la
+        respuesta afín del material en ``E_b + B_L(u_b)·δu`` (ADR 0048, paso
+        C; lo pide ``output_point_stresses``)."""
+        du = self._base_increment(U_global)
+        if du is None:
+            return self._stored(trial=False)[0]
+        return self._linearized_point_measures(du)["S"]
+
+    def linearized_point_output(self, U_global: np.ndarray) -> dict:
+        """La salida de ``point_output`` en el modelo linealizado en
+        ``U_global`` sobre la base capturada (spec ``NewmarkSolver`` §3; ADR
+        0048, paso C): Cauchy y Almansi por las funciones linealizadas,
+        ``S_lin`` y ``E_b + δE``, y ``F = F_b``. Las variables internas son las
+        de la base (Diálogo de ``Quad4TL``, Q16 (d))."""
+        du = self._base_increment(U_global)
+        if du is None:
+            return self.compute_point_output(U_global, False)
+        m = self._linearized_point_measures(du)
+        return {k: m[k] for k in ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")}
 
     # ------------------------------------------------------------------
     # Energía almacenada (ADR 0038, enmienda del 2026-11-29; spec §14)

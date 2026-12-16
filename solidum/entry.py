@@ -365,8 +365,11 @@ def run_transient(
     Un integrador lineal (``NewmarkSolver``, ``HHTSolver``,
     ``CentralDifferenceSolver`` lineal) no evalúa los elementos en sus pasos
     (spec ``Quad4TL`` Q13): su estado guardado es el de antes del análisis.
-    Para leer esfuerzos de un instante (``VtkExporter.export``,
-    ``point_output``), evalúelos antes en ``U``,
+    Sobre una etapa no lineal (base capturada), el esfuerzo por punto de un
+    instante (``point_output``, ``output_point_stresses``, la nube de puntos)
+    ya se calcula desde ``U`` con el modelo linealizado (ADR 0048, paso C).
+    Desde el estado virgen, para leer esfuerzos de un instante
+    (``VtkExporter.export``, ``point_output``), evalúelos antes en ``U``,
     ``assembler.assemble_non_linear_system(U, linearized=True)``, y lea el
     estado de prueba (``trial=True``), como hace la salida del YAML. Las
     fuerzas internas de los elementos 1D (``element_forces_history``,

@@ -192,6 +192,10 @@ class Family:
         # el kernel afín por punto como fila de prueba; ``None`` sin ella.
         self._base_rows = None
         self._no_state = None
+        # Campo global de los desplazamientos de una base capturada instalada
+        # (sin copia), o ``None``: el acceso al esfuerzo de salida decide con
+        # él qué elementos están fuera de la base (paso C del ADR 0048).
+        self._base_U = None
 
     # ------------------------------------------------------------------
     # Linealización de un análisis de rigidez fija (ADR 0048 punto 5)
@@ -245,7 +249,21 @@ class Family:
         self._report_material_flags(flags)
         return rows
 
-    def install_point_linearization(self, base_id: int, rows: np.ndarray) -> None:
+    def install_output_base(self, base_id: int, base_U: np.ndarray) -> None:
+        """Registra una base capturada en ``base_U`` en una familia cuya ley
+        no se sustituye (material elástico lineal: su ley ya es su
+        linealización): sus elementos comparten una vista sin filas y el
+        acceso :meth:`output_point_stresses` recalcula en ``U`` el esfuerzo de
+        los elementos fuera de la base (paso C del ADR 0048, revisión del plan,
+        hallazgo 1)."""
+        from solidum.core.linearization import ElementLinearization
+        self._base_U = base_U
+        view = ElementLinearization(base_id, zero_base=False, capturing=False, base_U=base_U)
+        for elem in self.elements:
+            elem._linearization = view
+
+    def install_point_linearization(self, base_id: int, rows: np.ndarray,
+                                    base_U: np.ndarray) -> None:
         """Sustituye la ley del material por su linealización en una base
         capturada, punto a punto: ``σ = σ_b + D_b·(ε − ε_b)`` con las filas
         ``rows`` de :meth:`capture_base_rows` en el lugar de las filas de
@@ -254,7 +272,9 @@ class Family:
         iguales a las confirmadas, ``q_b``. Sus elementos comparten una vista
         cuyo registro de material son sus filas de la base, sin copiarlas
         (revisión del plan del paso B, hallazgo 5): su ``compute_gauss_state``
-        ve la misma linealización que la familia."""
+        ve la misma linealización que la familia. ``base_U``, el campo de la
+        base: con él, la salida sabe qué elementos están fuera de la base
+        (paso C)."""
         from solidum.core.linearization import ElementLinearization
         from solidum.materials._batch import point_affine_material_kernel
         # Las filas valen para la cinemática de pequeñas deformaciones: una
@@ -276,9 +296,10 @@ class Family:
         np.copyto(self.state.sig_trial, self.state.sig_committed)
         # Una vista por familia, compartida por sus elementos (revisión del
         # diff de B-i, hallazgo 4): el registro de cada punto es su fila.
+        self._base_U = base_U
         view = ElementLinearization(base_id, zero_base=False, capturing=False,
                                     rows=self._base_rows, rows_n_gp=self.n_gp,
-                                    rows_dim=self.n_sigma)
+                                    rows_dim=self.n_sigma, base_U=base_U)
         for elem in self.elements:
             elem._linearization = view
 
@@ -296,6 +317,7 @@ class Family:
             self._real_law = None
         self._base_rows = None
         self._no_state = None
+        self._base_U = None
         for elem in self.elements:
             elem._linearization = None
 
@@ -476,22 +498,7 @@ class Family:
         N = self.n_elements
         n_gp = self.n_gp
         n_sig = self.n_sigma
-        P = N * n_gp
-        u = np.ascontiguousarray(U[self.dof_indices], dtype=np.float64)
-        st = self.state
-        eps = np.zeros((P, n_sig))
-        sig = np.zeros((P, n_sig))
-        if self._base_rows is not None:
-            S_in, scratch = self._base_rows, self._no_state
-        else:
-            S_in, scratch = st.S_committed, np.empty_like(st.S_trial)
-        flags = np.zeros(P, dtype=np.int8)
-        self.gauss_kernel(
-            self.kin_fn, self.mat_fn, self.X, u, self.gp_points,
-            S_in, scratch, self.mat_params, self.C, eps, sig, flags,
-        )
-        self._raise_if_bad_jacobian(flags)
-        self._report_material_flags(flags)
+        eps, sig = self._gauss_points(U, None)
         eps = eps.reshape(N, n_gp, n_sig)
         sig = sig.reshape(N, n_gp, n_sig)
         out = {
@@ -504,6 +511,92 @@ class Family:
         else:
             out["strain"] = eps
             out["stress"] = sig
+        return out
+
+    def _gauss_points(self, U: np.ndarray, elements) -> tuple[np.ndarray, np.ndarray]:
+        """``(ε, σ)`` ``(P, n_sigma)`` de los puntos de los elementos
+        ``elements`` (índices en ``self.elements``, ordenados; ``None``: todos)
+        en ``U``, desde el estado confirmado (o las filas de la base) y sin
+        tocar el de prueba: el núcleo de :meth:`gauss_state`, que evalúa cada
+        elemento por separado (un subconjunto da los mismos bits)."""
+        n_gp = self.n_gp
+        n_sig = self.n_sigma
+        st = self.state
+        u = U[self.dof_indices]
+        X = self.X
+        if self._base_rows is not None:
+            S_in, scratch = self._base_rows, self._no_state
+        else:
+            S_in, scratch = st.S_committed, st.S_trial
+        if elements is not None:
+            elements = np.asarray(elements, dtype=np.int64)
+            rows = (elements[:, None] * n_gp + np.arange(n_gp)[None, :]).reshape(-1)
+            u, X = u[elements], X[elements]
+            S_in, scratch = S_in[rows], scratch[rows]
+        u = np.ascontiguousarray(u, dtype=np.float64)
+        X = np.ascontiguousarray(X)
+        S_in = np.ascontiguousarray(S_in)
+        scratch = np.empty_like(scratch)
+        P = u.shape[0] * n_gp
+        eps = np.zeros((P, n_sig))
+        sig = np.zeros((P, n_sig))
+        flags = np.zeros(P, dtype=np.int8)
+        self.gauss_kernel(
+            self.kin_fn, self.mat_fn, X, u, self.gp_points,
+            S_in, scratch, self.mat_params, self.C, eps, sig, flags,
+        )
+        if elements is None:
+            self._raise_if_bad_jacobian(flags)
+        elif np.any(flags == FLAG_BAD_JACOBIAN):
+            # Las marcas en las filas de la familia, para nombrar los elementos.
+            full = np.zeros(self.n_elements * n_gp, dtype=np.int8)
+            full[rows[flags == FLAG_BAD_JACOBIAN]] = FLAG_BAD_JACOBIAN
+            self._raise_if_bad_jacobian(full)
+        self._report_material_flags(flags)
+        return eps, sig
+
+    def _elements_off_base(self, U: np.ndarray, elements) -> np.ndarray:
+        """``(len(elements),)``: los elementos ``elements`` (índices en
+        ``self.elements``) cuyos desplazamientos en ``U`` se apartan de los de
+        la base capturada. Gemelo por arreglos de
+        ``Element._base_increment`` (mismo criterio: algún grado de libertad
+        del elemento distinto; lo comprueba una prueba de equivalencia); sólo
+        lee las filas pedidas (revisión del diff de C-i, hallazgo 4)."""
+        dofs = self.dof_indices[np.asarray(elements, dtype=np.int64)]
+        return np.any(U[dofs] != self._base_U[dofs], axis=1)
+
+    def output_point_stresses(self, U: np.ndarray, rows=None, trial: bool = False) -> np.ndarray:
+        """El esfuerzo de salida ``(P, n_sigma)`` de los puntos ``rows`` de la
+        familia (índices de fila de sus arreglos de estado; ``None``: todos, en
+        orden) en ``U``: el acceso único de los lectores de la salida por
+        familias (ADR 0048, paso C), el de ``Element.output_point_stresses``.
+
+        Sin base capturada, el registro guardado (confirmado o, con ``trial``,
+        de prueba), como siempre; también en los elementos que están en la
+        base. Con una base capturada, en los elementos fuera de ella, el del
+        modelo linealizado en ``U``: su reevaluación (la de :meth:`gauss_state`,
+        con la ley afín por punto o la elástica de la familia), sin tocar el
+        estado; ``trial`` no interviene."""
+        st = self.state
+        stored = st.sig_trial if trial else st.sig_committed
+        rows = (np.arange(stored.shape[0]) if rows is None
+                else np.asarray(rows, dtype=np.int64).reshape(-1))
+        out = np.array(stored[rows], dtype=np.float64)
+        if self._base_U is None or self.is_thermal:
+            return out
+        elem_of_row = rows // self.n_gp
+        asked = np.unique(elem_of_row)
+        moved = np.zeros(self.n_elements, dtype=bool)
+        moved[asked] = self._elements_off_base(U, asked)
+        sel = moved[elem_of_row]
+        if not sel.any():
+            return out
+        elements = np.unique(elem_of_row[sel])
+        _, sig = self._gauss_points(U, elements)
+        position = np.full(self.n_elements, -1, dtype=np.int64)
+        position[elements] = np.arange(elements.size)
+        r = rows[sel]
+        out[sel] = sig[position[r // self.n_gp] * self.n_gp + r % self.n_gp]
         return out
 
     def state_average(self, name: str | None, trial: bool = False):
