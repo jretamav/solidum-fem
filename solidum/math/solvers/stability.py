@@ -34,7 +34,12 @@ topología del dominio (``Domain.topology_version``: un gancho que sustituye o
 añade elementos). Límite declarado: una tangente de punto de silla por
 construcción (multiplicadores de Lagrange, elementos mixtos u–p) tiene
 autovalores negativos sin ser inestable; cuando llegue el primer componente
-así, se declarará en :func:`inertia_scope`, el único sitio del alcance.
+así, se declarará en :func:`inertia_scope`, el único sitio del alcance del
+monitor. El aviso (f) de los integradores lineales (ADR 0048 punto 9) tiene
+su propio alcance, sólo la simetría medida de la rigidez de la base
+(``linearization._inertia_of_base``): su rigidez es la de descarga y el
+operador exacto del modelo linealizado, así que la bandera ``IS_SYMMETRIC``
+de los materiales y el filtro de tangentes no consistentes no aplican.
 
 La factorización de la inercia es aparte de la del Newton (otra matriz en
 LDLTSolver, o el handle propio de Pardiso): el Newton y sus resultados no
@@ -93,7 +98,8 @@ def validate_small_strain_limit(value, solver: str) -> float:
 def inertia_scope(domain) -> str | None:
     """``None`` si la inercia de la tangente se evalúa (todos los elementos y
     materiales con tangente simétrica y consistente); si no, la causa, para
-    el registro. Único sitio del alcance (ver el módulo)."""
+    el registro. Único sitio del alcance del monitor (ver el módulo; el
+    aviso (f) de los integradores lineales no lo usa)."""
     name = asymmetric_component(domain)
     if name is not None:
         return f"la tangente de {name} no es simétrica"
@@ -136,8 +142,10 @@ def inertia_plan(domain, linear_algebra: str) -> tuple[str | None, str | None]:
     resuelto con ``linear_algebra``: el motor de :func:`tangent_inertia`, o
     ``None`` y el motivo por el que no se evalúa (el alcance de
     :func:`inertia_scope`, o un resolvedor iterativo, que no da la inercia).
-    Única regla de motor y alcance (revisión del diff de B-0, hallazgo 3): la
-    usan el monitor de estabilidad y los integradores lineales sobre una base."""
+    Única regla de motor y alcance del monitor de estabilidad (revisión del
+    diff de B-0, hallazgo 3). Los integradores lineales sobre una base usan
+    sólo el motor (:func:`inertia_engine`) y su propio alcance, la simetría
+    medida (revisión del diff de B-ii, hallazgo 7)."""
     reason = inertia_scope(domain)
     if reason is not None:
         return None, reason
@@ -153,8 +161,9 @@ def tangent_inertia(K_red, engine: str | None, *, use_factor=None) -> TangentIne
     autovalor escalado más cercano a cero y libera la factorización.
 
     Función única del recuento (ADR 0045; revisión del plan del paso B del ADR
-    0048, hallazgo 11): la usan el monitor de estabilidad y los integradores
-    lineales sobre una base, con el motor de :func:`inertia_plan`; sin motor
+    0048, hallazgo 11): la usan el monitor de estabilidad, con el motor de
+    :func:`inertia_plan`, y los integradores lineales sobre una base, con el
+    de :func:`inertia_engine`; sin motor
     (``None``), «no comprobado». ``use_factor(factor, negative)`` se llama con
     la factorización viva antes de liberarla (el sentido de λ del arco) y su
     resultado vuelve en ``extra``. Una ``MemoryError`` al factorizar o al

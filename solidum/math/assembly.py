@@ -209,6 +209,15 @@ class Assembler:
         # ``invalidate`` (clave de validez de las bases).
         self._base = None
         self._epoch = 0
+        # Mientras ``capture_base`` evalúa en u_b (la pasada que da K_b y
+        # registra cada punto): esa pasada es la evaluación real del elemento,
+        # no su respuesta linealizada. En Δu = 0 las dos dan lo mismo (Taylor
+        # en la base es ``base_response``, *medido* bit a bit por el
+        # arquitecto, revisión del diff de B-ii, hallazgo 8), pero por
+        # ``linearized_response`` cada elemento de cinemática no lineal se
+        # evaluaría dos veces (``evaluate_without_trace``) y la captura
+        # dependería de esa coincidencia.
+        self._capturing = False
 
         # Casi-núcleo del sistema reducido para el precondicionador AMG
         # (ADR 0018), con la huella (topología, restricciones) con que se
@@ -467,15 +476,31 @@ class Assembler:
         # CSR: eficiente para solve y para modificar entradas diagonales existentes
         self.K_global = self._to_csr(data)
 
-    def assemble_non_linear_system(self, U_current: np.ndarray, *, linearized: bool = False):
+    def assemble_non_linear_system(self, U_current: np.ndarray, *, linearized: bool = False,
+                                   _forces_of: dict | None = None):
         """Construye la matriz tangente global y el vector de fuerzas internas a máxima velocidad.
 
         Con ``linearized`` es la evaluación de un análisis lineal: cada
-        elemento se evalúa con ``linearized_response`` (hoy su linealización
-        en ``u = 0``; spec ``Quad4TL`` Q4, ADR 0046 punto 10; ADR 0048 punto 6). Las familias de
-        pequeñas deformaciones no cambian (su evaluación es su linealización);
-        una familia de otra formulación debe evaluar su linealización con el
-        kernel de pequeñas deformaciones (ADR 0046, paso 2)."""
+        elemento se evalúa con ``linearized_response`` (su linealización en
+        ``u = 0`` con la base virgen, el desarrollo de Taylor en la base con
+        una capturada; spec ``Quad4TL`` Q4, ADR 0046 punto 10; ADR 0048 punto
+        6). **Con una base instalada la evaluación es siempre ésa**, pida o no
+        ``linearized`` (ADR 0048 punto 3: toda reevaluación posterior ve el
+        modelo linealizado): con la cinemática completa y la ley afín, un
+        elemento de cinemática no lineal daría una respuesta de nadie (factor
+        23 en una columna corrotacional, *medido* por el teórico en la
+        verificación de B-i, hallazgo 3); la alcanzaban
+        ``internal_forces_at(U)``, ``build_solve_result(F_int=None)`` y la
+        historia. Las familias de pequeñas deformaciones no cambian (su
+        evaluación es su linealización); una familia de otra formulación debe
+        evaluar su linealización con el kernel de pequeñas deformaciones (ADR
+        0046, paso 2).
+
+        ``_forces_of`` (de uso interno: lo pasa la instalación de la base
+        virgen) es ``{posición: máximo}``: guarda el máximo de ``|f_e|`` de los
+        elementos sueltos de esas posiciones, sin otra evaluación."""
+        if self._base is not None and not self._capturing:
+            linearized = True
         self._ensure_topology()
         # La evaluación cambia el estado de prueba (ADR 0040, punto 4): las
         # fuerzas del paso confirmado dejan de describirlo, también si la
@@ -503,6 +528,8 @@ class Assembler:
                 K_e, F_int_e = element.compute_element_state(u_local)
 
             F_int_global[global_indices] += F_int_e
+            if _forces_of is not None and pos in _forces_of:
+                _forces_of[pos] = float(np.max(np.abs(F_int_e), initial=0.0))
 
             n_idx = len(global_indices)
             p0 = self._elem_ptr[pos]
@@ -521,7 +548,8 @@ class Assembler:
         reensamblaje; con *return mapping*, igual salvo el redondeo). Si no,
         ensambla en ``U``, lo que deja el estado de prueba en ``U`` (lo
         necesita, p. ej., el análisis lineal, que no confirma estado), con
-        ``linearized_response`` si ``linearized`` (el análisis lineal).
+        ``linearized_response`` si ``linearized`` (el análisis lineal) o si
+        hay una base de linealización instalada (ADR 0048 punto 3).
 
         Devuelve un arreglo de sólo lectura en el primer caso.
         """
@@ -1146,12 +1174,19 @@ class Assembler:
                 fam.install_linearization(sigma0, D0, view)
             elements = self._elements()
             views = []
+            # Fuerzas internas en u = 0 de los elementos de cinemática no lineal
+            # (su rigidez geométrica; aviso (f) de los integradores lineales).
+            nonlinear = {}
             for pos in self._loose:
                 elem = elements[pos]
                 if _own_linearization(elem) or _needs_point_linearization(elem):
                     elem._linearization = view = ElementLinearization(base.id, zero_base=True)
                     views.append((elem, view))
-            K, F_int = self.assemble_non_linear_system(np.zeros(self.ndof), linearized=True)
+                if getattr(type(elem), "GEOMETRICALLY_NONLINEAR", False):
+                    nonlinear[pos] = 0.0
+            K, F_int = self.assemble_non_linear_system(np.zeros(self.ndof), linearized=True,
+                                                       _forces_of=nonlinear)
+            base.initial_element_forces = any(v > 0.0 for v in nonlinear.values())
             for elem, view in views:
                 view.freeze()
                 missing = missing_point_records(elem, view)
@@ -1233,7 +1268,13 @@ class Assembler:
                         n_points=0 if state is None else state.num_ip,
                         u_b=u_b, base_U=base.U, equivalent_load=loads.get(elem.id))
                     views.append((elem, view))
-            K, F_int = self.assemble_non_linear_system(U)
+            # La pasada de captura: cinemática completa en u_b con el estado
+            # confirmado (la rigidez del ADR 0031), no el modelo linealizado.
+            self._capturing = True
+            try:
+                K, F_int = self.assemble_non_linear_system(U)
+            finally:
+                self._capturing = False
             for elem, view in views:
                 view.freeze()
                 missing = missing_point_records(elem, view)

@@ -72,13 +72,14 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _dof_labels,
     _log,
+    base_constant,
     fixed_stiffness,
     massless_error,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
 from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError
-from solidum.math.solvers.linearization import start_analysis
+from solidum.math.solvers.linearization import start_analysis, warn_unstable_base
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
@@ -124,6 +125,14 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         Factor multiplicativo sobre la escala inicial de ``u`` por encima
         del cual se considera divergencia. Determina el momento en que se
         aborta con ``RuntimeError`` (típicamente porque ``Δt > Δt_crit``).
+    linear_algebra : str, default "auto"
+        El esquema explícito no factoriza nada; sólo el aviso (f) de la
+        variante lineal sobre una base que lo necesita (ADR 0048 punto 9)
+        factoriza una vez la rigidez de la base con el motor de esta opción.
+        Con ``"iterative"`` no se factoriza y el recuento queda «no
+        comprobado» en el registro (en un modelo explícito grande, la
+        factorización cuesta memoria: +1.45 GB con 124 000 grados de libertad
+        en 3D, *medido* por el arquitecto).
 
     Notes
     -----
@@ -178,7 +187,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         F_func: Callable[[float], np.ndarray] | None = None,
         lumping: str = "lumped",
         divergence_threshold: float = 1.0e8,
-        linear_algebra: str = "auto",  # noqa: ARG002 — aceptado por compatibilidad de firma
+        linear_algebra: str = "auto",
         record_internal_forces: bool = False,
     ):
         if dt <= 0.0:
@@ -204,6 +213,8 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         self.F_func = F_func
         self.lumping = lumping
         self.divergence_threshold = float(divergence_threshold)
+        # Sólo para el aviso (f) de la variante lineal (ver la clase).
+        self.linear_algebra = str(linear_algebra)
         # Registro de fuerzas internas por paso (deuda #15): opt-in.
         self.record_internal_forces = bool(record_internal_forces)
 
@@ -300,10 +311,10 @@ class CentralDifferenceSolver(TransientTerminationMixin):
             ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__,
                                             "transient")
         # La rama lineal es la linealización en su base (ADR 0048): K y la
-        # constante salen de ella. La no lineal retira la base instalada y
-        # ensambla K con el estado confirmado (amortiguamiento, paso crítico).
-        base = start_analysis(self, self.assembler, self._continued, kind="transient",
-                              allow_nonlinear_previous=False)
+        # constante salen de ella (sobre una etapa no lineal, su estado final:
+        # una perturbación en el tiempo). La no lineal retira la base
+        # instalada y ensambla K con el estado confirmado (amortiguamiento).
+        base = start_analysis(self, self.assembler, self._continued, kind="transient")
         self.linearization = base
         if base is None:
             self.assembler.assemble_system()
@@ -328,12 +339,18 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         K_red = reduce_matrix(K, T)
         M_red = reduce_matrix(M, T)
         C_red = alpha_r * M_red + beta_r * K_red
-        # Término constante de la rama lineal (F_int = F_int(0) + K·u):
-        # apoyos prescritos y fuerzas internas en u = 0 (spec Quad4TL Q15). En
-        # la no lineal F_dir se cancela (_compute_internal_forces_reduced) y
-        # F_int(u) ya trae los esfuerzos iniciales.
-        F_int0 = None if base is None else base.initial_forces
-        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
+        # Término constante de la rama lineal (F_int,lin = F_int(u_b) +
+        # K_b·(u − u_b)): apoyos prescritos y fuerzas internas de la base
+        # (spec NewmarkSolver §7, que vale para la diferencia central
+        # lineal). En la no lineal F_dir = Tᵀ·K·g se cancela
+        # (_compute_internal_forces_reduced) y F_int(u) ya trae los esfuerzos
+        # iniciales.
+        F_dir = T.T @ (K @ g) if base is None else base_constant(base, T, g)
+        # Aviso (f) de la rama lineal: autovalores negativos de K_b. Cuesta una
+        # factorización dispersa, una vez por base (el esquema explícito no
+        # factoriza); si no cabe en memoria, «no comprobado» en el registro.
+        warn_unstable_base(type(self).__name__, base, K_red, T, self.assembler.domain,
+                           self._continued, self.linear_algebra)
 
         # M⁻¹ diagonal — vector denso, multiplicación trivial.
         M_inv_diag = self._invert_diagonal_mass(
@@ -362,7 +379,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
         self._check_initial_equilibrium(T, F_int_red + F_dir, K, T @ u_free + g)
 
-        a_free = self._carried_acceleration(free_dofs)
+        a_free = self._carried_acceleration(free_dofs, rayleigh=(alpha_r, beta_r))
         if a_free is None:
             a_free = M_inv_diag * (F0_red - F_int_red - C_red @ v_free - F_dir)
 
@@ -375,8 +392,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         n_steps = self._number_of_steps(dt)
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
         C = alpha_r * M + beta_r * K
-        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C,
-                                 K=None if self.nonlinear else K, F_int0=F_int0)
+        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
         trace.store(0, u0_total, T @ v_free, T @ a_free, F_ext=F0_raw,
@@ -460,17 +476,17 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         """``F_int`` proyectado a DOFs libres, **excluyendo la contribución del apoyo**.
 
         Ambas ramas devuelven ``F_int`` sin el término constante ``F_dir``:
-        el que mueve a los DOFs prescritos (``T.T·K·g``) y, en la rama lineal,
-        las fuerzas internas en ``u = 0`` (``T.T·F_int(0)``, la pretensión;
-        spec ``Quad4TL`` Q15). El cómputo de la aceleración resta
-        ``-F_dir`` una vez fuera de este método, de modo que la rama lineal
-        y la no lineal pasan por el mismo balance.
+        el que mueve a los DOFs prescritos y, en la rama lineal, las fuerzas
+        internas de la base (``_shared.base_constant``: ``Tᵀ·(F_int(u_b) +
+        K_b·(g − u_b))``; spec ``NewmarkSolver`` §7, ADR 0048 punto 9). El
+        cómputo de la aceleración resta ``-F_dir`` una vez fuera de este
+        método, de modo que la rama lineal y la no lineal pasan por el mismo
+        balance.
 
-        - Lineal: ``F_int(u_global) = F_int(0) + K·u_global = F_int(0) +
-          K·T·u_free + K·g``; proyectado a libres queda ``K_red·u_free +
-          F_dir``. Aquí devolvemos
-          sólo ``K_red·u_free`` (la contribución del apoyo viene de ``-F_dir``
-          en el llamador).
+        - Lineal: ``F_int,lin(u_global) = F_int(u_b) + K_b·(u_global − u_b)``
+          con ``u_global = T·u_free + g``; proyectado a libres queda
+          ``K_red·u_free + F_dir``. Aquí devolvemos sólo ``K_red·u_free`` (el
+          resto viene de ``-F_dir`` en el llamador).
         - No lineal: ``Assembler.assemble_non_linear_system(u_global)`` recalcula
           ``F_int`` sobre el estado actual e incluye **implícitamente** la
           contribución del apoyo (porque ``u_global = T·u_free + g``) y los

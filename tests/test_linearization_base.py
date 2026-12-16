@@ -728,29 +728,8 @@ def test_un_elemento_con_estado_propio_no_admite_un_analisis_de_rigidez_fija():
                     F_applied=_carga(dom, n2.dofs["ux"], 1.0))
 
 
-def test_un_integrador_lineal_sobre_una_etapa_no_lineal_es_error_hasta_el_paso_b(tmp_path):
-    """Desde Python al empezar el integrador, y desde el YAML al validar, antes
-    de calcular ninguna etapa, con la alternativa del registro."""
-    dom, dof = _barra(_dano(density=7850.0))
-    asm = Assembler(dom)
-    r = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm, num_steps=1),
-                    F_applied=_carga(dom, dof, 0.5 * F_PICO))
-    with pytest.raises(ValueError, match="paso B"):
-        solidum.run_transient(dom, assembler=asm, previous=r,
-                              solver=NewmarkSolver(asm, t_end=1.0e-4, dt=1.0e-4))
-    from test_yaml_stages import _MODEL
-    from solidum.utils.yaml_parser import YamlParser, YamlValidationError
-    texto = _MODEL + (
-        "stages:\n"
-        "  - name: carga\n"
-        "    loads: {point_loads: [{node_id: 4, uy: -1.0e5}]}\n"
-        "    solver: {type: NonlinearSolver, num_steps: 2}\n"
-        "  - name: vibra\n"
-        "    solver: {type: NewmarkSolver, t_end: 0.01, dt: 0.002}\n")
-    path = tmp_path / "m.yaml"
-    path.write_text(texto, encoding="utf-8")
-    with pytest.raises(YamlValidationError, match="NewtonNewmarkSolver"):
-        YamlParser(str(path)).parse()
+# Un integrador lineal sobre una etapa no lineal fue error hasta el paso B-ii
+# del ADR 0048; sus pruebas están en ``test_linearization_time_branch.py``.
 
 
 # --- Barridos ---------------------------------------------------------------------

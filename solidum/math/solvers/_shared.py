@@ -115,8 +115,15 @@ class TransientTerminationMixin:
         El estado interno de los elementos es el que guarda el ensamblador:
         use el mismo. Las condiciones iniciales del constructor (``u0``,
         ``u0_dot``, ``T_initial``) y ``previous`` se excluyen.
+
+        Un tramo de un integrador lineal sobre una etapa no lineal (una
+        perturbación en el tiempo, ADR 0048 punto 8) sólo lo continúa otro
+        integrador lineal, con la misma base; cualquier otro análisis
+        continúa la etapa sobre la que se calculó.
         """
-        reject_perturbation(previous, f"{type(self).__name__}.continue_from")
+        reject_perturbation(previous, f"{type(self).__name__}.continue_from",
+                            allow_time_continuation=(not self._is_thermal
+                                                     and fixed_stiffness(self)))
         from solidum.results import (
             SolveResult, ThermalTransientResult, TransientResult,
         )
@@ -174,12 +181,38 @@ class TransientTerminationMixin:
                 f"({getattr(previous, 'termination', None)}); parte de su último "
                 f"estado convergido, en t = {t0:.6g}.")
 
-    def _carried_acceleration(self, free_dofs):
+    def _carried_acceleration(self, free_dofs, *, rayleigh=None):
         """Aceleración inicial heredada de un transitorio anterior (en los
         grados de libertad libres), o ``None``: entonces se calcula del
-        equilibrio en el instante inicial."""
+        equilibrio en el instante inicial.
+
+        Un integrador de rigidez fija (``fixed_stiffness``) pasa su Rayleigh
+        ``(α, β)`` y decide aquí, no en cada integrador (revisión del diff de
+        B-ii, hallazgo 12): hereda sólo de un tramo con su misma ecuación
+        linealizada (:func:`linear_equation`: misma base, mismo Rayleigh y
+        misma masa; continuar = no parar). En cualquier otro caso la heredada
+        no cumple su ecuación (spec ``NewmarkSolver`` §5; ADR 0048 punto 9):
+        al continuar un transitorio no lineal el amortiguamiento pasa de
+        ``β·K_0`` a ``β·K_b``; entre tramos lineales con otro Rayleigh cambia
+        ``C``, y con otra discretización de la masa, ``M`` (73 % de error en
+        ``ü₀`` de un Newmark con masa consistente a uno con masa concentrada,
+        *medido* por el teórico, verificación de B-ii, hallazgo 2). Un
+        integrador no lineal hereda de cualquier transitorio."""
         if self._carried_uddot is None:
             return None
+        if not self._is_thermal and fixed_stiffness(self):
+            if rayleigh is None:
+                raise TypeError(
+                    f"{type(self).__name__}: un integrador de rigidez fija pasa su Rayleigh "
+                    f"(α, β) a _carried_acceleration (ADR 0048 punto 9).")
+            prev = self._continued
+            mine = linear_equation(self.linearization, *rayleigh, getattr(self, "lumping", None))
+            theirs = linear_equation(getattr(prev, "linearization", None),
+                                     getattr(prev, "alpha_rayleigh", None),
+                                     getattr(prev, "beta_rayleigh", None),
+                                     getattr(prev, "lumping", None))
+            if mine != theirs:
+                return None
         return self._carried_uddot[free_dofs].copy()
 
 
@@ -232,14 +265,41 @@ class TransientTerminationMixin:
                 f"el modelo entre los dos?")
 
 
-def reject_perturbation(previous, where: str) -> None:
-    """Una perturbación lineal (``SolveResult.perturbation``, ADR 0031) no
-    cambia el estado interno de los elementos: no se puede continuar."""
-    if getattr(previous, "perturbation", False):
+def linear_equation(base, alpha, beta, lumping) -> tuple | None:
+    """La ecuación de movimiento de un tramo de integrador lineal, para
+    decidir si otro tramo la continúa sin cambiarla (y hereda su
+    aceleración): la base de linealización (``K_b``, ``F_int(u_b)``), el
+    Rayleigh ``(α, β)`` (``C``) y la discretización de la masa (``M``). Una
+    sola definición (revisión del diff de B-ii, hallazgo 12); ``None`` sin
+    base (un transitorio no lineal)."""
+    if base is None or alpha is None or beta is None:
+        return None
+    return (base.id, float(alpha), float(beta), lumping)
+
+
+def reject_perturbation(previous, where: str, *, allow_time_continuation: bool = False) -> None:
+    """Una perturbación lineal no cambia el estado interno de los elementos:
+    no se puede continuar. Es un ``LinearSolver`` sobre una etapa
+    (``SolveResult.perturbation``, ADR 0031) o un tramo de un integrador
+    lineal sobre una etapa no lineal (``TransientResult.perturbation``, ADR
+    0048 punto 8). Al tramo en el tiempo lo continúa sólo otro integrador
+    lineal (``allow_time_continuation``), con la misma base: la misma rama,
+    p. ej. para cambiar el paso."""
+    if not getattr(previous, "perturbation", False):
+        return
+    from solidum.results import TransientResult
+    if isinstance(previous, TransientResult):
+        if allow_time_continuation:
+            return
         raise ValueError(
-            f"{where}: 'previous' es una perturbación lineal (un LinearSolver sobre "
-            f"una etapa, ADR 0031), que no cambia el estado de los elementos; "
-            f"continúe la etapa sobre la que se calculó.")
+            f"{where}: 'previous' es un tramo de un integrador lineal sobre una etapa no "
+            f"lineal (una perturbación en el tiempo, ADR 0048), que no cambia el estado de "
+            f"los elementos; sólo otro integrador lineal lo continúa en el tiempo. Para "
+            f"cualquier otro análisis, continúe la etapa sobre la que se calculó.")
+    raise ValueError(
+        f"{where}: 'previous' es una perturbación lineal (un LinearSolver sobre "
+        f"una etapa, ADR 0031), que no cambia el estado de los elementos; "
+        f"continúe la etapa sobre la que se calculó.")
 
 
 class LinearizedStateMixin:
@@ -374,25 +434,45 @@ def fixed_stiffness(solver) -> bool:
     return solver_fixed_stiffness(cls, options)
 
 
+def base_constant(base, T, g) -> np.ndarray:
+    """Término constante de los grados de libertad libres de un integrador
+    lineal sobre su base (spec ``NewmarkSolver`` §7; ADR 0048 punto 9):
+
+        ``F_dir = Tᵀ·(K_b·g + F_int(u_b) − K_b·u_b)``,
+
+    de ``F_int,lin(u) = F_int(u_b) + K_b·(u − u_b)`` con ``u = T·u_libre +
+    g``: los apoyos prescritos y las fuerzas internas de la base. Una sola
+    función para los tres integradores lineales; en HHT-α entra una sola vez
+    (sus pesos ``1 + α`` y ``−α`` suman 1). Con la base en ``u = 0`` es la
+    forma de Q15, ``Tᵀ·(K_0·g + F_int(0))``, bit a bit (``g − 0 = g`` y la
+    suma es conmutativa; revisión del diff de B-ii, hallazgo 10)."""
+    return T.T @ (base.F_int + base.K @ (np.asarray(g, dtype=float) - base.U))
+
+
 def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float,
-                     *, M=None, C=None, K=None, F_int0=None):
+                     *, M=None, C=None, base=None):
     """:class:`TransientTrace` de un transitorio mecánico (``TransientResult``).
 
     Con ``M`` y ``C`` globales registra además las reacciones de los apoyos
     en cada paso guardado, ``R = F_int + M·ü + C·u̇ − F`` y su parte ``C·u̇``
-    (decisión del usuario del 2026-11-09). ``K`` es la rigidez de un
-    integrador lineal y ``F_int0`` sus fuerzas internas en ``u = 0`` (la
-    constante de su base de linealización, ADR 0048): ``F_int = F_int0 +
-    K·u``; uno no lineal pasa ``F_int`` a :meth:`TransientTrace.store`.
+    (decisión del usuario del 2026-11-09). ``base`` es la base de
+    linealización de un integrador lineal (ADR 0048): su fuerza interna es la
+    del modelo linealizado, ``F_int(u_b) + K_b·(u − u_b)``
+    (:meth:`LinearizationBase.internal_forces_at`); uno no lineal pasa
+    ``F_int`` a :meth:`TransientTrace.store`.
 
     El resultado lleva la base de linealización de un integrador de rigidez
     fija (``solver.linearization``; ``None`` en uno no lineal): la base sigue
     instalada al terminar, y lo que reevalúa los elementos después (la salida,
-    ``internal_forces_history``) ve el modelo linealizado."""
+    ``internal_forces_history``) ve el modelo linealizado. Con una base
+    capturada sobre una etapa no lineal, el tramo es una perturbación
+    (``perturbation``, ADR 0048 punto 8)."""
     from solidum.results import TransientResult
 
     def build(h, t, n_steps, termination, forces, reactions):
         labels, R, R_damp = reactions if reactions is not None else ((), None, None)
+        linearization = (getattr(solver, "linearization", None) if fixed_stiffness(solver)
+                         else None)
         return TransientResult(
             t_history=t, u_history=h["u"], udot_history=h["udot"],
             uddot_history=h["uddot"], n_steps=int(t.size - 1),
@@ -401,16 +481,16 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
             termination=termination, element_forces_history=forces,
             F_constant=getattr(solver, "constant_load", None),
             reaction_labels=labels, R_history=R, R_damping_history=R_damp,
-            linearization=getattr(solver, "linearization", None) if fixed_stiffness(solver)
-            else None,
+            linearization=linearization,
             equivalent_loads=trace.last_equivalent_loads(),
+            perturbation=linearization is not None and not linearization.virgin,
+            lumping=getattr(solver, "lumping", None),
         )
 
     trace = TransientTrace(solver, t_history=t_history, n_rows=ndof,
                            fields=("u", "udot", "uddot"), build=build,
                            record_forces=solver.record_internal_forces,
-                           dynamics=None if M is None else (M, C, K),
-                           initial_forces=F_int0)
+                           dynamics=None if M is None else (M, C, base))
     return trace
 
 
@@ -423,16 +503,15 @@ class TransientTrace:
     detiene (:meth:`fail`). ``fields`` nombra los historiales (``"u"``,
     ``"udot"``, ``"uddot"`` en mecánica; ``"T"`` en el térmico) y
     ``build(histories, t, n_steps, termination, forces, reactions)`` crea el
-    resultado. Con ``dynamics = (M, C, K)`` registra las reacciones de los
+    resultado. Con ``dynamics = (M, C, base)`` registra las reacciones de los
     apoyos de cada paso guardado (ver :func:`mechanical_trace`), con la
-    fuerza interna ``initial_forces + K·u`` si el paso no la da.
+    fuerza interna del modelo linealizado de la base si el paso no la da.
     """
 
     def __init__(self, solver, *, t_history, n_rows: int, fields: tuple[str, ...],
                  build, record_forces: bool = False, store_columns=None,
-                 dynamics=None, initial_forces=None):
+                 dynamics=None):
         self.solver = solver
-        self.initial_forces = initial_forces
         self.t = np.asarray(t_history, dtype=float)
         self.fields = fields
         self.histories = {f: np.zeros((n_rows, self.t.size)) for f in fields}
@@ -485,11 +564,13 @@ class TransientTrace:
         self.last = column
 
     def _reactions_of(self, u, udot, uddot, F_ext, F_int):
-        """``(R, C·u̇)`` en los apoyos para un estado: ``R = F_int + M·ü + C·u̇ − F``."""
+        """``(R, C·u̇)`` en los apoyos para un estado: ``R = F_int + M·ü + C·u̇ − F``.
+        Sin ``F_int`` del paso (integrador lineal), la del modelo linealizado
+        de la base, ``F_int(u_b) + K_b·(u − u_b)`` (ADR 0048 punto 9)."""
         from solidum.results import reactions_from_residual
-        M, C, K = self.dynamics
+        M, C, base = self.dynamics
         if F_int is None:
-            F_int = K @ u if self.initial_forces is None else K @ u + self.initial_forces
+            F_int = base.internal_forces_at(u)
         damping = C @ udot
         residual = np.asarray(F_int, dtype=float) + M @ uddot + damping
         if F_ext is not None:

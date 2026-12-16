@@ -257,6 +257,17 @@ class TransientResult:
         externa las lleva (un ``LoadVector``, ADR 0027); vacío si no. Un
         análisis de rigidez fija que continúa éste las toma como las de su
         base (ADR 0048, paso B).
+    perturbation
+        ``True`` si es un tramo de un integrador lineal sobre una etapa no
+        lineal (Q16 (b), ADR 0048 punto 8): la linealización del modelo en el
+        estado final de esa etapa, que no cambia el estado de los elementos.
+        Sólo otro integrador lineal lo continúa en el tiempo (la misma rama);
+        cualquier otro análisis continúa la etapa sobre la que se calculó.
+    lumping
+        Discretización de la masa del análisis (``"consistent"`` o
+        ``"lumped"``; ``None`` en un resultado construido sin ella): un
+        integrador lineal que continúa éste hereda su aceleración final sólo
+        con la misma masa (spec ``NewmarkSolver`` §5).
     """
 
     t_history: np.ndarray
@@ -275,6 +286,8 @@ class TransientResult:
     R_damping_history: np.ndarray | None = None
     linearization: "LinearizationBase | None" = field(default=None, repr=False)
     equivalent_loads: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
+    perturbation: bool = False
+    lumping: str | None = None
 
     def _reactions(self, damping: bool) -> np.ndarray:
         if self.R_history is None:

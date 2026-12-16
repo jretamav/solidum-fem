@@ -92,6 +92,17 @@ class LinearizationBase:
         self.source = str(source)
         self.retired_by: str | None = None
         self.equivalent_loads: dict = dict(equivalent_loads or {})
+        # Recuento de autovalores negativos de K_b reducida (aviso (f) de los
+        # integradores lineales), por huella de las restricciones: un tramo
+        # que continúa la misma rama no vuelve a factorizar (revisión del plan
+        # del paso B, hallazgo 11). Valor: (TangentInertia, nombre de la etapa
+        # base o None).
+        self.inertia: dict = {}
+        # Base virgen: ¿algún elemento de cinemática no lineal tiene fuerzas
+        # internas en u = 0 (pretensión, también autoequilibrada)? Sin ellas
+        # su rigidez geométrica es nula y K_0 es semidefinida: el aviso (f) no
+        # cuenta. Lo da la pasada que instala la base (Assembler).
+        self.initial_element_forces: bool = False
 
     @property
     def zero(self) -> bool:
@@ -230,8 +241,136 @@ def _warn_linear_static_load(previous, base, solver: str, assembler) -> None:
         f"efecto, {fix}.")
 
 
-def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | None = None,
-                               allow_nonlinear_previous: bool = True):
+def _has_nonlinear_kinematics(domain) -> bool:
+    return any(getattr(type(e), "GEOMETRICALLY_NONLINEAR", False)
+               for e in domain.elements.values())
+
+
+def _inertia_of_base(base, K_red, T, linear_algebra: str, origin):
+    """``(TangentInertia, nombre de la etapa base)`` del recuento de
+    autovalores negativos de ``K_red = Tᵀ·K_b·T`` (aviso (f)), una vez por
+    base, restricciones y motor: un tramo que continúa la misma rama no vuelve
+    a factorizar (revisión del plan del paso B, hallazgo 11) y conserva el
+    nombre de la etapa del primero. No se guarda un resultado de memoria
+    agotada: puede ser puntual (revisión del diff de B-ii, hallazgo 15).
+    Alcance: sólo la simetría, **medida** en ``K_red`` por el propio motor
+    (``LDLTSolver.factorize`` da «no comprobado» con la asimetría relativa si
+    no lo es), no la declarada por los materiales: ``IS_SYMMETRIC`` describe
+    su tangente de carga, y la de la base es la de descarga (con
+    Drucker-Prager no asociado la base es simétrica, asimetría 4.5·10⁻¹⁷; con
+    daño de tracción y compresión o con la grieta fija aplastada no lo es;
+    verificaciones del teórico de B-i y B-ii, hallazgo 3 de ésta). Es el
+    alcance de los integradores lineales; el del monitor de estabilidad
+    (``stability.inertia_scope``) filtra además las tangentes no consistentes
+    (IMPL-EX), que aquí no aplica, porque ``K_b`` es el operador exacto del
+    modelo linealizado (ADR 0048 punto 9)."""
+    from solidum.math.solvers.stability import (
+        TangentInertia, _digest, inertia_engine, tangent_inertia,
+    )
+    engine = inertia_engine(linear_algebra)
+    key = (_digest(T.tocsr() if hasattr(T, "tocsr") else T), engine)
+    cached = base.inertia.get(key)
+    if cached is not None:
+        return cached
+    if engine is None:
+        result = TangentInertia(None, False, "el resolvedor iterativo no da la inercia",
+                                None, False)
+    else:
+        result = tangent_inertia(K_red, engine)
+    if result.out_of_memory is None:
+        base.inertia[key] = (result, origin)
+    return result, origin
+
+
+def base_is_counted(base, domain) -> bool:
+    """¿Cuenta el aviso (f) los autovalores negativos de esta base? Con una
+    capturada sobre una etapa no lineal, sí. Con la virgen en ``u = 0``, sólo
+    si algún elemento de cinemática no lineal tiene fuerzas internas en
+    ``u = 0`` (``LinearizationBase.initial_element_forces``): sin ellas su
+    rigidez geométrica es nula y ``K_0`` es semidefinida por construcción
+    (revisión del diff de B-ii, hallazgo 3: contarla costaba un 6–11 % del
+    integrador en modelos de cinemática no lineal sin pretensión)."""
+    if base is None:
+        return False
+    if not base.virgin:
+        return True
+    return bool(base.initial_element_forces) and _has_nonlinear_kinematics(domain)
+
+
+def warn_unstable_base(solver: str, base, K_red, T, domain, previous,
+                       linear_algebra: str = "auto"):
+    """Aviso (f) de los integradores lineales (decisión del usuario del
+    2026-12-09, Diálogo de ``Quad4TL``, Q16 (f); texto aprobado el 2026-12-14,
+    Diálogo de la spec ``NewmarkSolver``): si la rigidez de la base reducida
+    tiene autovalores negativos, la etapa terminó en un equilibrio inestable
+    y la respuesta lineal crecerá sin límite; se calcula igual. Cuenta sólo
+    las bases de :func:`base_is_counted`. Se cuenta **antes** de factorizar
+    ``A_eff`` (ADR 0045, ``tangent_inertia``), una vez por base,
+    restricciones y motor; «no comprobado» o «indeterminado» van al registro
+    informativo, no al aviso.
+
+    Devuelve el recuento (``TangentInertia``) o ``None`` si no se cuenta: el
+    integrador declara ``A_eff`` definida positiva sólo si no se contó (``K_b``
+    semidefinida) o si se comprobó sin autovalores negativos (revisión del
+    diff de B-ii, hallazgo 2; :func:`definite_base`)."""
+    if not base_is_counted(base, domain):
+        return None
+    names = _stage_names.get()
+    origin = None
+    if names is not None and previous is not None:
+        origin = names[1].get(id(previous))
+    result, origin_name = _inertia_of_base(base, K_red, T, linear_algebra, origin)
+    analysis = names[0] if names is not None else solver
+    if result.negative:
+        from solidum.math.solvers.model_checks import nonlinear_alternatives
+        alt = nonlinear_alternatives("transient")
+        tail = (f" Se calcula igual. Para seguir la respuesta real más allá de la "
+                f"inestabilidad, use un integrador no lineal{f' ({alt})' if alt else ''}.")
+        count = ("1 autovalor negativo" if result.negative == 1
+                 else f"{result.negative} autovalores negativos")
+        if base.virgin:
+            # Base en u = 0 (sin etapa, o la de un estático lineal o un tramo
+            # desde ella): la rigidez de la configuración inicial con las
+            # fuerzas internas iniciales de los elementos. Texto propuesto por
+            # el teórico (verificación de B-ii, hallazgo 1), pendiente de
+            # confirmar por el usuario.
+            _log.warning(
+                f'El análisis "{analysis}" se linealiza en la configuración inicial (u = 0, con '
+                f"las fuerzas internas iniciales del modelo), y esa rigidez tiene {count} (p. ej. "
+                f"un elemento precomprimido por encima de su carga de pandeo): la respuesta "
+                f"lineal crecerá sin límite en esas direcciones.{tail}")
+        else:
+            where = (f'del estado de la etapa "{origin_name}"' if origin_name
+                     else "del estado del análisis de previous=")
+            _log.warning(
+                f'El análisis "{analysis}" parte {where}, y su rigidez tiene {count}: ese estado '
+                f"es inestable (p. ej. una carga axial por encima de la de pandeo) y la respuesta "
+                f"lineal crecerá sin límite en esas direcciones.{tail}")
+    elif result.negative == 0:
+        _log.info("  Rigidez de la base sin autovalores negativos (comprobado, ADR 0045).")
+    else:
+        if result.indeterminate:
+            why = ("un autovalor no se distingue de cero (rigidez singular o casi singular, "
+                   "p. ej. con un cable flojo)")
+        elif result.out_of_memory:
+            why = f"memoria agotada {result.out_of_memory}"
+        else:
+            why = result.reason or "sin motivo registrado"
+        _log.info(f"  No se comprobó si la rigidez de la base tiene autovalores negativos: {why}.")
+    return result
+
+
+def definite_base(inertia) -> bool:
+    """¿Es definida positiva la matriz efectiva ``M + γΔt·C + βΔt²·K_b`` de un
+    integrador lineal? Sí si la base no se contó (``K_b`` semidefinida, ver
+    :func:`base_is_counted`) o si se comprobó sin autovalores negativos; si
+    tiene alguno o no se pudo comprobar, no: con ``Δt`` grande deja de serlo
+    (columna a 1.2·P_cr, *medido* por el arquitecto), y el despachador
+    elegiría Cholesky (revisión del diff de B-ii, hallazgo 2)."""
+    return inertia is None or inertia.negative == 0
+
+
+def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | None = None):
     """Base del análisis de rigidez fija ``solver`` que continúa ``previous``
     (o ninguno), según la regla única del ADR 0048 punto 1:
 
@@ -239,10 +378,11 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
       historia confirmada, error (Q16 (c));
     - ``previous`` de rigidez fija (lleva ``linearization``): su misma base,
       con el aviso (e1) si era un estático lineal con carga o desplazamientos
-      impuestos;
+      impuestos; también un tramo de un integrador lineal sobre una etapa no
+      lineal, que otro integrador lineal continúa en el tiempo (la misma
+      rama, ADR 0048 punto 8);
     - ``previous`` no lineal: la captura en sus desplazamientos con el estado
-      confirmado (salvo ``allow_nonlinear_previous=False``: los integradores
-      lineales sobre una etapa no lineal llegan en el paso B).
+      confirmado.
 
     Devuelve ``None`` en un modelo sólo térmico (conducción estacionaria).
     """
@@ -275,14 +415,6 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
             base = assembler.install_virgin_base(source=solver)
         _warn_linear_static_load(previous, base, solver, assembler)
         return base
-    if not allow_nonlinear_previous:
-        from solidum.math.solvers.model_checks import nonlinear_alternatives
-        alt = nonlinear_alternatives(kind)
-        raise ValueError(
-            f"{solver}: continuar un análisis no lineal con un integrador lineal en el tiempo "
-            f"(la linealización sobre el estado de esa etapa) todavía no está disponible "
-            f"(ADR 0048, paso B). Use un integrador no lineal"
-            + (f" ({alt})." if alt else "."))
     from solidum.results import SolveResult, TransientResult
     if isinstance(previous, SolveResult):
         U = previous.U
@@ -294,8 +426,7 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
                                   equivalent_loads=getattr(previous, "equivalent_loads", None))
 
 
-def start_analysis(solver, assembler, previous=None, *, kind: str | None = None,
-                   allow_nonlinear_previous: bool = True):
+def start_analysis(solver, assembler, previous=None, *, kind: str | None = None):
     """Arranque común de los solvers (ADR 0048 punto 3). Un análisis que no es
     de rigidez fija retira la base instalada antes de su primer ensamblaje y
     devuelve ``None``; uno de rigidez fija devuelve su base
@@ -305,8 +436,7 @@ def start_analysis(solver, assembler, previous=None, *, kind: str | None = None,
     if not fixed_stiffness(solver):
         assembler.begin_analysis(None, by=name)
         return None
-    base = resolve_linearization_base(assembler, previous, name, kind=kind,
-                                      allow_nonlinear_previous=allow_nonlinear_previous)
+    base = resolve_linearization_base(assembler, previous, name, kind=kind)
     if base is not None:
         # Como el ensamblaje de antes: la rigidez del análisis queda a la vista.
         # Es la matriz de la base, no una copia (los análisis que continúan

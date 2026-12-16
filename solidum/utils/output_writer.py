@@ -119,6 +119,115 @@ LOAD_STATIONS = 11
 _LOAD_CANCEL_RTOL = 1e-10
 #: Orden de las columnas de fuerzas internas en el archivo de diagramas.
 _DIAGRAM_COMPONENTS = ("N", "V", "M", "Vy", "Vz", "T", "My", "Mz")
+#: Sufijos con que la salida nombra sus archivos tras ``<modelo>_`` (VTK y
+#: ``.pvd`` de la nube de puntos, final, cargas, pre-proceso, historia,
+#: diagramas, salida de texto): el nombre de una rama no puede empezar por
+#: ellos (ADR 0048 punto 10). La regla es **conservadora a propósito**: de
+#: verdad sólo chocan ``puntos`` (con la nube de puntos) y, con un
+#: ``history.file`` en la raíz del modelo, ``cargas`` y ``diagramas``
+#: (revisión del diff de B-ii, hallazgo 9); prohibir todos es más fácil de
+#: explicar y no depende de cómo se nombre un archivo nuevo de la salida.
+RESERVED_FILE_WORDS = ("puntos", "final", "cargas", "pre_proceso", "historia", "diagramas",
+                       "text_export")
+
+
+def branch_file_name(stage_name: str) -> str:
+    """Nombre de archivo de la rama de la etapa ``stage_name`` (ADR 0048
+    punto 10): letras, dígitos, ``-`` y ``_``; cualquier otro tramo de
+    caracteres (espacios, barras, puntos) se cambia por ``_``. Vacío si no
+    queda ninguna letra ni dígito."""
+    import re
+    import unicodedata
+    name = unicodedata.normalize("NFC", str(stage_name))
+    name = re.sub(r"[^\w\-]+", "_", name, flags=re.UNICODE).strip("_")
+    return name if re.search(r"[^\W_]", name, flags=re.UNICODE) else ""
+
+
+def branch_name_key(name: str) -> str:
+    """Clave con la que se comparan dos nombres de archivo de rama: sin
+    distinguir mayúsculas, como el sistema de archivos de Windows (NTFS) y el
+    de macOS (revisión del diff de B-ii, hallazgo 1: «Rama» y «rama»
+    escribían los mismos archivos y la segunda borraba la primera)."""
+    import unicodedata
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def branch_name_clash(name: str, others) -> str | None:
+    """Motivo por el que los archivos ``<modelo>_<name>…`` de una rama
+    chocarían con los de la línea principal (``<modelo>_puntos_0001.vtu``,
+    ``<modelo>_final.vtu``…) o con los de otra rama ``<modelo>_<otra>…`` de
+    ``others``; ``None`` si no chocan. Sin distinguir mayúsculas
+    (:func:`branch_name_key`)."""
+    key = branch_name_key(name)
+    for prefix, owner in [("", "la línea principal"),
+                          *((o + "_", f"la etapa {o!r}") for o in others
+                            if branch_name_key(o) != key)]:
+        if not key.startswith(branch_name_key(prefix)):
+            continue
+        rest = key[len(branch_name_key(prefix)):]
+        word = next((w for w in RESERVED_FILE_WORDS if rest == w or rest.startswith(w + "_")),
+                    None)
+        if word is not None:
+            return (f"el nombre de la etapa da archivos <modelo>_{name}… que chocan con los de "
+                    f"{owner} (<modelo>_{prefix}{word}…). Cambie el nombre de la etapa: un "
+                    f"integrador lineal sobre una etapa no lineal escribe su salida con él.")
+    return None
+
+
+def branch_output_errors(domain, output_config: dict) -> list[str]:
+    """Errores, antes de calcular ninguna etapa, de la salida de un tramo de
+    perturbación en el tiempo (un integrador lineal sobre una etapa no
+    lineal; ADR 0048 puntos 8 y 10) que no puede escribirse todavía: la de
+    los elementos cuya salida lee su estado guardado, que con la base de la
+    etapa sólo vale en ``u_b``. Los sólidos de Lagrangiano total (su esfuerzo
+    sobre una base no nula es el paso C del ADR 0048), los elementos con
+    estado propio (su reevaluación fuera de la base es error) y las sondas de
+    la historia o la nube de puntos de los elementos de cinemática no lineal
+    (paso C)."""
+    errors = []
+    elements = list(domain.elements.values())
+    own = sorted({type(e).__name__ for e in elements if getattr(type(e), "OWN_STATE", False)})
+    if own:
+        errors.append(
+            f"un integrador lineal sobre una etapa no lineal no puede escribir la salida de los "
+            f"elementos con estado propio ({', '.join(own)}): su linealización sobre esa etapa "
+            f"no se puede formar, y reevaluarlos fuera del estado de la etapa es error (ADR "
+            f"0048).")
+    tl = sorted({type(e).__name__ for e in elements
+                 if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False) and converts_own_state(e)})
+    if tl:
+        errors.append(
+            f"un integrador lineal sobre una etapa no lineal no escribe todavía la salida de los "
+            f"sólidos de Lagrangiano total ({', '.join(tl)}): sus esfuerzos y deformaciones sobre "
+            f"una base no nula son el paso C del ADR 0048.")
+    cfg = output_config or {}
+    nonlinear = [e for e in elements if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False)
+                 and not converts_own_state(e)]
+    if nonlinear and bool(((cfg.get("results") or {}).get("integration_points", False))):
+        names = sorted({type(e).__name__ for e in nonlinear})
+        errors.append(
+            f"output.results.integration_points: un integrador lineal sobre una etapa no lineal "
+            f"no escribe todavía la nube de puntos de los elementos de cinemática no lineal "
+            f"({', '.join(names)}): su salida por punto sobre una base no nula es el paso C del "
+            f"ADR 0048.")
+    hist = cfg.get("history") or {}
+    for i, col in enumerate(hist.get("columns") or []):
+        sel = col.get("element") if isinstance(col, dict) else None
+        if not isinstance(sel, dict) or sel.get("var") in FORCE_COMPONENTS + INTERFACE_VARS:
+            continue
+        ctx = f"output.history.columns[{i}] ({col.get('name')})"
+        try:
+            chosen = select_elements(domain, sel, ctx)
+        except ValueError:
+            continue            # el error del selector lo da la historia
+        bad = sorted({e.id for e in chosen if getattr(type(e), "GEOMETRICALLY_NONLINEAR", False)})
+        if bad:
+            errors.append(
+                f"{ctx}: un integrador lineal sobre una etapa no lineal no registra todavía "
+                f"{sel.get('var')!r} por punto en los elementos de cinemática no lineal "
+                f"{bad[:10]}: su salida por punto sobre una base no nula es el paso C del ADR "
+                f"0048. Sus fuerzas internas (N, V, M…) sí se registran.")
+    return errors
 
 
 def _validate_diagrams(spec) -> list[str]:
@@ -373,18 +482,38 @@ class OutputWriter:
         los evalúa con su linealización en cada instante que lee su estado
         (decisión del usuario del 2026-11-30, spec ``Quad4TL`` Q13). Con
         etapas, lo da :meth:`begin_stage` para cada una.
+    branch : str, optional
+        Nombre de la etapa de un tramo de perturbación en el tiempo (un
+        integrador lineal sobre una etapa no lineal; ADR 0048 punto 10): el
+        escritor hijo de esa rama, que crea :meth:`open_branch`. Todos sus
+        archivos llevan el prefijo ``<modelo>_<etapa>`` (historia
+        ``<modelo>_<etapa>_historia.csv``, o ``<file>`` con el sufijo
+        ``_<etapa>``; VTK, ``.pvd``, final y nube de puntos), sin pre-proceso,
+        archivo de cargas ni figuras, que son de la línea principal.
     """
+
+    #: Nombre de archivo de la rama (``None`` en la línea principal).
+    branch: str | None = None
 
     def __init__(self, domain, assembler, output_config: dict, yaml_path, F_ext, *,
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
                  stage_distributed_loads: bool = False, distributed_loads: bool = False,
-                 linearized: bool = False):
+                 linearized: bool = False, branch: str | None = None):
         self.domain, self.assembler = domain, assembler
         cfg = output_config or {}
+        self._cfg, self._yaml_path = cfg, yaml_path
         yaml_path = Path(yaml_path)
         self.base_dir = yaml_path.parent
         self.base_name = cfg.get("file_name") or yaml_path.stem
+        self.branch = None if branch is None else branch_file_name(branch)
+        if branch is not None and not self.branch:
+            raise ValueError(f"La etapa {branch!r} no tiene un nombre válido para sus archivos.")
+        if self.branch:
+            self.base_name = f"{self.base_name}_{self.branch}"
         self.base = str(self.base_dir / self.base_name)
+        # Estado base de una rama, ``(U, t)``: su primera fila, que se escribe
+        # con el primer paso (la base ya está instalada; ADR 0048 punto 10).
+        self._pending_start = None
         from solidum.core.load_vector import equivalent_loads_of
         self.equivalent_loads = equivalent_loads_of(F_ext)
         self.F_ext = np.zeros(domain.total_dofs) if F_ext is None else np.asarray(F_ext, dtype=float)
@@ -456,14 +585,20 @@ class OutputWriter:
         self._diagram_pending = sorted({float(v) for v in self.diagram_at if v != "final"})
         self.diagram_files: list = []
         self.pvd_points: list = []
-        self.pre = bool((cfg.get("pre_process") or {}).get("export", False))
+        self.pre = bool((cfg.get("pre_process") or {}).get("export", False)) and not self.branch
         self.text_cfg = cfg.get("text_export") or {}
         self.export_text = bool(self.text_cfg.get("export", False))
-        self.plots = cfg.get("plots") or []
+        # Las figuras, el pre-proceso y el archivo de cargas son de la línea
+        # principal. Las figuras de una rama todavía no se pueden pedir (ni
+        # desde output.plots ni con solidum-post): sus archivos sí se escriben.
+        self.plots = [] if self.branch else (cfg.get("plots") or [])
         # Archivo de cargas del modelo, el que dibuja la figura 'mesh' (ADR 0039 §8).
         self._loads_file = any(isinstance(p, dict) and p.get("type") == "mesh"
                                for p in self.plots)
         self.history_file = (cfg.get("history") or {}).get("file")
+        if self.history_file and self.branch:
+            stem = Path(self.history_file)
+            self.history_file = str(stem.with_name(f"{stem.stem}_{self.branch}{stem.suffix}"))
         self.n_steps = 0
         self.last = None
         self.pvd: list = []
@@ -472,8 +607,8 @@ class OutputWriter:
         self.columns = self._resolve_columns(cfg.get("history"), static)
         self.history_path = None
         if self.columns:
-            hist = cfg["history"]
-            self.history_path = self.base_dir / (hist.get("file") or f"{self.base_name}_historia.csv")
+            self.history_path = self.base_dir / (self.history_file
+                                                 or f"{self.base_name}_historia.csv")
             with open(self.history_path, "w", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow(["step", *(["stage"] if self.staged else []), "factor",
                                         *[c["name"] for c in self.columns]])
@@ -505,6 +640,28 @@ class OutputWriter:
             self._nominal = (self.F_const, self.F_ext, self._eq_const, self._eq_ref)
         # Una etapa estática recibe su carga de referencia; una en el tiempo, no.
         self._stage_static = F_reference is not None
+
+    def open_branch(self, stage_name: str, number: int, start) -> "OutputWriter":
+        """Escritor hijo del tramo de perturbación en el tiempo de la etapa
+        ``number`` (``stage_name``): un integrador lineal sobre una etapa no
+        lineal, que no cambia el estado (Q16 (b) y (g), ADR 0048 punto 10;
+        revisión del plan del paso B, hallazgo 4). La misma configuración que
+        éste, con sus archivos propios (ver ``branch`` en la clase). Su
+        primera fila es el estado base ``start = (U, t)``, que se escribe con
+        el primer paso convergido, cuando la base ya está instalada. Los
+        acumuladores de este escritor (la línea principal) no ven la rama: la
+        etapa siguiente continúa la base. Lo cierra quien lo abre (``finish``
+        al terminar el tramo, con la base aún instalada, o ``finish_stopped``
+        si se detiene)."""
+        child = OutputWriter(self.domain, self.assembler, self._cfg, self._yaml_path, None,
+                             static=self.static, staged=self.staged,
+                             stage_prescribed=self._stage_prescribed,
+                             stage_distributed_loads=self._stage_distributed_loads,
+                             branch=stage_name)
+        child.begin_stage(number, None, None, linearized=True)
+        U0, t0 = start
+        child._pending_start = (np.array(U0, dtype=float, copy=True), float(t0))
+        return child
 
     def element_line_samples(self, element_id: int, factor: float):
         """Muestras de la carga a lo largo del elemento en el paso (ADR 0044
@@ -905,7 +1062,11 @@ class OutputWriter:
         return False
 
     def step(self, step, U, factor):
-        """Callback de paso convergido: ``(paso, U, factor de carga o tiempo)``."""
+        """Callback de paso convergido: ``(paso, U, factor de carga o tiempo)``.
+        En una rama, el primero escribe antes el estado base (:meth:`open_branch`)."""
+        start, self._pending_start = self._pending_start, None
+        if start is not None:
+            self.step(0, *start)
         self.n_steps += 1
         n = self.n_steps
         factor = float(factor)
@@ -1006,19 +1167,35 @@ class OutputWriter:
         PEP 678, que muestran la traza y ``python -m solidum``). No lanza: un
         fallo aquí se registra y no tapa el error que detuvo el análisis."""
         if self.last is None:
-            _log.warning("El análisis se detuvo antes del primer paso convergido: no hay "
-                         "resultados que escribir (salvo el pre-proceso).")
+            if self.branch:
+                # La rama escribe su primera fila (la base) con el primer paso.
+                _log.warning(f"La rama de la etapa {self.stage} se detuvo antes de su primer paso "
+                             f"convergido: no hay resultados de la rama que escribir.")
+            else:
+                _log.warning("El análisis se detuvo antes del primer paso convergido: no hay "
+                             "resultados que escribir (salvo el pre-proceso).")
             return
         n, _, factor = self.last
-        _log.warning(f"El análisis se detuvo ({type(exc).__name__}); se escriben los resultados "
-                     f"del último paso convergido: paso {n}, factor {factor:.6g}.")
+        if self.branch:
+            # n cuenta la primera fila (el estado base): el integrador dio n − 1 pasos.
+            _log.warning(f"La rama de la etapa {self.stage} se detuvo ({type(exc).__name__}); se "
+                         f"escriben sus resultados hasta su último paso convergido: paso "
+                         f"{n - 1} del integrador, t = {factor:.6g}.")
+        else:
+            _log.warning(f"El análisis se detuvo ({type(exc).__name__}); se escriben los "
+                         f"resultados del último paso convergido: paso {n}, factor {factor:.6g}.")
         try:
             self.finish()
         except Exception as err:  # noqa: BLE001 — no tapar el error del análisis
             _log.error(f"No se pudieron cerrar los resultados del análisis detenido: {err}")
             return
-        note = (f"Resultados escritos hasta el último paso convergido (paso {n}, factor "
-                f"{factor:.6g}): historia, VTK final y figuras en {self.base_dir}.")
+        if self.branch:
+            note = (f"Resultados de la rama de la etapa {self.stage} escritos hasta su último paso "
+                    f"convergido (paso {n - 1} del integrador, t = {factor:.6g}): historia y VTK "
+                    f"en {self.base_dir} ({self.base_name}*).")
+        else:
+            note = (f"Resultados escritos hasta el último paso convergido (paso {n}, factor "
+                    f"{factor:.6g}): historia, VTK final y figuras en {self.base_dir}.")
         if hasattr(exc, "add_note"):
             exc.add_note(note)
         else:  # Python 3.10: PEP 678 llega en 3.11; la lista la lee python -m solidum

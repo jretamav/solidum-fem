@@ -344,6 +344,10 @@ def run_transient(
         se mantiene constante) o un transitorio (parte de su estado final en
         su instante final; ``t_end`` es entonces el instante final absoluto).
         Use el mismo ``assembler``: guarda el estado interno de los elementos.
+        Un integrador lineal que continúa un análisis no lineal integra la
+        linealización del modelo en su estado final y no lo cambia (una
+        perturbación en el tiempo, ``result.perturbation``; ADR 0048): sólo
+        otro integrador lineal puede continuarlo.
     step_callback
         ``callback(step, U, t)`` tras cada paso convergido: el paso, los
         desplazamientos globales y el instante (progreso, monitoreo).
@@ -588,7 +592,8 @@ def run_response_spectrum(
     return result
 
 
-def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None) -> StagedResult:
+def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
+                     open_branch=None) -> StagedResult:
     """Etapas del YAML (``stages``): cada una continúa la anterior (ADR 0026
     para las estáticas, ADR 0029 para las en el tiempo). Una etapa estática
     hace crecer sus cargas con λ manteniendo constantes las ya aplicadas, y
@@ -597,36 +602,59 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None) ->
     escalón desde su instante inicial, sobre la carga constante de las
     anteriores.
 
+    Qué etapa continúa cada una lo dice ``parser.stage_plan()`` (ADR 0048
+    punto 8): la última que cambió el estado, salvo un integrador lineal que
+    continúa un tramo de perturbación en el tiempo (la misma rama). Las
+    perturbaciones (``LinearSolver`` sobre una etapa, modal, armónico,
+    espectral, integrador lineal sobre una etapa no lineal) no cambian el
+    estado.
+
     ``on_stage(número, F_constante, F_referencia)`` (opcional) se llama antes
-    de cada etapa con pasos: la estática que cambia el estado, con su carga
-    constante (``None`` en la primera) y la que crece con λ; la en el tiempo,
-    con ``None, None`` y ``linearized`` (si es un integrador lineal, spec
-    ``Quad4TL`` Q13). Lo usa la historia de la salida (ADR 0036).
+    de cada etapa con pasos de la línea principal: la estática que cambia el
+    estado, con su carga constante (``None`` en la primera) y la que crece
+    con λ; la en el tiempo, con ``None, None`` y ``linearized`` (si es un
+    integrador lineal, spec ``Quad4TL`` Q13). Lo usa la historia de la salida
+    (ADR 0036). ``open_branch(nombre, número, (U, t))`` (opcional) abre el
+    escritor de un tramo de perturbación en el tiempo y devuelve ``(callback
+    de paso, escritor)``: la rama escribe en sus propios archivos (Q16 (g),
+    ADR 0048 punto 10).
 
     Empieza con los apoyos del nivel raíz y termina con los de la última
     etapa (los del estado final); que una etapa los admita lo comprobó el
     lector al leer el archivo."""
     from solidum.math.solvers.linearization import stage_naming
     names, results = [], []
-    names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1))
-    previous = None
+    names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1), (f))
+    by_stage: dict = {}              # resultado de cada etapa, por su índice
     parser.restore_root_boundary_conditions()
-    for i, (stage, (cls, kind, perturbation)) in enumerate(zip(parser.stages, parser.stage_plan())):
+    for i, (stage, (cls, kind, perturbation, continues)) in enumerate(
+            zip(parser.stages, parser.stage_plan())):
+        previous = None if continues is None else by_stage[continues]
         with stage_naming(stage['name'], names_by_result):
-            previous = _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, i,
-                                       stage, cls, kind, perturbation, previous, names,
-                                       results)
-        if results:
-            names_by_result[id(results[-1])] = names[-1]
+            by_stage[i] = _run_yaml_stage(parser, domain, assembler, step_callback, on_stage,
+                                          open_branch, i, stage, cls, kind, perturbation,
+                                          previous)
+        names.append(stage['name'])
+        results.append(by_stage[i])
+        names_by_result[id(by_stage[i])] = stage['name']
     staged = StagedResult(names=tuple(names), results=tuple(results))
     domain.last_result = staged.final
     return staged
 
 
-def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, i, stage, cls, kind,
-                    perturbation, previous, names, results):
-    """Una etapa de :func:`_run_yaml_stages`; devuelve el ``previous`` de la
-    siguiente (la última etapa que cambió el estado)."""
+def _start_of(previous):
+    """``(U, t)`` del estado del que parte un análisis en el tiempo que
+    continúa ``previous``: el estático en ``t = 0`` o el último instante del
+    transitorio (ADR 0029)."""
+    if isinstance(previous, TransientResult):
+        return previous.u_history[:, -1], float(previous.t_history[-1])
+    return previous.U, 0.0
+
+
+def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_branch, i, stage,
+                    cls, kind, perturbation, previous):
+    """Una etapa de :func:`_run_yaml_stages` que continúa ``previous``;
+    devuelve su resultado."""
     where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
     if kind == "static" and previous is not None and not isinstance(previous, SolveResult):
         raise ValueError(
@@ -646,46 +674,48 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, i, stage
             F_const = (None if previous is None
                        else as_load_vector(previous.F_applied, previous.equivalent_loads))
             on_stage(i + 1, F_const, F)
-        r = run(domain, assembler=assembler, solver=solver, F_applied=F,
-                step_callback=step_callback, previous=previous)
-        if r.perturbation:
-            # LinearSolver sobre la etapa (ADR 0031): no cambia el estado;
-            # la etapa siguiente continúa la anterior.
-            names.append(stage['name'])
-            results.append(r)
-            return previous
-    elif kind == "transient":
+        # Un LinearSolver sobre una etapa es una perturbación (ADR 0031): no
+        # cambia el estado, y la etapa siguiente continúa la anterior.
+        return run(domain, assembler=assembler, solver=solver, F_applied=F,
+                   step_callback=step_callback, previous=previous)
+    if kind == "transient":
+        if perturbation and open_branch is not None:
+            # Integrador lineal sobre una etapa no lineal (Q16 (b), (g)): su
+            # salida va a los archivos de la rama, con el estado base como
+            # primera fila; la línea principal no la ve. Su VTK final y su
+            # .pvd se cierran al terminar el tramo, con la base instalada.
+            cb, branch = open_branch(stage['name'], i + 1, _start_of(previous))
+            try:
+                r = run_transient(domain, assembler=assembler, solver=solver,
+                                  previous=previous, step_callback=cb)
+            except Exception as exc:
+                branch.finish_stopped(exc)
+                raise
+            branch.finish()
+            return r
         if on_stage is not None:
             # Integrador lineal: sus pasos no evalúan los elementos, y la
             # salida los evalúa con su linealización (spec Quad4TL Q13).
             on_stage(i + 1, None, None, linearized=fixed_stiffness(solver))
-        r = run_transient(domain, assembler=assembler, solver=solver, previous=previous,
-                          step_callback=step_callback)
-    elif kind == "thermal_transient":
+        return run_transient(domain, assembler=assembler, solver=solver, previous=previous,
+                             step_callback=step_callback)
+    if kind == "thermal_transient":
         if on_stage is not None:
             on_stage(i + 1, None, None)
-        r = run_thermal_transient(domain, assembler=assembler, solver=solver,
-                                  previous=previous, step_callback=step_callback)
-    elif kind in ("modal", "harmonic", "spectrum"):
-        # Perturbación lineal alrededor del estado de la etapa anterior
-        # (ADR 0031): no lo cambia, así que la etapa siguiente continúa la
-        # última que sí lo cambió.
+        return run_thermal_transient(domain, assembler=assembler, solver=solver,
+                                     previous=previous, step_callback=step_callback)
+    if kind in ("modal", "harmonic", "spectrum"):
+        # Perturbación lineal alrededor del estado de la etapa que continúa
+        # (ADR 0031): no lo cambia.
         if previous is not None and not isinstance(previous, (SolveResult, TransientResult)):
             raise ValueError(
                 f"{where}: un análisis {kind!r} linealiza alrededor de un estado "
                 f"mecánico; la etapa anterior es {type(previous).__name__}.")
         run_fn = {"modal": run_modal, "harmonic": run_harmonic,
                   "spectrum": run_response_spectrum}[kind]
-        r = run_fn(domain, assembler=assembler, solver=solver, previous=previous)
-        names.append(stage['name'])
-        results.append(r)
-        return previous
-    else:
-        raise ValueError(
-            f"{where}: tipo de análisis {kind!r} no admitido en una etapa.")
-    names.append(stage['name'])
-    results.append(r)
-    return r
+        return run_fn(domain, assembler=assembler, solver=solver, previous=previous)
+    raise ValueError(
+        f"{where}: tipo de análisis {kind!r} no admitido en una etapa.")
 
 
 @dataclass
@@ -833,19 +863,40 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     que lo alimenta y el escritor."""
     parser, domain, assembler = model.parser, model.domain, model.assembler
     if parser.stages is not None:
-        on_stage = None
+        on_stage = open_branch = None
         if make_writer is not None:
+            user_callback = step_callback
+            if parser.time_branch_stages():
+                # Antes de calcular ninguna etapa: la salida de un integrador
+                # lineal sobre una etapa no lineal que todavía no se puede
+                # escribir (ADR 0048, paso C).
+                from solidum.utils.output_writer import branch_output_errors
+                from solidum.utils.yaml_parser import YamlValidationError
+                errors = branch_output_errors(domain, parser.output_config)
+                if errors:
+                    raise YamlValidationError(errors)
             # Reacciones y energías de la historia: en las etapas estáticas,
             # con la carga de cada una (ADR 0036, 0038); no si alguna etapa
             # es en el tiempo.
             in_time = ("transient", "thermal_transient")
-            static = not any(kind in in_time for _, kind, _ in parser.stage_plan())
+            static = not any(kind in in_time for _, kind, _, _ in parser.stage_plan())
             step_callback, writer = make_writer(
                 parser.get_external_forces(), static, staged=True,
                 stage_prescribed=parser.stage_prescribed_dofs(),
                 stage_distributed_loads=bool(parser.stages_with_distributed_loads()))
             on_stage = writer.begin_stage
-        return _run_yaml_stages(parser, domain, assembler, step_callback, on_stage)
+
+            def open_branch(name, number, start):
+                # Escritor de la rama (ADR 0048 punto 10) y su callback, que
+                # avisa también al del usuario.
+                child = writer.open_branch(name, number, start)
+
+                def cb(step, U, factor):
+                    child.step(step, U, factor)
+                    if user_callback is not None:
+                        user_callback(step, U, factor)
+                return cb, child
+        return _run_yaml_stages(parser, domain, assembler, step_callback, on_stage, open_branch)
     solver = parser.get_solver(assembler)
 
     pipeline_kind = getattr(solver, "PIPELINE_KIND", "static")

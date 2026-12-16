@@ -24,12 +24,15 @@ from solidum.math.linalg import StiffnessProperties, select_solver
 from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     _log,
+    base_constant,
     domain_is_symmetric,
     initial_acceleration,
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
-from solidum.math.solvers.linearization import start_analysis
+from solidum.math.solvers.linearization import (
+    definite_base, start_analysis, warn_unstable_base,
+)
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.math.solvers.corrector import (
     NewtonCorrector,
@@ -101,17 +104,22 @@ class NewmarkSolver(TransientTerminationMixin):
     ``tests/test_mpc_dynamic.py`` (auditoría de las MPC, 2026-09-30).
 
     Es la linealización completa del modelo en su base (spec ``Quad4TL`` Q4,
-    Q13 y Q16; ADR 0048): sin etapa o continuando un análisis de rigidez fija,
-    el estado virgen en ``u = 0``, con ``K_b`` y ``F_int(0)`` de la base y los
-    materiales sustituidos por su linealización; continuar un análisis no
-    lineal es, por ahora, error (paso B del ADR 0048). La base sigue instalada
-    al terminar, y los pasos no evalúan los elementos: el estado guardado
-    (esfuerzos, variables internas) es el de antes del análisis. Quien lo lea
-    en un ``step_callback`` o al terminar (p. ej. ``VtkExporter.export``) debe
-    evaluarlos antes en ``U``, ``assembler.assemble_non_linear_system(U,
-    linearized=True)``, y leer el estado de prueba (``export(...,
-    trial=True)``), como hace el escritor de resultados del YAML. Lo mismo en
-    ``HHTSolver`` y en ``CentralDifferenceSolver`` lineal.
+    Q13 y Q16; spec ``NewmarkSolver`` §1; ADR 0048): sin etapa o continuando
+    un análisis de rigidez fija, el estado virgen en ``u = 0``; continuando un
+    análisis no lineal, su estado final ``u_s`` (una **perturbación** en el
+    tiempo: no cambia el estado de los elementos, y sólo otro integrador
+    lineal la continúa). Integra ``M·ü + C·u̇ + F_int(u_b) + K_b·(u − u_b) =
+    F(t)`` con ``C = α·M + β·K_b``, ``K_b`` y ``F_int(u_b)`` de la base y los
+    materiales sustituidos por su linealización; si ``K_b`` tiene autovalores
+    negativos, avisa y calcula (Q16 (f)). La base sigue instalada al terminar,
+    y los pasos no evalúan los elementos: el estado guardado (esfuerzos,
+    variables internas) es el de antes del análisis. Quien lo lea en un
+    ``step_callback`` o al terminar (p. ej. ``VtkExporter.export``) debe
+    evaluarlos antes en ``U``, ``assembler.assemble_non_linear_system(U)``
+    (con la base instalada, la evaluación es la del modelo linealizado), y
+    leer el estado de prueba (``export(..., trial=True)``), como hace el
+    escritor de resultados del YAML. Lo mismo en ``HHTSolver`` y en
+    ``CentralDifferenceSolver`` lineal.
     """
 
     PIPELINE_KIND = "transient"
@@ -163,14 +171,14 @@ class NewmarkSolver(TransientTerminationMixin):
         # El contacto requiere un análisis no lineal (ADR 0043).
         ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__, "transient")
         # K y la constante de la base de linealización (ADR 0048) y M
-        # (consistente, cacheada).
-        base = start_analysis(self, self.assembler, self._continued, kind="transient",
-                              allow_nonlinear_previous=False)
+        # (consistente, cacheada). Sobre una etapa no lineal, la base es su
+        # estado final (una perturbación en el tiempo, paso B).
+        base = start_analysis(self, self.assembler, self._continued, kind="transient")
         self.linearization = base
         K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        # Amortiguamiento Rayleigh: C = α·M + β·K.
+        # Amortiguamiento Rayleigh: C = α·M + β·K_b.
         alpha_r, beta_r = resolve_rayleigh_config(
             self.rayleigh_cfg, source=type(self).__name__,
         )
@@ -187,11 +195,14 @@ class NewmarkSolver(TransientTerminationMixin):
         M_red = reduce_matrix(M, T)
         C_red = reduce_matrix(C, T) if (alpha_r != 0.0 or beta_r != 0.0) \
                 else sp.csr_matrix(K_red.shape)
-        # Término constante de la fuerza interna lineal F_int(0) + K·u en los
-        # libres: apoyos prescritos no nulos (K·g) y fuerzas internas en u = 0
-        # (pretensión; decisión del usuario del 2026-12-07, spec Quad4TL Q15).
-        F_int0 = base.initial_forces
-        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
+        # Término constante de F_int,lin = F_int(u_b) + K_b·(u − u_b) en los
+        # libres: apoyos prescritos y fuerzas internas de la base (spec
+        # NewmarkSolver §7; con u_b = 0, Q15).
+        F_dir = base_constant(base, T, g)
+        # Aviso (f): autovalores negativos de K_b, antes de factorizar A_eff.
+        inertia = warn_unstable_base(type(self).__name__, base, K_red, T,
+                                     self.assembler.domain, self._continued,
+                                     self.linear_algebra)
 
         ndof = self.assembler.ndof
         n_free = K_red.shape[0]
@@ -222,7 +233,7 @@ class NewmarkSolver(TransientTerminationMixin):
             near_nullspace=self.assembler.near_nullspace,
         )
         M_solver = select_solver(props_M, override=self.linear_algebra)
-        uddot_free = self._carried_acceleration(free_dofs)
+        uddot_free = self._carried_acceleration(free_dofs, rayleigh=(alpha_r, beta_r))
         if uddot_free is None:
             uddot_free = initial_acceleration(
                 M_solver, M_red, K_red, rhs0, type(self).__name__,
@@ -235,9 +246,12 @@ class NewmarkSolver(TransientTerminationMixin):
         beta = self.beta
         gamma = self.gamma
         A_eff = (M_red + gamma * dt * C_red + beta * dt * dt * K_red).tocsr()
+        # Definida positiva sólo si la base lo es: con autovalores negativos
+        # (aviso (f)) A_eff deja de serlo con Δt grande (revisión del diff de
+        # B-ii, hallazgo 2).
         props_A = StiffnessProperties(
             is_symmetric=domain_is_symmetric(self.assembler.domain),
-            is_positive_definite=True,
+            is_positive_definite=definite_base(inertia),
             size=n_free,
             near_nullspace=self.assembler.near_nullspace,
         )
@@ -247,8 +261,7 @@ class NewmarkSolver(TransientTerminationMixin):
         # Historiales en globales. n_steps + 1 columnas (incluye t=0).
         n_steps = self._number_of_steps(dt)
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
-        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K,
-                                 F_int0=F_int0)
+        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         # Estado inicial en globales (con apoyos g).
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
@@ -830,8 +843,7 @@ class HHTSolver(NewmarkSolver):
         # El contacto requiere un análisis no lineal (ADR 0043).
         ensure_no_unilateral_interfaces(self.assembler.domain, type(self).__name__, "transient")
         # K y la constante de la base de linealización (ADR 0048).
-        base = start_analysis(self, self.assembler, self._continued, kind="transient",
-                              allow_nonlinear_previous=False)
+        base = start_analysis(self, self.assembler, self._continued, kind="transient")
         self.linearization = base
         K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
@@ -849,11 +861,16 @@ class HHTSolver(NewmarkSolver):
         M_red = reduce_matrix(M, T)
         C_red = reduce_matrix(C, T) if (alpha_r != 0.0 or beta_r != 0.0) \
                 else sp.csr_matrix(K_red.shape)
-        # Término constante: apoyos prescritos y fuerzas internas en u = 0
-        # (spec Quad4TL Q15). Con F_int = F_int(0) + K·u, sus pesos (1+α) y −α
-        # suman 1: entra una sola vez, como K·g.
-        F_int0 = base.initial_forces
-        F_dir = T.T @ (K @ g if F_int0 is None else K @ g + F_int0)
+        # Término constante: apoyos prescritos y fuerzas internas de la base
+        # (spec NewmarkSolver §7). Con F_int,lin = F_int(u_b) + K_b·(u − u_b),
+        # sus pesos (1+α) y −α suman 1: entra una sola vez, como K·g (con la
+        # ponderada sólo por 1+α, 11 % de error a α = −0.1, calculado por el
+        # teórico).
+        F_dir = base_constant(base, T, g)
+        # Aviso (f): autovalores negativos de K_b, antes de factorizar A_eff.
+        inertia = warn_unstable_base(type(self).__name__, base, K_red, T,
+                                     self.assembler.domain, self._continued,
+                                     self.linear_algebra)
 
         ndof = self.assembler.ndof
         n_free = K_red.shape[0]
@@ -883,7 +900,7 @@ class HHTSolver(NewmarkSolver):
             near_nullspace=self.assembler.near_nullspace,
         )
         M_solver = select_solver(props_M, override=self.linear_algebra)
-        uddot_free = self._carried_acceleration(free_dofs)
+        uddot_free = self._carried_acceleration(free_dofs, rayleigh=(alpha_r, beta_r))
         if uddot_free is None:
             uddot_free = initial_acceleration(
                 M_solver, M_red, K_red, rhs0, type(self).__name__,
@@ -901,9 +918,12 @@ class HHTSolver(NewmarkSolver):
         A_eff = (M_red
                  + one_plus_alpha * gamma * dt * C_red
                  + one_plus_alpha * beta * dt * dt * K_red).tocsr()
+        # Definida positiva sólo si la base lo es: con autovalores negativos
+        # (aviso (f)) A_eff deja de serlo con Δt grande (revisión del diff de
+        # B-ii, hallazgo 2).
         props_A = StiffnessProperties(
             is_symmetric=domain_is_symmetric(self.assembler.domain),
-            is_positive_definite=True,
+            is_positive_definite=definite_base(inertia),
             size=n_free,
             near_nullspace=self.assembler.near_nullspace,
         )
@@ -912,8 +932,7 @@ class HHTSolver(NewmarkSolver):
 
         n_steps = self._number_of_steps(dt)
         t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
-        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, K=K,
-                                 F_int0=F_int0)
+        trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
         trace.store(0, u0_total, T @ udot_free, T @ uddot_free, F_ext=F0_raw)

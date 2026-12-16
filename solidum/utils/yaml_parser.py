@@ -4,6 +4,7 @@ import re
 import yaml
 import os
 import numpy as np
+from typing import NamedTuple
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.domain import Domain
@@ -162,6 +163,18 @@ def _unknown_kwargs(cls, given: set, reserved: set) -> tuple[list, list]:
     return unknown, sorted(accepted - reserved)
 
 
+class StagePlan(NamedTuple):
+    """Lo que ``YamlParser.stage_plan`` sabe de una etapa sin construir su
+    solver (ADR 0048 punto 8): la clase del solver, su ``PIPELINE_KIND``, si
+    es una perturbación (no cambia el estado) y el índice de la etapa cuyo
+    resultado continúa (``None`` en la primera). Con nombre, para que un dato
+    nuevo no rompa a quien lo lee (revisión del diff de B-ii, hallazgo 11)."""
+    cls: type
+    kind: str
+    perturbation: bool
+    continues: int | None
+
+
 class YamlParser:
     """Lector automatizado de modelos estructurales desde archivos YAML."""
 
@@ -289,7 +302,7 @@ class YamlParser:
             # los apoyos de una etapa, etapa que no los admite, esclavo de una
             # restricción lineal.
             errors = (self._stage_boundary_condition_errors()
-                      + self._stage_linearization_errors())
+                      + self._stage_branch_name_errors())
             if errors:
                 raise YamlValidationError(errors)
             # Las cargas distribuidas de cada etapa, también al leer (ADR 0044
@@ -352,40 +365,95 @@ class YamlParser:
             node.boundary_conditions.update(root.get(nid, {}))
 
     def stage_plan(self) -> list:
-        """Por etapa, ``(clase del solver, PIPELINE_KIND, perturbación)``, sin
-        construir el solver. Perturbación: un ``LinearSolver`` estático después
-        de una etapa que cambió el estado (ADR 0031); las modal, armónica y
-        espectral tampoco lo cambian."""
+        """Por etapa, ``(clase del solver, PIPELINE_KIND, perturbación,
+        continúa)``, sin construir el solver (ADR 0048 punto 8).
+
+        - **Perturbación**: un ``LinearSolver`` estático después de una etapa
+          que cambió el estado (ADR 0031), o un integrador lineal en el tiempo
+          sobre una etapa no lineal o que continúa un tramo de ésos (Q16 (b):
+          una perturbación en el tiempo). No cambian el estado; las modal,
+          armónica y espectral tampoco.
+        - **Continúa**: el índice de la etapa cuyo resultado continúa (su
+          ``previous``), o ``None`` en la primera. Es la última que cambió el
+          estado (la base), salvo un integrador lineal tras un tramo de
+          perturbación en el tiempo, que continúa ese tramo (la misma rama,
+          p. ej. para cambiar el paso). El último tramo se olvida cuando una
+          etapa cambia el estado: en ``[no lineal, lineal t, no lineal,
+          lineal t]`` el segundo tramo es una rama nueva de la tercera etapa
+          (revisión del plan del paso B, hallazgo 10).
+
+        Estados: virgen, base de rigidez fija (un estático lineal o un
+        integrador lineal que no es perturbación) y no lineal."""
         from solidum.math.solvers import LinearSolver
-        plan, has_state = [], False
-        for st in self.stages or []:
+        from solidum.math.solvers.model_checks import solver_fixed_stiffness
+        plan = []
+        has_state = False       # alguna etapa cambió el estado
+        nonlinear = False       # la última que lo cambió es no lineal
+        base = None             # índice de la última que cambió el estado
+        branch = None           # último tramo de perturbación en el tiempo
+        for i, st in enumerate(self.stages or []):
             cls = SolverRegistry.get(st['solver'].get('type', 'LinearSolver'))
             kind = getattr(cls, 'PIPELINE_KIND', 'static')
-            perturbation = kind == 'static' and has_state and issubclass(cls, LinearSolver)
-            plan.append((cls, kind, perturbation))
-            if kind in ('static', 'transient', 'thermal_transient') and not perturbation:
-                has_state = True
+            fixed = solver_fixed_stiffness(cls, st['solver'])
+            if kind == 'static':
+                perturbation = has_state and issubclass(cls, LinearSolver)
+                continues = base
+            elif kind == 'transient' and fixed and branch is not None:
+                perturbation, continues = True, branch
+            elif kind == 'transient' and fixed and nonlinear:
+                perturbation, continues = True, base
+            else:
+                perturbation, continues = False, base
+            plan.append(StagePlan(cls, kind, perturbation, continues))
+            if kind == 'transient' and perturbation:
+                branch = i
+            elif kind in ('static', 'transient', 'thermal_transient') and not perturbation:
+                has_state, base, branch = True, i, None
+                # Una etapa térmica no es base de una perturbación mecánica.
+                nonlinear = kind != 'thermal_transient' and not fixed
         return plan
 
-    def _stage_linearization_errors(self) -> list:
-        """Errores de la regla de la base de los análisis de rigidez fija (ADR
-        0048), al leer: un integrador lineal en el tiempo que continúa una
-        etapa no lineal (su linealización sobre esa etapa llega en el paso B
-        del ADR 0048); con la alternativa sacada del registro."""
-        from solidum.math.solvers.model_checks import nonlinear_alternatives, solver_fixed_stiffness
-        errors, state = [], None        # None, "fixed" o "nonlinear"
-        for i, (stage, (cls, kind, perturbation)) in enumerate(zip(self.stages, self.stage_plan())):
-            if kind not in ('static', 'transient') or perturbation:
+    def time_branch_stages(self) -> list:
+        """Índices de las etapas que son un tramo de perturbación en el tiempo
+        (un integrador lineal sobre una etapa no lineal, ADR 0048 punto 8):
+        cada una escribe su salida en archivos propios (punto 10)."""
+        return [i for i, p in enumerate(self.stage_plan())
+                if p.kind == 'transient' and p.perturbation]
+
+    def _stage_branch_name_errors(self) -> list:
+        """Errores de los nombres de las etapas que son un tramo de
+        perturbación en el tiempo (ADR 0048 puntos 8 y 10), al leer: su salida
+        va a archivos con el prefijo ``<modelo>_<etapa>``, así que el nombre
+        de la etapa, saneado (:func:`branch_file_name`), no puede faltar,
+        repetirse entre ellas (sin distinguir mayúsculas, como el sistema de
+        archivos) ni chocar con los archivos de la línea principal o de otra
+        rama."""
+        from solidum.utils.output_writer import (
+            branch_file_name, branch_name_clash, branch_name_key,
+        )
+        errors, seen = [], {}           # clave → (nombre de archivo, nombre de la etapa)
+        for i in self.time_branch_stages():
+            stage = self.stages[i]
+            where = f"stages[{i}] ({stage['name']!r})"
+            name = branch_file_name(stage['name'])
+            if not name:
+                errors.append(f"{where}: un integrador lineal sobre una etapa no lineal escribe "
+                              f"su salida en archivos <modelo>_<etapa>; el nombre de la etapa "
+                              f"no tiene letras ni dígitos.")
                 continue
-            fixed = solver_fixed_stiffness(cls, stage['solver'])
-            if kind == 'transient' and fixed and state == "nonlinear":
-                alt = nonlinear_alternatives('transient')
-                errors.append(
-                    f"stages[{i}] ({stage['name']!r}, {cls.__name__}): un integrador lineal "
-                    f"en el tiempo no puede continuar todavía una etapa no lineal (su "
-                    f"linealización sobre el estado de esa etapa llega en el paso B del ADR "
-                    f"0048). Use un integrador no lineal" + (f" ({alt})." if alt else "."))
-            state = "fixed" if fixed else "nonlinear"
+            key = branch_name_key(name)
+            if key in seen:
+                errors.append(f"{where}: su salida usaría los mismos archivos que la etapa "
+                              f"{seen[key][1]!r} (<modelo>_{name}, sin distinguir mayúsculas); "
+                              f"cada integrador lineal sobre una etapa no lineal necesita un "
+                              f"nombre propio.")
+                continue
+            seen[key] = (name, stage['name'])
+        names = [n for n, _ in seen.values()]
+        for name, stage_name in seen.values():
+            clash = branch_name_clash(name, names)
+            if clash is not None:
+                errors.append(f"stages ({stage_name!r}): {clash}")
         return errors
 
     def stages_with_distributed_loads(self) -> list:
@@ -421,12 +489,17 @@ class YamlParser:
         errors = []
         slaves = {(s['slave'][0], s['slave'][1])
                   for s in getattr(self.domain, 'linear_constraints', [])}
-        for i, (stage, (cls, kind, perturbation)) in enumerate(zip(self.stages, self.stage_plan())):
+        for i, (stage, (cls, kind, perturbation, _)) in enumerate(zip(self.stages, self.stage_plan())):
             if not stage['boundary_conditions']:
                 continue
             where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
             if kind != 'static' or perturbation:
-                what = "una perturbación lineal" if perturbation else f"un análisis {kind!r}"
+                if not perturbation:
+                    what = f"un análisis {kind!r}"
+                elif kind == 'static':
+                    what = "una perturbación lineal"
+                else:
+                    what = f"una perturbación lineal en el tiempo (un análisis {kind!r})"
                 errors.append(
                     f"{where}: los apoyos y desplazamientos impuestos de una etapa sólo se "
                     f"admiten en una etapa estática que cambia el estado; ésta es {what}. "
@@ -450,7 +523,7 @@ class YamlParser:
     def stage_solver_classes(self) -> list:
         """Clase del solver de cada etapa, sin construirlo (su ``PIPELINE_KIND``
         dice el tipo de análisis)."""
-        return [cls for cls, _, _ in self.stage_plan()]
+        return [cls for cls, _, _, _ in self.stage_plan()]
 
     def stage_prescribed_dofs(self) -> set:
         """Pares ``(nodo, dof)`` que alguna etapa prescribe (ADR 0026 §7), sin
