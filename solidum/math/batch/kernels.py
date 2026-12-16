@@ -41,7 +41,7 @@ formulaciones lagrangianas futuras no cumplen.
 import numpy as np
 from numba import njit, prange, types
 
-from solidum.math.batch.signatures import FAMILY_SIG, GAUSS_SIG, REDUCE_SIG
+from solidum.math.batch.signatures import CAPTURE_SIG, FAMILY_SIG, GAUSS_SIG, REDUCE_SIG
 
 # Elementos por bloque en la variante paralela. Un bloque amortiza la
 # asignación del espacio de trabajo (cinco arreglos pequeños) y da al
@@ -223,6 +223,77 @@ def solid_family_gauss_kernel_parallel(kin, mat, X, u, pts, S_in, S_scratch, par
         for e in range(e0, e1):
             _element_gauss(kin, mat, e, X, u, pts, S_in, S_scratch, params, C,
                            eps_out, sig_out, flags, B, strain, sigma, C_out)
+
+
+# ---------------------------------------------------------------------------
+# Captura de la base de linealización (ADR 0048 punto 5)
+# ---------------------------------------------------------------------------
+#
+# La pasada de ``compute_gauss_state`` que además guarda la tangente: en cada
+# punto, la respuesta del material desde el estado **committed** a la
+# deformación de ``u`` (la base, incremento nulo), en una fila
+# ``[ε_b, σ_b, vec(D_b)]``. Misma cinemática y mismo orden de sumas que
+# ``_element_integrals``: la ``ε`` de la evaluación afín en ``u`` es, bit a
+# bit, ``ε_b``. Variantes serie y paralela con la misma aritmética.
+
+@njit(cache=True)
+def _element_capture(kin, mat, e, X, u, pts, S_in, S_scratch, params, C,
+                     rows_out, flags, B, strain, sigma, C_out):
+    n_gp = pts.shape[0]
+    n_dof = u.shape[1]
+    n_sig = C.shape[0]
+    for g in range(n_gp):
+        row = e * n_gp + g
+        detJ = kin(pts[g], X[e], B)
+        if detJ <= 0.0:
+            flags[row] = FLAG_BAD_JACOBIAN
+            continue
+        for a in range(n_sig):
+            s = 0.0
+            for i in range(n_dof):
+                s += B[a, i] * u[e, i]
+            strain[a] = s
+        Ct = mat(strain, S_in[row], S_scratch[row], params, C, sigma, C_out,
+                 flags[row:row + 1])
+        for a in range(n_sig):
+            rows_out[row, a] = strain[a]
+            rows_out[row, n_sig + a] = sigma[a]
+            for b in range(n_sig):
+                rows_out[row, 2 * n_sig + a * n_sig + b] = Ct[a, b]
+
+
+@njit(CAPTURE_SIG, cache=True)
+def solid_family_capture_kernel(kin, mat, X, u, pts, S_in, S_scratch, params, C,
+                                rows_out, flags):
+    n_elem = X.shape[0]
+    n_dof = u.shape[1]
+    n_sig = C.shape[0]
+    B = np.zeros((n_sig, n_dof))
+    strain = np.zeros(n_sig)
+    sigma = np.zeros(n_sig)
+    C_out = np.zeros((n_sig, n_sig))
+    for e in range(n_elem):
+        _element_capture(kin, mat, e, X, u, pts, S_in, S_scratch, params, C,
+                         rows_out, flags, B, strain, sigma, C_out)
+
+
+@njit(CAPTURE_SIG, cache=True, parallel=True)
+def solid_family_capture_kernel_parallel(kin, mat, X, u, pts, S_in, S_scratch, params, C,
+                                         rows_out, flags):
+    n_elem = X.shape[0]
+    n_dof = u.shape[1]
+    n_sig = C.shape[0]
+    n_blocks = (n_elem + PARALLEL_BLOCK - 1) // PARALLEL_BLOCK
+    for blk in prange(n_blocks):
+        B = np.zeros((n_sig, n_dof))
+        strain = np.zeros(n_sig)
+        sigma = np.zeros(n_sig)
+        C_out = np.zeros((n_sig, n_sig))
+        e0 = blk * PARALLEL_BLOCK
+        e1 = min(n_elem, e0 + PARALLEL_BLOCK)
+        for e in range(e0, e1):
+            _element_capture(kin, mat, e, X, u, pts, S_in, S_scratch, params, C,
+                             rows_out, flags, B, strain, sigma, C_out)
 
 
 # ---------------------------------------------------------------------------

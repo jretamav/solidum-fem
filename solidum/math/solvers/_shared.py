@@ -403,13 +403,15 @@ def mechanical_trace(solver, t_history, ndof: int, alpha_r: float, beta_r: float
             reaction_labels=labels, R_history=R, R_damping_history=R_damp,
             linearization=getattr(solver, "linearization", None) if fixed_stiffness(solver)
             else None,
+            equivalent_loads=trace.last_equivalent_loads(),
         )
 
-    return TransientTrace(solver, t_history=t_history, n_rows=ndof,
-                          fields=("u", "udot", "uddot"), build=build,
-                          record_forces=solver.record_internal_forces,
-                          dynamics=None if M is None else (M, C, K),
-                          initial_forces=F_int0)
+    trace = TransientTrace(solver, t_history=t_history, n_rows=ndof,
+                           fields=("u", "udot", "uddot"), build=build,
+                           record_forces=solver.record_internal_forces,
+                           dynamics=None if M is None else (M, C, K),
+                           initial_forces=F_int0)
+    return trace
 
 
 class TransientTrace:
@@ -438,6 +440,7 @@ class TransientTrace:
         self.forces = ElementForcesRecorder(
             solver.assembler.domain, record_forces, assembler=solver.assembler)
         self.last = -1          # última columna guardada
+        self._last_F_ext = None  # carga externa del último estado guardado
         self.step = 0           # último paso convergido
         # Columna de cada paso cuando sólo se guardan algunos (térmico con
         # ``output_every``); ``None`` = una columna por paso.
@@ -464,7 +467,15 @@ class TransientTrace:
         if callback is not None and step > 0:
             callback(int(step), U, float(t))
 
+    def last_equivalent_loads(self) -> dict:
+        """Cargas equivalentes de la carga externa del último estado guardado
+        (``{id: f_eq}``; vacío si no las lleva): las de la base de un análisis
+        de rigidez fija que continúe éste (ADR 0048, paso B, hallazgo 7)."""
+        carried = equivalent_loads_of(getattr(self, "_last_F_ext", None))
+        return {} if carried is None else carried.as_dict()
+
     def store(self, column: int, *values, F_ext=None, F_int=None) -> None:
+        self._last_F_ext = F_ext
         for name, value in zip(self.fields, values):
             self.histories[name][:, column] = value
         if self.fields[0] == "u":
@@ -499,6 +510,7 @@ class TransientTrace:
         (paso adaptativo): el estado que guardan los elementos, fuera de la
         malla de salida. El resultado parcial lo añade como última columna,
         para que continuarlo (ADR 0029) parta de ese mismo estado."""
+        self._last_F_ext = F_ext
         cols = [np.array(v, dtype=float, copy=True) for v in values]
         reactions = None
         if self.dynamics is not None:

@@ -126,12 +126,13 @@ class CorotAxialMixin(CorotLinearizationMixin):
         u_e = self.get_local_displacements(U_global)
         return float(self._current_geometry(u_e, self._kinematics_flag(trial))[-1]) / float(self.L0)
 
-    def _chord_rate(self, U_global, dU) -> np.ndarray:
+    def _chord_rate(self, U_global, du_e) -> np.ndarray:
         """``Δe = (I − e·eᵀ)·Δd / l``: el cambio del versor del eje en la
-        configuración ``U_global`` en la dirección ``dU``."""
+        configuración ``U_global`` en la dirección del incremento local
+        ``du_e``."""
         u_e = self.get_local_displacements(U_global)
         e = np.asarray(self._axis_direction(u_e), dtype=np.float64)
-        du = self.get_local_displacements(dU)
+        du = np.asarray(du_e, dtype=np.float64)
         k = e.size
         length = self._current_geometry(u_e, self._kinematics_flag(False))[0]
         return chord_direction_rate(e, length, du[k:2 * k] - du[:k])
@@ -166,7 +167,7 @@ class CorotAxialMixin(CorotLinearizationMixin):
             f = f + G0 @ np.asarray(u_e, dtype=np.float64)
         return f
 
-    def internal_forces_axes_rate(self, F_e, U_global, dU, equivalent_load=None) -> dict:
+    def internal_forces_axes_rate(self, F_e, U_global, du_e, equivalent_load=None) -> dict:
         """Giro del eje en ``internal_forces_from_nodal``: ``ΔN_i = −F_i·Δe`` y
         ``ΔN_j = F_j·Δe`` con las fuerzas nodales netas ``F_e − f_eq``. Sólo
         su parte perpendicular al eje cuenta: la carga transversal que la
@@ -174,5 +175,5 @@ class CorotAxialMixin(CorotLinearizationMixin):
         F = np.asarray(F_e, dtype=float)
         if equivalent_load is not None:
             F = F - np.asarray(equivalent_load, dtype=float)
-        N_i, N_j = axial_end_forces(F, self._chord_rate(U_global, dU))
+        N_i, N_j = axial_end_forces(F, self._chord_rate(U_global, du_e))
         return {"N": np.array([N_i, N_j])}

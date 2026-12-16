@@ -81,6 +81,39 @@ _FINAL_METHODS = {
 }
 
 
+# Evaluaciones de un elemento con estado propio (``OWN_STATE``) que se guardan
+# al definir su clase: ``(nombre, recibe los desplazamientos locales)``.
+_OWN_STATE_EVALUATIONS = (("compute_element_state", True), ("compute_gauss_state", False))
+
+
+def _own_state_guarded(method, local: bool):
+    """``method`` con la guarda de una base capturada: con la vista de guarda
+    de un elemento con estado propio, evaluar fuera de ``u_b`` es error.
+    Toma los desplazamientos con la firma del original (primer parámetro tras
+    ``self``), también si se pasan por nombre (revisión del diff de B-i,
+    hallazgo 5). También las evaluaciones auxiliares en ``u = 0``
+    (``compute_global_stiffness``, diagnósticos): con una base capturada
+    instalada, el modelo es el linealizado en la etapa, y el de este elemento
+    no se puede formar."""
+    import functools
+    import inspect
+
+    signature = inspect.signature(method)
+    first = list(signature.parameters)[1]
+
+    @functools.wraps(method)
+    def guarded(self, *args, **kwargs):
+        lin = self._linearization
+        if lin is not None and lin.guard_only:
+            u = signature.bind(self, *args, **kwargs).arguments[first]
+            u_e = u if local else self.get_local_displacements(u)
+            lin.require_base(self, u_e, "la evaluación")
+        return method(self, *args, **kwargs)
+
+    guarded._own_state_guard = True
+    return guarded
+
+
 def _implements(elem, name: str) -> bool:
     """El elemento (su clase o la propia instancia) redefine la implementación
     ``name`` de :class:`Element`."""
@@ -330,10 +363,18 @@ class Element(ABC):
     :meth:`point_out_of_plane_strain` (en las familias,
     ``Family.points_out_of_plane_stress``): ningún lector llama directamente
     a ``out_of_plane_*`` del material (lo vigila una prueba sintáctica). Con la
-    base virgen reciben la linealización exacta en todo el registro (consulta
-    del teórico del 2026-12-14); con una base no virgen, dos materiales
-    necesitan su tangente, que el paso B del ADR 0048 añade en ese punto
-    (punto 4).
+    base virgen la fórmula del material ya es la linealización exacta en todo
+    el registro (consulta del teórico del 2026-12-14); con una base capturada
+    sobre una etapa no lineal, el acceso aplica la tangente de la fórmula
+    donde no es afín en σ (``Material.OUT_OF_PLANE_AFFINE``; ADR 0048 punto 4).
+
+    Con una base capturada, los elementos de cinemática no lineal dan en
+    :meth:`linearized_response` y en las plantillas de salida el desarrollo de
+    Taylor de su respuesta en la base (ADR 0048 punto 6), y los lectores de su
+    estado guardado sólo valen en la base (:meth:`ensure_output_at_base`). Un
+    elemento con ``OWN_STATE`` no se linealiza: ``__init_subclass__`` guarda su
+    ``compute_element_state`` y su ``compute_gauss_state``, que fuera de la
+    base de una etapa son error.
 
     material_response(g, strain) → (σ, D, q de prueba)
         Punto material σ–ε: sólidos, barras, cables y marcos con material.
@@ -455,6 +496,18 @@ class Element(ABC):
                     f"{cls.__name__} redefine {name} (en su clase o en una de sus bases), "
                     f"método plantilla de Element que ninguna subclase redefine (ADR 0048): "
                     f"{advice}.")
+        if getattr(cls, "OWN_STATE", False):
+            # Un elemento con estado propio no se linealiza en una base
+            # capturada (no toda su respuesta pasa por los ganchos): sus
+            # evaluaciones fuera de la base son error (ADR 0048, revisión del
+            # plan del paso B, hallazgo 3). La guarda se pone aquí, al definir
+            # la clase, para que ningún elemento de usuario tenga que acordarse;
+            # también sobre los métodos heredados de un padre sin estado propio.
+            for name, local in _OWN_STATE_EVALUATIONS:
+                method = getattr(cls, name, None)
+                if (callable(method) and not getattr(method, "_own_state_guard", False)
+                        and not getattr(method, "__isabstractmethod__", False)):
+                    setattr(cls, name, _own_state_guarded(method, local))
 
     @property
     def domain(self):
@@ -737,10 +790,78 @@ class Element(ABC):
 
         Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
         comprueba ``__init_subclass__``): elige la linealización del elemento.
-        Hoy es su linealización en ``u = 0``, :meth:`compute_linearized_state`,
-        que sí redefinen los elementos de cinemática no lineal.
+        Con la base virgen (o sin base), su linealización en ``u = 0``,
+        :meth:`compute_linearized_state`, que sí redefinen los elementos de
+        cinemática no lineal. Con una base capturada sobre una etapa no
+        lineal, un elemento de cinemática no lineal da el desarrollo de Taylor
+        de su respuesta en la base, ``f_b + K_b·(u − u_b)`` (``K_b`` y ``f_b``
+        recalculados en ``u_b`` con el estado confirmado); los demás, su
+        evaluación con la linealización de cada punto, que ya es exacta.
         """
+        lin = self._linearization
+        if lin is not None and lin.guard_only:
+            lin.require_base(self, u_e, "la evaluación")
+            return self.compute_element_state(u_e)
+        if lin is not None and lin.captured and self.GEOMETRICALLY_NONLINEAR:
+            K_b, f_b = lin.base_response(self)
+            du = np.asarray(u_e, dtype=np.float64) - lin.u_b
+            return K_b, f_b + K_b @ du
         return self.compute_linearized_state(u_e)
+
+    def _taylor_at(self, U_global: np.ndarray, what: str):
+        """``(K_b, f_b, Δu_e, vista)`` si la salida ``what`` del
+        elemento en ``U_global`` es la del desarrollo de Taylor en una base
+        capturada (cinemática no lineal, ``U`` distinto de la base en sus
+        grados de libertad); ``None`` si es la del propio elemento: sin base,
+        con la virgen, con cinemática lineal o en ``U = u_b``, donde el estado
+        confirmado es el de la base. Con la vista de guarda de un elemento con
+        estado propio, fuera de ``u_b`` es error. Sólo vectores locales: el
+        coste no depende del tamaño del modelo (revisión del diff de B-i,
+        hallazgo 1); el campo global de la base es ``lin.base_U``, sin copia."""
+        lin = self._linearization
+        if lin is None or lin.zero_base:
+            return None
+        u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
+        if lin.guard_only:
+            lin.require_base(self, u_e, what)
+            return None
+        if not self.GEOMETRICALLY_NONLINEAR:
+            return None
+        du = u_e - lin.u_b
+        if not np.any(du):
+            return None
+        K_b, f_b = lin.base_response(self)
+        return K_b, f_b, du, lin
+
+    def _at_base(self, U_global: np.ndarray) -> bool:
+        """Hay una base capturada y ``U_global`` son sus desplazamientos en los
+        grados de libertad del elemento: las salidas leen el estado
+        confirmado, que es el de la base."""
+        lin = self._linearization
+        return (lin is not None and lin.captured
+                and self.GEOMETRICALLY_NONLINEAR and lin.u_b is not None
+                and np.array_equal(np.asarray(self.get_local_displacements(U_global),
+                                              dtype=np.float64), lin.u_b))
+
+    def ensure_output_at_base(self, U_global: np.ndarray, what: str) -> None:
+        """Comprueba que ``what`` (una salida que lee el estado guardado del
+        elemento: sus esfuerzos, sus variables internas) es la del modelo
+        linealizado en ``U_global``.
+
+        Con una base capturada sobre una etapa no lineal, el estado guardado
+        de un elemento de cinemática no lineal es el de la base: fuera de
+        ``u_b`` su salida es la linealización de sus medidas, que llega en el
+        paso C del ADR 0048, y hasta entonces es error (revisión del plan del
+        paso B, hallazgo 2); en ``U = u_b`` es exacta. Con la vista de guarda
+        de un elemento con estado propio, fuera de ``u_b`` también es error.
+        Sin base, con la virgen o con cinemática lineal no comprueba nada: el
+        estado de prueba es el de la evaluación del modelo linealizado."""
+        lin = self._linearization
+        if lin is None or lin.zero_base:
+            return
+        if not (self.GEOMETRICALLY_NONLINEAR or lin.guard_only):
+            return
+        lin.require_base(self, self.get_local_displacements(U_global), what)
 
     # ------------------------------------------------------------------
     # Respuesta constitutiva: ganchos de la clase base (ADR 0048, P11)
@@ -851,20 +972,30 @@ class Element(ABC):
         Punto de acceso único de la salida por elemento a la componente fuera
         del plano (ADR 0048 punto 4); el de las familias es
         ``Family.points_out_of_plane_stress``. Ningún lector llama al
-        material directamente (lo vigila una prueba sintáctica), para que un
-        análisis de rigidez fija sobre una base no virgen pueda dar aquí la
-        linealización de la fórmula del material en la base (paso B). Hoy es
-        la fórmula del material con el estado del punto, que con la base
-        virgen ya es la linealización exacta.
+        material directamente (lo vigila una prueba sintáctica). Sin base o
+        con la virgen, es la fórmula del material con el estado del punto, que
+        ya es la linealización exacta; con una base capturada sobre una etapa
+        no lineal, la linealización de esa fórmula en el esfuerzo de la base
+        si no es afín en ``σ`` (``OUT_OF_PLANE_AFFINE``,
+        ``out_of_plane_stress_tangent``).
         """
-        return float(self.material.out_of_plane_stress(sigma, self._point_vars(g, trial)))
+        vars_ = self._point_vars(g, trial)
+        lin = self._linearization
+        if lin is not None and lin.captured:
+            return float(lin.out_of_plane(self, g, sigma, vars_, "stress"))
+        return float(self.material.out_of_plane_stress(sigma, vars_))
 
     def point_out_of_plane_strain(self, g: int, sigma, trial: bool = False) -> float | None:
         """``ε_zz`` del punto ``g`` para el esfuerzo del plano ``sigma``, o
         ``None`` si el material no la da: ``out_of_plane_strain`` del material
         con las variables internas confirmadas (o de prueba) del punto. Mismo
-        punto de acceso único que :meth:`point_out_of_plane_stress`."""
-        return self.material.out_of_plane_strain(sigma, self._point_vars(g, trial))
+        punto de acceso único y misma linealización en una base capturada que
+        :meth:`point_out_of_plane_stress`."""
+        vars_ = self._point_vars(g, trial)
+        lin = self._linearization
+        if lin is not None and lin.captured:
+            return lin.out_of_plane(self, g, sigma, vars_, "strain")
+        return self.material.out_of_plane_strain(sigma, vars_)
 
     def _point_vars(self, g: int, trial: bool):
         """Variables internas confirmadas (o de prueba) del punto ``g``
@@ -878,10 +1009,12 @@ class Element(ABC):
     @property
     def linearized_kinematics(self) -> bool:
         """La cinemática del estado confirmado es la linealización en ``u = 0``
-        (una base en ``u = 0`` instalada; spec ``Quad4TL`` Q4, ADR 0048 punto
-        7): la leen las salidas de los elementos de cinemática no lineal que
+        (la base virgen instalada; spec ``Quad4TL`` Q4, ADR 0048 punto 7): la
+        leen las salidas de los elementos de cinemática no lineal que
         reconstruyen sus fuerzas o su energía del estado confirmado. Se deriva
-        de la base, no se guarda."""
+        de la base, no se guarda. Con una base capturada sobre una etapa no
+        lineal es falsa aunque esté en ``u = 0``: el estado confirmado es el
+        de la etapa, con su cinemática completa."""
         lin = self._linearization
         return lin is not None and lin.zero_base
 
@@ -1017,10 +1150,22 @@ class Element(ABC):
 
         Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
         comprueba ``__init_subclass__``): elige la energía del modelo que
-        corresponde. Hoy es siempre la del elemento,
-        :meth:`compute_stored_energy`.
+        corresponde. Es la del elemento, :meth:`compute_stored_energy`, salvo
+        en un elemento de cinemática no lineal con una base capturada sobre
+        una etapa no lineal: la del modelo linealizado, ``E_b + f_b·Δu +
+        ½·Δuᵀ·K_b·Δu`` con ``E_b`` la del elemento en la base (teórico,
+        sección 4); en ``U = u_b``, ``E_b``.
         """
-        return self.compute_stored_energy(U_global, trial)
+        if self._at_base(U_global):
+            return self.compute_stored_energy(U_global, False)
+        taylor = self._taylor_at(U_global, "la energía almacenada")
+        if taylor is None:
+            return self.compute_stored_energy(U_global, trial)
+        K_b, f_b, du, lin = taylor
+        E_b = self.compute_stored_energy(lin.base_U, False)
+        if E_b is None:
+            return None
+        return float(E_b + f_b @ du + 0.5 * du @ (K_b @ du))
 
     def nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """Fuerzas nodales ``f_e`` del elemento (ejes globales, orden de
@@ -1028,10 +1173,18 @@ class Element(ABC):
         evaluar el material: la pareja de :meth:`stored_energy` (ADR 0043 §5),
         :meth:`compute_nodal_forces`.
 
-        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine:
-        hoy es siempre :meth:`compute_nodal_forces` del elemento.
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine: es
+        :meth:`compute_nodal_forces` del elemento, salvo en un elemento de
+        cinemática no lineal con una base capturada: ``f_b + K_b·Δu``; en
+        ``U = u_b``, las del estado confirmado.
         """
-        return self.compute_nodal_forces(U_global, trial)
+        if self._at_base(U_global):
+            return self.compute_nodal_forces(U_global, False)
+        taylor = self._taylor_at(U_global, "las fuerzas nodales")
+        if taylor is None:
+            return self.compute_nodal_forces(U_global, trial)
+        K_b, f_b, du, _ = taylor
+        return f_b + K_b @ du
 
     def compute_nodal_forces(self, U_global: np.ndarray, trial: bool = False) -> np.ndarray:
         """``f_e`` del estado confirmado (o de prueba) sin evaluar el material.
@@ -1107,13 +1260,16 @@ class Element(ABC):
         """
         return None
 
-    def internal_forces_axes_rate(self, F_e: np.ndarray, U_global: np.ndarray, dU: np.ndarray,
+    def internal_forces_axes_rate(self, F_e: np.ndarray, U_global: np.ndarray, du_e: np.ndarray,
                                   equivalent_load: np.ndarray | None = None
                                   ) -> dict[str, np.ndarray] | None:
         """Derivada direccional de :meth:`internal_forces_from_nodal` respecto
-        de la configuración, en la dirección ``dU`` y con las fuerzas nodales
-        ``F_e`` fijas: el giro de los ejes en que se proyectan las fuerzas
-        internas, ``{componente: (2,)}`` en la convención pública.
+        de la configuración ``U_global``, en la dirección del incremento
+        **local** del elemento ``du_e`` (orden de ``compute_element_state``) y
+        con las fuerzas nodales ``F_e`` fijas: el giro de los ejes en que se
+        proyectan las fuerzas internas, ``{componente: (2,)}`` en la
+        convención pública. Local para que su coste no dependa del tamaño del
+        modelo (ADR 0048, revisión del diff de B-i, hallazgo 1).
 
         La perturbación lineal (ADR 0031) la suma con las fuerzas nodales
         netas del estado base, para que sus fuerzas internas sean la
@@ -1131,19 +1287,34 @@ class Element(ABC):
 
         Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine (lo
         comprueba ``__init_subclass__``): elige las fuerzas internas del modelo
-        que corresponde. Hoy son siempre las del elemento,
-        :meth:`compute_element_forces`.
+        que corresponde. Son las del elemento, :meth:`compute_element_forces`,
+        salvo en un elemento de cinemática no lineal con una base capturada
+        sobre una etapa no lineal: las del modelo linealizado, la conversión
+        de ``f_b + K_b·Δu`` con los ejes de la base más el giro de esos ejes
+        (las de la perturbación estática; ``taylor_element_forces``); en
+        ``U = u_b``, las del estado confirmado.
         """
-        return self.compute_element_forces(U_global, equivalent_load)
+        if not _implements(self, "compute_element_forces"):
+            return self.compute_element_forces(U_global, equivalent_load)
+        taylor = self._taylor_at(U_global, "las fuerzas internas")
+        if taylor is None:
+            return self.compute_element_forces(U_global, equivalent_load)
+        from solidum.core.linearization import taylor_element_forces
+        K_b, f_b, du, lin = taylor
+        return taylor_element_forces(self, K_b, f_b, lin.base_U, du, equivalent_load,
+                                     lin.equivalent_load)
 
     def compute_internal_forces(self, U_global: np.ndarray) -> dict:
         """Diccionario legado de posproceso (no es el contrato del ADR 0002):
         ``{N, V, M}`` en los marcos, ``{axial_force, stress, strain}`` en las
         barras, ``{stress, strain}`` promediados en los sólidos.
 
-        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine:
-        hoy es siempre :meth:`compute_legacy_output` del elemento.
+        Método plantilla (ADR 0048 punto 6) que ninguna subclase redefine: es
+        :meth:`compute_legacy_output` del elemento. Lee su estado guardado:
+        con una base capturada, en un elemento de cinemática no lineal sólo en
+        ``U = u_b`` (:meth:`ensure_output_at_base`).
         """
+        self.ensure_output_at_base(U_global, "el diccionario de salida compute_internal_forces")
         return self.compute_legacy_output(U_global)
 
     def compute_legacy_output(self, U_global: np.ndarray) -> dict:

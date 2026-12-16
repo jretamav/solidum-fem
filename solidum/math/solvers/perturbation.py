@@ -18,10 +18,9 @@ ETABS y SAP2000 y el paso de perturbación lineal de Abaqus.
 """
 from __future__ import annotations
 
-import dataclasses
-
 import numpy as np
 
+from solidum.core.linearization import evaluate_without_trace, taylor_element_forces
 from solidum.core.load_vector import as_load_vector, equivalent_loads_of
 from solidum.math.linalg import StiffnessProperties, select_solver
 from solidum.math.solvers._shared import _log, domain_is_symmetric
@@ -33,16 +32,11 @@ def _tangent_and_force(elem, u_e: np.ndarray, linearized: bool = False):
     """``(K_e, f_e)`` del elemento en ``u_e`` sin dejar huella en su estado
     trial: es la evaluación de un estado ya comprometido, no un iterado. Con
     ``linearized`` (la base es la del estado virgen en ``u = 0``), la
-    linealización del elemento (spec Quad4TL Q4; ADR 0048)."""
+    linealización del elemento (spec Quad4TL Q4; ADR 0048). La misma
+    evaluación sin huella que el desarrollo de Taylor
+    (``evaluate_without_trace``)."""
     evaluate = elem.linearized_response if linearized else elem.compute_element_state
-    state = getattr(elem, "state", None)
-    if state is not None and hasattr(state, "snapshot_trial"):
-        snapshot = state.snapshot_trial()
-        try:
-            return evaluate(u_e)
-        finally:
-            state.restore_trial(snapshot)
-    return evaluate(u_e)
+    return evaluate_without_trace(elem, u_e, evaluate)
 
 
 def linear_perturbation(domain, assembler, solver, F_applied, previous):
@@ -100,21 +94,19 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     # internas (verificación del teórico del 2026-12-14, hallazgo 1: V de un
     # marco corrotacional 2339 N frente a 2000 N, *medido*).
     F_int_lin = F_int_b + K_t @ dU
-    base_eq = getattr(previous, "equivalent_loads", None) or {}
+    # Las cargas equivalentes de la base, las de la etapa (las guarda la base
+    # al capturarla; ADR 0048, paso B).
+    base_eq = base.equivalent_loads
     element_forces = {}
     for elem_id, elem in domain.elements.items():
         if not _defines_from_nodal(elem):
             continue
         idx = elem.get_global_dof_indices()
         K_e, f_e = _tangent_and_force(elem, u_b[idx], linearized)
-        ef = elem.internal_forces_from_nodal(f_e + K_e @ dU[idx], u_b, eq_loads.get(elem_id))
+        ef = taylor_element_forces(elem, K_e, f_e, u_b, dU[idx], eq_loads.get(elem_id),
+                                   base_eq.get(elem_id), rotate_axes=not linearized)
         if ef is None:
             continue
-        rate = None if linearized else elem.internal_forces_axes_rate(
-            f_e, u_b, dU, base_eq.get(elem_id))
-        if rate:
-            ef = dataclasses.replace(ef, components={
-                c: v + rate[c] if c in rate else v for c, v in ef.components.items()})
         element_forces[elem_id] = ef
 
     return build_solve_result(

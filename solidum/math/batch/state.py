@@ -158,6 +158,12 @@ class BatchedElementState(ElementState):
         fs.S_trial[r] = snapshot[0]
         fs.sig_trial[r] = snapshot[1]
 
+    def reset_trial(self) -> None:
+        fs = self.family_state
+        r = fs.rows(self.elem_index)
+        fs.S_trial[r] = fs.S_committed[r]
+        fs.sig_trial[r] = fs.sig_committed[r]
+
     # ------------------------------------------------------------------
     # Conversión desde / hacia el estado por diccionarios
     # ------------------------------------------------------------------

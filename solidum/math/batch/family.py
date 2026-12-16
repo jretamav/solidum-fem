@@ -187,6 +187,11 @@ class Family:
         # Ley del material mientras una linealización la sustituye (ADR 0048
         # punto 5): ``(mat_fn, mat_params, C)`` reales, o ``None``.
         self._real_law = None
+        # Filas de una base capturada, ``(P, 2n + n²)`` con ``[ε_b, σ_b,
+        # vec(D_b)]`` por punto, y la zona de trabajo de ancho nulo que recibe
+        # el kernel afín por punto como fila de prueba; ``None`` sin ella.
+        self._base_rows = None
+        self._no_state = None
 
     # ------------------------------------------------------------------
     # Linealización de un análisis de rigidez fija (ADR 0048 punto 5)
@@ -214,11 +219,83 @@ class Family:
         for elem in self.elements:
             elem._linearization = view
 
+    def capture_base_rows(self, U: np.ndarray) -> np.ndarray:
+        """Filas de la base capturada en ``U`` (ADR 0048 punto 5):
+        ``[ε_b, σ_b, vec(D_b)]`` de cada punto, la respuesta de la ley real
+        desde el estado confirmado e incremento nulo (la del ADR 0031), sin
+        tocar el estado de prueba."""
+        from solidum.math.batch.kernels import (
+            solid_family_capture_kernel,
+            solid_family_capture_kernel_parallel,
+        )
+        if self._real_law is not None:
+            raise RuntimeError("Family.capture_base_rows con una linealización instalada.")
+        n = self.n_sigma
+        P = self.n_elements * self.n_gp
+        rows = np.zeros((P, 2 * n + n * n))
+        u = np.ascontiguousarray(U[self.dof_indices], dtype=np.float64)
+        st = self.state
+        flags = np.zeros(P, dtype=np.int8)
+        capture = (solid_family_capture_kernel_parallel if self.parallel
+                   else solid_family_capture_kernel)
+        capture(
+            self.kin_fn, self.mat_fn, self.X, u, self.gp_points,
+            st.S_committed, np.empty_like(st.S_trial), self.mat_params, self.C, rows, flags)
+        self._raise_if_bad_jacobian(flags)
+        self._report_material_flags(flags)
+        return rows
+
+    def install_point_linearization(self, base_id: int, rows: np.ndarray) -> None:
+        """Sustituye la ley del material por su linealización en una base
+        capturada, punto a punto: ``σ = σ_b + D_b·(ε − ε_b)`` con las filas
+        ``rows`` de :meth:`capture_base_rows` en el lugar de las filas de
+        estado del kernel (``point_affine_material_kernel``). Las filas de
+        estado no cambian (``fam.schema`` tampoco): las de prueba quedan
+        iguales a las confirmadas, ``q_b``. Sus elementos comparten una vista
+        cuyo registro de material son sus filas de la base, sin copiarlas
+        (revisión del plan del paso B, hallazgo 5): su ``compute_gauss_state``
+        ve la misma linealización que la familia."""
+        from solidum.core.linearization import ElementLinearization
+        from solidum.materials._batch import point_affine_material_kernel
+        # Las filas valen para la cinemática de pequeñas deformaciones: una
+        # familia de otra formulación (ADR 0046, paso 2) o de cinemática no
+        # lineal necesitaría además u_b por elemento para su desarrollo de
+        # Taylor (revisión del diff de B-i, hallazgo 6).
+        if (getattr(self.element_class, "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN
+                or getattr(self.element_class, "GEOMETRICALLY_NONLINEAR", False)):
+            raise NotImplementedError(
+                f"Linealización sobre una etapa no lineal de una familia de "
+                f"{self.element_class.__name__}: sólo está la de pequeñas deformaciones; la "
+                f"de cinemática no lineal por lotes llega con el paso 2 del ADR 0046.")
+        if self._real_law is None:
+            self._real_law = (self.mat_fn, self.mat_params, self.C)
+        self.mat_fn = point_affine_material_kernel
+        self._base_rows = np.ascontiguousarray(rows, dtype=np.float64)
+        self._no_state = np.zeros((self._base_rows.shape[0], 0))
+        np.copyto(self.state.S_trial, self.state.S_committed)
+        np.copyto(self.state.sig_trial, self.state.sig_committed)
+        # Una vista por familia, compartida por sus elementos (revisión del
+        # diff de B-i, hallazgo 4): el registro de cada punto es su fila.
+        view = ElementLinearization(base_id, zero_base=False, capturing=False,
+                                    rows=self._base_rows, rows_n_gp=self.n_gp,
+                                    rows_dim=self.n_sigma)
+        for elem in self.elements:
+            elem._linearization = view
+
+    @property
+    def base_rows(self) -> np.ndarray | None:
+        """Filas de la base capturada instalada, o ``None``."""
+        return self._base_rows
+
     def remove_linearization(self) -> None:
-        """Devuelve la ley real del material y quita la vista de sus elementos."""
+        """Devuelve la ley real del material y quita la vista de sus elementos
+        (y suelta las filas de una base capturada; revisión del plan del paso
+        B, hallazgo 13)."""
         if self._real_law is not None:
             self.mat_fn, self.mat_params, self.C = self._real_law
             self._real_law = None
+        self._base_rows = None
+        self._no_state = None
         for elem in self.elements:
             elem._linearization = None
 
@@ -303,6 +380,9 @@ class Family:
         st = self.state
         st.flags.fill(0)
         n2 = n_dof * n_dof
+        # Con una base capturada, el kernel afín por punto lee las filas de la
+        # base en el lugar de las de estado y no escribe variables internas.
+        S_in, S_out = self._state_rows()
         for e0 in range(0, N, self.chunk):
             e1 = min(N, e0 + self.chunk)
             n = e1 - e0
@@ -314,7 +394,7 @@ class Family:
                 self.kin_fn, self.mat_fn,
                 self.X[e0:e1], u[e0:e1], self.gp_points, self.gp_weights,
                 self.scale[e0:e1],
-                st.S_committed[r0:r1], st.S_trial[r0:r1],
+                S_in[r0:r1], S_out[r0:r1],
                 self.mat_params, self.C,
                 K_out, F_out, st.sig_trial[r0:r1], st.flags[r0:r1],
             )
@@ -324,6 +404,13 @@ class Family:
                 weights=F_out.reshape(-1), minlength=F_int.shape[0],
             )
         self._report_material_flags(st.flags)
+
+    def _state_rows(self):
+        """``(S_in, S_out)`` del kernel: las filas de estado confirmadas y de
+        prueba o, con una base capturada, sus filas y la zona de ancho nulo."""
+        if self._base_rows is not None:
+            return self._base_rows, self._no_state
+        return self.state.S_committed, self.state.S_trial
 
     # ------------------------------------------------------------------
 
@@ -394,11 +481,14 @@ class Family:
         st = self.state
         eps = np.zeros((P, n_sig))
         sig = np.zeros((P, n_sig))
-        scratch = np.empty_like(st.S_trial)
+        if self._base_rows is not None:
+            S_in, scratch = self._base_rows, self._no_state
+        else:
+            S_in, scratch = st.S_committed, np.empty_like(st.S_trial)
         flags = np.zeros(P, dtype=np.int8)
         self.gauss_kernel(
             self.kin_fn, self.mat_fn, self.X, u, self.gp_points,
-            st.S_committed, scratch, self.mat_params, self.C, eps, sig, flags,
+            S_in, scratch, self.mat_params, self.C, eps, sig, flags,
         )
         self._raise_if_bad_jacobian(flags)
         self._report_material_flags(flags)
@@ -449,12 +539,29 @@ class Family:
         Punto de acceso único de la salida por familias a la componente fuera
         del plano (ADR 0048 punto 4), el de ``Element.point_out_of_plane_stress``
         en los elementos sueltos: ningún lector llama al material
-        directamente (prueba sintáctica), para que una base no virgen pueda
-        dar aquí la linealización en la base (paso B)."""
+        directamente (prueba sintáctica). Con una base capturada y una fórmula
+        que no es afín en ``σ``, su linealización en el esfuerzo de la base de
+        cada punto, ``g(σ_b, q_b) + J_b·(σ − σ_b)`` (paso B)."""
+        from solidum.core.linearization import (
+            out_of_plane_linearization,
+            undeclared_out_of_plane_error,
+        )
         S = self.state.S_trial if trial else self.state.S_committed
         if rows is not None:
             S = S[rows]
-        return self.material.batch_out_of_plane_stress(sigma, S)
+        material = self.material
+        if self._base_rows is not None:
+            mode = out_of_plane_linearization(material, "stress")
+            if mode is None:
+                raise undeclared_out_of_plane_error(material, "stress")
+            if mode == "tangent":
+                base = self._base_rows if rows is None else self._base_rows[rows]
+                n = self.n_sigma
+                sigma_b = np.ascontiguousarray(base[:, n:2 * n])
+                value_b = material.batch_out_of_plane_stress(sigma_b, S)
+                J = material.batch_out_of_plane_stress_tangent(sigma_b, S)
+                return value_b + np.einsum("pa,pa->p", J, np.asarray(sigma) - sigma_b)
+        return material.batch_out_of_plane_stress(sigma, S)
 
 
 def build_families(elements: list, dof_indices: list[list[int]],

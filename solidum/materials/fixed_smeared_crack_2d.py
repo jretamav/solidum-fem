@@ -1551,3 +1551,45 @@ class FixedSmearedCrack2D(CrackBandMixin, Material):
         szz_eff = self.nu * tr_eff
         crushed = np.where(szz_eff > 0.0, szz_eff, (1.0 - d_c) * szz_eff)
         return np.where(d_c > 0.0, crushed, plain)
+
+    # No afín en σ con aplastamiento (d⁻ > 0): lineal a trozos por el signo de
+    # los esfuerzos principales (consulta del teórico del 2026-12-14). Su
+    # linealización en una base capturada usa la tangente (ADR 0048 punto 4).
+    OUT_OF_PLANE_AFFINE = False
+
+    def out_of_plane_stress_tangent(self, sigma, state_vars=None) -> np.ndarray:
+        """``∂σ_zz/∂σ`` de :meth:`out_of_plane_stress` con ``d⁻`` fijo, en la
+        rama que usa la fórmula en ``σ``: ``ν·[1, 1, 0]`` sin aplastamiento; con
+        él, ``c_z·ν·∂(σ₁/c₁ + σ₂/c₂)/∂σ`` (``c_i = 1`` si ``σ_i ≥ 0``,
+        ``1 − d⁻`` si no; ``c_z`` con el signo de ``σ̄_zz``). Nula en esfuerzo
+        plano."""
+        d_c = 0.0 if state_vars is None else float(state_vars.get('damage_c', 0.0))
+        return self._out_of_plane_tangent(np.asarray(sigma, dtype=np.float64).reshape(1, 3),
+                                          np.array([d_c]))[0]
+
+    def batch_out_of_plane_stress_tangent(self, sigma, S):
+        return self._out_of_plane_tangent(sigma, S[:, DC])
+
+    def _out_of_plane_tangent(self, sigma, d_c):
+        from solidum.materials._plane_strain import weighted_principal_sum_gradient
+        P = int(sigma.shape[0])
+        if self.hypothesis != 'plane_strain':
+            return np.zeros((P, 3))
+        sx, sy, sxy = sigma[:, 0], sigma[:, 1], sigma[:, 2]
+        r = np.hypot(0.5 * (sx - sy), sxy)
+        mean = 0.5 * (sx + sy)
+        s1, s2 = mean + r, mean - r
+        # Misma rama que out_of_plane_stress (mismas operaciones).
+        tr_eff = (np.where(s1 >= 0.0, s1, s1 / (1.0 - d_c))
+                  + np.where(s2 >= 0.0, s2, s2 / (1.0 - d_c)))
+        szz_eff = self.nu * tr_eff
+        w1 = np.where(s1 >= 0.0, 1.0, 1.0 / (1.0 - d_c))
+        w2 = np.where(s2 >= 0.0, 1.0, 1.0 / (1.0 - d_c))
+        # En σ̄_zz = 0 la fórmula vale 0 por las dos ramas; la tangente toma la
+        # de tracción, la misma que la de los principales nulos (``>= 0``): con
+        # σ = 0 y d⁻ > 0, ν·[1, 1, 0], la derivada de todo sector (verificación
+        # del teórico del 2026-12-16, hallazgo 1).
+        c_z = np.where(szz_eff >= 0.0, 1.0, 1.0 - d_c)
+        crushed = (c_z * self.nu)[:, None] * weighted_principal_sum_gradient(sx, sy, sxy, w1, w2)
+        plain = np.tile([self.nu, self.nu, 0.0], (P, 1))
+        return np.where((d_c > 0.0)[:, None], crushed, plain)

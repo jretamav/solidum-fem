@@ -251,6 +251,12 @@ class TransientResult:
         el análisis es la linealización del modelo en ella. ``None`` en un
         integrador no lineal. Un análisis de rigidez fija que continúa éste usa
         la misma base.
+    equivalent_loads
+        Cargas equivalentes de la carga distribuida del último instante
+        guardado, ``{id del elemento: f_eq}`` (ejes globales), cuando la carga
+        externa las lleva (un ``LoadVector``, ADR 0027); vacío si no. Un
+        análisis de rigidez fija que continúa éste las toma como las de su
+        base (ADR 0048, paso B).
     """
 
     t_history: np.ndarray
@@ -268,6 +274,7 @@ class TransientResult:
     R_history: np.ndarray | None = None
     R_damping_history: np.ndarray | None = None
     linearization: "LinearizationBase | None" = field(default=None, repr=False)
+    equivalent_loads: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
 
     def _reactions(self, damping: bool) -> np.ndarray:
         if self.R_history is None:

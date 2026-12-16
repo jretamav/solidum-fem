@@ -65,6 +65,9 @@ interface:
   state_schema: {}       # {nombre: forma} de las variables internas, en el orden de almacenamiento (ADR 0014); {} sin historia
   batch_kernel: false    # ¿declara kernel puntual @njit con firma MAT_SIG para el ensamblaje por lotes? (opcional)
   batch_out_of_plane_stress: false   # sólo 2D plane strain: ¿versión por arreglos de out_of_plane_stress para el post-proceso por familia? (opcional)
+  # Si el material redefine out_of_plane_stress u out_of_plane_strain: ¿la fórmula es afín en σ con
+  # las variables fijas (OUT_OF_PLANE_AFFINE = True)? Si no, su tangente (out_of_plane_*_tangent) en
+  # la Formulación numérica: es la salida linealizada sobre una etapa no lineal (ADR 0048 punto 4).
 
 admission:
   # Criterio de admisión al programa principal (Reglas.md §1), primer paso de

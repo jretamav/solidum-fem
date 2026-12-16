@@ -1114,6 +1114,9 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
     st = getattr(elem, "state", None)
     if Nf is None or st is None:
         return None
+    # Lee el estado guardado: con una base capturada, el de un elemento de
+    # cinemática no lineal sólo vale en la base (ADR 0048, paso C).
+    elem.ensure_output_at_base(U, "la nube de puntos")
     stresses = st.stresses_trial if trial else st.stresses
     states = st.vars_trial if trial else st.vars
     n_gp = len(stresses)

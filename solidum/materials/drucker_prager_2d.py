@@ -444,6 +444,10 @@ class DruckerPrager2D(Material):
     def batch_matrix(self) -> np.ndarray:
         return self.C_e
 
+    # Componente fuera del plano en un estado base (ADR 0048 punto 4):
+    # Afín en σ con ε^p_zz fija (sigma_zz_plane_strain).
+    OUT_OF_PLANE_AFFINE = True
+
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """``σ_zz`` a partir de ``σ`` en plano y de ``ε^p_zz`` (ver
         ``solidum.materials._plane_strain``). El modelo es siempre plane

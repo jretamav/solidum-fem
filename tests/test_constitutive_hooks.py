@@ -697,11 +697,18 @@ def test_la_prueba_de_plantillas_admite_las_entradas(codigo):
 # los tres puntos de acceso.
 
 FUERA_DEL_PLANO = frozenset({"out_of_plane_stress", "out_of_plane_strain",
-                             "batch_out_of_plane_stress"})
-#: ``(archivo relativo a solidum/, función)`` que pueden llamar al material.
+                             "batch_out_of_plane_stress", "out_of_plane_stress_tangent",
+                             "out_of_plane_strain_tangent",
+                             "batch_out_of_plane_stress_tangent"})
+#: ``(archivo relativo a solidum/, función)`` que pueden llamar al material:
+#: los tres accesos y, en el de un elemento con una base capturada, su
+#: linealización en la vista (paso B del ADR 0048).
 ACCESOS_FUERA_DEL_PLANO = {("core/element.py", "point_out_of_plane_stress"),
                            ("core/element.py", "point_out_of_plane_strain"),
-                           ("math/batch/family.py", "points_out_of_plane_stress")}
+                           ("math/batch/family.py", "points_out_of_plane_stress"),
+                           ("core/linearization.py", "out_of_plane"),
+                           ("core/linearization.py", "out_of_plane_linearization"),
+                           ("core/linearization.py", "undeclared_out_of_plane_error")}
 
 
 def _nombra_fuera_del_plano(texto: str) -> bool:
@@ -856,3 +863,104 @@ def test_el_acceso_fuera_del_plano_da_la_formula_del_material_con_el_estado_pedi
                                       mat.batch_out_of_plane_stress(sigmas[filas], S[filas]))
         np.testing.assert_array_equal(fam.points_out_of_plane_stress(sigmas, None, trial),
                                       mat.batch_out_of_plane_stress(sigmas, S))
+
+
+# ---------------------------------------------------------------------------
+# Declaración de la linealización de la componente fuera del plano (ADR 0048
+# punto 4; revisión del plan del paso B, hallazgo 6 y pregunta 4)
+# ---------------------------------------------------------------------------
+#
+# Con una base capturada sobre una etapa no lineal, ``σ_zz`` (y ``ε_zz``) de la
+# salida es la linealización de la fórmula del material en la base. Afín en
+# ``σ`` (con las variables fijas), la fórmula aplicada al esfuerzo linealizado
+# ya lo es; si no, hace falta su tangente. «Sin declaración = afín» no:
+# depende de que unos estados aleatorios caigan en la rama no afín. Todo
+# material que redefina la fórmula declara ``OUT_OF_PLANE_AFFINE = True`` o
+# implementa la tangente; la afinidad declarada se comprueba numéricamente en
+# ``tests/test_material_contract_sweep.py``.
+
+
+def _materiales_sin_declaracion_fuera_del_plano(clases) -> list[str]:
+    from solidum.core.linearization import out_of_plane_linearization
+    from solidum.core.material import Material
+    malas = []
+    for cls in clases:
+        if inspect.isabstract(cls):
+            continue
+        muestra = cls.__new__(cls)
+        for cual in ("stress", "strain"):
+            nombre = f"out_of_plane_{cual}"
+            if getattr(cls, nombre) is getattr(Material, nombre):
+                continue
+            if out_of_plane_linearization(muestra, cual) is None:
+                malas.append(f"{cls.__module__}.{cls.__qualname__}.{nombre}")
+    return malas
+
+
+def test_todo_material_que_redefine_la_componente_fuera_del_plano_declara_su_linealizacion():
+    from solidum.core.material import Material
+    _cargar_modulos_de_usuario()
+    clases = sorted(set(_subclases(Material)), key=lambda k: (k.__module__, k.__qualname__))
+    assert any(k.__name__ == "TensionCompressionDamage2D" for k in clases)
+    malas = _materiales_sin_declaracion_fuera_del_plano(
+        [k for k in clases if k.__module__.startswith("solidum.")])
+    assert not malas, ("Declare OUT_OF_PLANE_AFFINE = True o implemente "
+                       "out_of_plane_<stress|strain>_tangent (ADR 0048 punto 4):\n  "
+                       + "\n  ".join(malas))
+
+
+def test_el_barrido_de_la_declaracion_fuera_del_plano_discrimina():
+    from solidum.core.material import Material
+    from solidum.materials.elastic_2d import Elastic2D
+
+    class SinDeclarar(Elastic2D):
+        # Redefine las dos fórmulas sin declarar nada: la declaración de
+        # Elastic2D, por encima, no cuenta para ellas.
+        def out_of_plane_stress(self, sigma, state_vars=None):
+            return super().out_of_plane_stress(sigma, state_vars)
+
+        def out_of_plane_strain(self, sigma, state_vars=None):
+            return super().out_of_plane_strain(sigma, state_vars)
+
+    class ConTangente(SinDeclarar):
+        def out_of_plane_stress_tangent(self, sigma, state_vars=None):
+            return np.array([self.nu, self.nu, 0.0])
+
+    class SoloEsfuerzo(Material):
+        STRAIN_DIM = 3
+
+        def compute_state(self, strain, state_vars=None):
+            return np.zeros(3), np.eye(3), None
+
+        def out_of_plane_stress(self, sigma, state_vars=None):
+            return 0.0
+
+    # Revisión del diff de B-i, hallazgo 2: una subclase que redefine la
+    # fórmula no hereda la declaración afín de su padre.
+    from solidum.materials.damage_2d import IsotropicDamage2D
+
+    class DanoUnilateral(IsotropicDamage2D):
+        def out_of_plane_stress(self, sigma, state_vars=None):
+            return max(float(sigma[0]), 0.0)
+
+    class ElasticoRaro(Elastic2D):
+        def out_of_plane_strain(self, sigma, state_vars=None):
+            return abs(float(sigma[0]))
+
+    class DanoUnilateralDeclarado(DanoUnilateral):
+        OUT_OF_PLANE_AFFINE = True        # por debajo de la fórmula: cuenta
+
+    malas = _materiales_sin_declaracion_fuera_del_plano(
+        [SinDeclarar, ConTangente, SoloEsfuerzo, DanoUnilateral, ElasticoRaro,
+         DanoUnilateralDeclarado])
+    assert any("SinDeclarar.out_of_plane_stress" in m for m in malas)
+    assert any("SinDeclarar.out_of_plane_strain" in m for m in malas)
+    # La tangente del esfuerzo no declara la de la deformación.
+    assert any("ConTangente.out_of_plane_strain" in m for m in malas)
+    assert not any("ConTangente.out_of_plane_stress" in m for m in malas)
+    assert any("SoloEsfuerzo.out_of_plane_stress" in m for m in malas)
+    assert any("DanoUnilateral.out_of_plane_stress" in m for m in malas)
+    assert any("ElasticoRaro.out_of_plane_strain" in m for m in malas)
+    # La declaración de Elastic2D sigue valiendo para la fórmula que hereda.
+    assert not any("ElasticoRaro.out_of_plane_stress" in m for m in malas)
+    assert not any("DanoUnilateralDeclarado" in m for m in malas)

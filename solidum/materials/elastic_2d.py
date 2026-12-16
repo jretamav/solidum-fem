@@ -55,6 +55,10 @@ class Elastic2D(Material):
     def batch_matrix(self) -> np.ndarray:
         return self.C
 
+    # Componente fuera del plano en un estado base (ADR 0048 punto 4):
+    # Afines en σ: ν·(σ_xx + σ_yy) y −ν/E·(σ_xx + σ_yy).
+    OUT_OF_PLANE_AFFINE = True
+
     def out_of_plane_strain(self, sigma, state_vars=None) -> float:
         """``ε_zz = −ν/E·(σ_xx + σ_yy)`` en plane stress; ``0`` en plane strain."""
         if self.hypothesis != 'plane_stress':

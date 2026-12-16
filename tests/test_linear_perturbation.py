@@ -268,7 +268,7 @@ class TestGiroDeLaCuerda(_Quiet):
                 n, k = dom.total_dofs, len(el.get_global_dof_indices())
                 U, dU = 0.05 * rng.standard_normal(n), 0.02 * rng.standard_normal(n)
                 F, f_eq = 100.0 * rng.standard_normal(k), 30.0 * rng.standard_normal(k)
-                rate = el.internal_forces_axes_rate(F, U, dU, f_eq)
+                rate = el.internal_forces_axes_rate(F, U, el.get_local_displacements(dU), f_eq)
                 h = 1e-6
                 plus = el.internal_forces_from_nodal(F, U + h * dU, f_eq).components
                 minus = el.internal_forces_from_nodal(F, U - h * dU, f_eq).components
@@ -291,7 +291,7 @@ class TestGiroDeLaCuerda(_Quiet):
                 dom.generate_equation_numbers()
                 k = len(el.get_global_dof_indices())
                 self.assertIsNone(el.internal_forces_axes_rate(
-                    np.ones(k), np.zeros(dom.total_dofs), np.ones(dom.total_dofs)))
+                    np.ones(k), np.zeros(dom.total_dofs), np.ones(k)))
 
     def test_cable_pesado_n_de_segundo_orden(self):
         """Cable en V colgado con peso propio, que el cable pasa a los nodos
@@ -318,6 +318,10 @@ class TestGiroDeLaCuerda(_Quiet):
                                F_applied=F_b)
             pert = solidum.run(dom, assembler=asm, solver=LinearSolver(asm),
                                F_applied=load(dom, [(n[1], "ux", eps * 800.0)]), previous=base)
+            # Con la base de la perturbación instalada, internal_forces es la del
+            # modelo linealizado (ADR 0048, paso B): la del elemento no lineal se
+            # lee tras retirarla.
+            asm.begin_analysis(None, by="la comparación con el elemento no lineal")
             err = 0.0
             for el in els:
                 N = pert.element_forces[el.id].components["N"]

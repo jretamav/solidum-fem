@@ -42,3 +42,23 @@ def affine_material_kernel(strain, S_old, S_new, params, C, sigma, C_out, flag):
     for k in range(S_old.shape[0]):
         S_new[k] = S_old[k]
     return C
+
+
+@njit(cache=True)
+def point_affine_material_kernel(strain, S_old, S_new, params, C, sigma, C_out, flag):
+    """Linealización de cualquier material en una base capturada sobre una
+    etapa no lineal (ADR 0048 punto 5): ``σ = σ_b + D_b·(ε − ε_b)`` con la
+    fila de la base del punto ``S_old = [ε_b, σ_b, vec(D_b)]`` en el lugar de
+    su fila de estado, tangente ``D_b``. No escribe variables internas
+    (``S_new`` es un espacio de ancho nulo): la familia mantiene las de prueba
+    iguales a las confirmadas, ``q_b``. En ``ε = ε_b`` da, bit a bit, ``σ_b`` y
+    ``D_b``: la respuesta de la ley que se capturó."""
+    n = strain.shape[0]
+    for a in range(n):
+        s = S_old[n + a]
+        for b in range(n):
+            d = S_old[2 * n + a * n + b]
+            C_out[a, b] = d
+            s += d * (strain[b] - S_old[b])
+        sigma[a] = s
+    return C_out

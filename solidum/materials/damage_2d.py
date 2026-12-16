@@ -255,6 +255,10 @@ class IsotropicDamage2D(Material):
     def batch_matrix(self) -> np.ndarray:
         return self.elastic_base.C
 
+    # Componente fuera del plano en un estado base (ADR 0048 punto 4):
+    # Afín en σ: ν·(σ_xx + σ_yy) con cualquier daño.
+    OUT_OF_PLANE_AFFINE = True
+
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """Delegado al elástico base: ``σ = (1−d)·C_e·ε`` escala todas las
         componentes por igual, así que ``σ_zz = ν·(σ_xx + σ_yy)`` sigue

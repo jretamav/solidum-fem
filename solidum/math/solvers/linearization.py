@@ -10,7 +10,8 @@ completa del modelo, cinemática y material, en un **estado base** (spec
   ``F_int(u_b)`` sin reducir, un identificador y la clave de validez (época del
   ensamblador y topología). Es la única fuente de ``K_b`` y de la constante de
   todos esos análisis. No guarda referencias a los elementos: las vistas de
-  cada punto las instala el ensamblador (``Assembler.install_virgin_base``).
+  cada punto las instala el ensamblador (``Assembler.install_virgin_base`` y
+  ``Assembler.capture_base``).
 - :func:`resolve_linearization_base`, la **regla de la base única**: sin etapa,
   la base virgen en ``u = 0`` (o error si el modelo ya tiene historia, Q16
   (c)); continuando un análisis de rigidez fija, su misma base; continuando
@@ -54,10 +55,17 @@ class LinearizationBase:
     F_int
         ``F_int(u_b)`` global sin reducir.
     virgin
-        ``True`` si es la base del estado virgen en ``u = 0``: la única que el
-        paso A instala en los elementos (sus ganchos responden con la
-        linealización del punto). Una base capturada sobre una etapa no
-        lineal sólo da ``K_b`` y ``F_int(u_b)``.
+        ``True`` si es la base del estado virgen en ``u = 0``; ``False`` si es
+        la capturada sobre una etapa no lineal (``Assembler.capture_base``).
+        Las dos se instalan en los elementos: sus ganchos responden con la
+        linealización de cada punto, y con la capturada los elementos de
+        cinemática no lineal con el desarrollo de Taylor en la base (paso B).
+    equivalent_loads
+        Cargas equivalentes de la carga distribuida en la base, ``{id del
+        elemento: f_eq}`` (ejes globales; vacío en la virgen): las de la etapa
+        que se continúa. Las usa el giro de ejes de las fuerzas internas de los
+        elementos de cinemática no lineal (revisión del plan del paso B,
+        hallazgo 7).
     key
         Clave de validez: época del ensamblador (sube con cada
         ``commit_all_states`` e ``invalidate``) y topología del modelo.
@@ -73,7 +81,7 @@ class LinearizationBase:
     """
 
     def __init__(self, U, *, virgin: bool, key: tuple, source: str,
-                 topology_version=None):
+                 topology_version=None, equivalent_loads: dict | None = None):
         self.id = next(_ids)
         self.U = np.array(U, dtype=np.float64, copy=True).reshape(-1)
         self.K = None
@@ -83,6 +91,7 @@ class LinearizationBase:
         self.topology_version = topology_version
         self.source = str(source)
         self.retired_by: str | None = None
+        self.equivalent_loads: dict = dict(equivalent_loads or {})
 
     @property
     def zero(self) -> bool:
@@ -132,8 +141,9 @@ def ensure_no_own_state_elements(domain, solver: str, kind: str | None = None) -
     """La base virgen no admite elementos con estado propio (``OWN_STATE``):
     su respuesta no pasa entera por los ganchos constitutivos, así que no se
     puede sustituir por su linealización (ADR 0048 punto 4). Una base
-    capturada sobre una etapa no lineal no sustituye nada en el paso A (la
-    rigidez del ADR 0031, como antes) y los admite. La vía de una
+    capturada sobre una etapa no lineal los admite: el análisis usa la
+    rigidez de la etapa (la del ADR 0031) y el elemento recibe sólo una vista
+    de guarda, que hace error su reevaluación fuera de la base (paso B-i). La vía de una
     linealización propia del elemento (``OWN_STATE_LINEARIZATION`` con su
     método) se declarará en ``Element`` con el primer caso que la necesite."""
     found: dict[str, list] = {}
@@ -280,7 +290,8 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
         U = previous.u_history[:, -1]
     else:
         raise TypeError(f"{solver}: no se puede linealizar sobre un {type(previous).__name__}.")
-    return assembler.capture_base(U, source=solver)
+    return assembler.capture_base(U, source=solver,
+                                  equivalent_loads=getattr(previous, "equivalent_loads", None))
 
 
 def start_analysis(solver, assembler, previous=None, *, kind: str | None = None,

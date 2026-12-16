@@ -633,5 +633,187 @@ class TestValidacionDefensiva(unittest.TestCase):
 
 
 
+# ---------------------------------------------------------------------------
+# Componente fuera del plano: la afinidad declarada es cierta (ADR 0048 punto 4)
+# ---------------------------------------------------------------------------
+
+
+def _variantes(nombre):
+    """El material de muestra y, si admite ``hypothesis``, sus dos hipótesis
+    planas (la componente fuera del plano depende de ella)."""
+    cls = MaterialRegistry.get(nombre)
+    params = inspect.signature(cls.__init__).parameters
+    if "hypothesis" not in params:
+        return [_construir(nombre)]
+    out = []
+    for h in ("plane_stress", "plane_strain"):
+        try:
+            out.append(MaterialRegistry.create(nombre, **MUESTRAS[nombre], hypothesis=h))
+        except NotImplementedError:
+            continue          # una hipótesis que el material no admite
+    return out
+
+
+def _estados_recorridos(material):
+    """Variables internas que alcanza el material en un recorrido de carga y
+    descarga en tres direcciones, hasta varias veces la deformación de su
+    umbral (fluencia, daño de tracción y de compresión)."""
+    dim = material.STRAIN_DIM
+    estado = estado_inicial(material)
+    estados = [estado]
+    escala = 1.0e-4
+    direcciones = ([np.array([1.0, -0.3, 0.5]), np.array([-1.0, -0.8, 0.2]),
+                    np.array([0.4, 1.0, -0.7])] if dim == 3 else
+                   [np.array([1.0]), np.array([-1.0])])
+    for d in direcciones:
+        for t in (0.5, 1.0, 2.0, 5.0, 12.0, 30.0, -10.0, -40.0):
+            try:
+                _, _, nuevo = material.compute_state(t * escala * d, estado)
+            except Exception:
+                continue
+            estado = nuevo
+            estados.append(estado)
+    return estados
+
+
+def violaciones_de_afinidad(material, cual, estados, rng) -> list[str]:
+    """Estados en que ``out_of_plane_<cual>`` no es afín en σ:
+    ``g(a·σ₁ + (1 − a)·σ₂) ≠ a·g(σ₁) + (1 − a)·g(σ₂)``."""
+    g = getattr(material, f"out_of_plane_{cual}")
+    malas = []
+    for k, estado in enumerate(estados):
+        for _ in range(6):
+            s1, s2 = rng.standard_normal((2, 3)) * 3.0e6
+            for a in (-1.5, 0.3, 2.5):
+                izq = g(a * s1 + (1 - a) * s2, estado)
+                der1, der2 = g(s1, estado), g(s2, estado)
+                if izq is None or der1 is None:
+                    if not (izq is None and der1 is None and der2 is None):
+                        malas.append(f"estado {k}: None sólo en parte")
+                    continue
+                der = a * der1 + (1 - a) * der2
+                ref = max(abs(izq), abs(der1), abs(der2), 1e-12)
+                if abs(izq - der) > 1e-9 * ref:
+                    malas.append(f"estado {k}: {izq:.6g} frente a {der:.6g}")
+    return malas
+
+
+def violaciones_de_tangente(material, cual, estados, rng) -> list[str]:
+    """Estados en que ``out_of_plane_<cual>_tangent`` no es la derivada de la
+    fórmula (diferencias centrales con un paso relativo de 10⁻⁷: la
+    probabilidad de caer sobre un cambio de rama es despreciable) o en que la
+    versión por arreglos del esfuerzo difiere de la puntual."""
+    from solidum.math.batch.schema import StateSchema
+    g = getattr(material, f"out_of_plane_{cual}")
+    J = getattr(material, f"out_of_plane_{cual}_tangent")
+    malas = []
+    sigmas, filas = [], []
+    schema = StateSchema(material.STATE_SCHEMA or {})
+    for k, estado in enumerate(estados):
+        for _ in range(6):
+            s = rng.standard_normal(3) * 3.0e6
+            if g(s, estado) is None:
+                continue
+            h = 1.0e-7 * float(np.max(np.abs(s)))
+            fd = np.array([(g(s + h * e, estado) - g(s - h * e, estado)) / (2.0 * h)
+                           for e in np.eye(3)])
+            dado = np.asarray(J(s, estado), dtype=float).reshape(-1)
+            if not np.allclose(dado, fd, rtol=1e-5, atol=1e-7):
+                malas.append(f"estado {k}: {dado} frente a {fd}")
+            if cual == "stress":
+                fila = np.zeros(schema.n_state)
+                if estado is not None:
+                    schema.pack(estado, fila)
+                sigmas.append(s)
+                filas.append(fila)
+    if sigmas:
+        S = np.array(filas).reshape(len(filas), schema.n_state)
+        por_lotes = material.batch_out_of_plane_stress_tangent(np.array(sigmas), S)
+        puntual = np.array([np.asarray(J(s, schema.unpack(f)), dtype=float).reshape(-1)
+                            for s, f in zip(sigmas, S)])
+        if not np.allclose(por_lotes, puntual, rtol=1e-13, atol=0.0):
+            malas.append("la tangente por arreglos difiere de la puntual")
+    return malas
+
+
+class TestComponenteFueraDelPlano(unittest.TestCase):
+    """Con una base capturada sobre una etapa no lineal, la salida fuera del
+    plano de un material declarado afín es su fórmula aplicada al esfuerzo
+    linealizado: la declaración tiene que ser cierta en los estados que el
+    material alcanza (revisión del plan del paso B, hallazgo 6)."""
+
+    def test_la_afinidad_declarada_es_cierta(self):
+        from solidum.core.linearization import out_of_plane_linearization
+        rng = np.random.default_rng(5)
+        probados = 0
+        for nombre in nombres_programa_principal(MaterialRegistry):
+            for material in _variantes(nombre):
+                for cual in ("stress", "strain"):
+                    metodo = f"out_of_plane_{cual}"
+                    if getattr(type(material), metodo) is getattr(Material, metodo):
+                        continue
+                    if out_of_plane_linearization(material, cual) != "affine":
+                        continue
+                    estados = _estados_recorridos(material)
+                    with self.subTest(material=nombre, componente=cual,
+                                      hipotesis=getattr(material, "hypothesis", None)):
+                        self.assertEqual(
+                            violaciones_de_afinidad(material, cual, estados, rng), [])
+                    probados += 1
+        self.assertGreaterEqual(probados, 6)
+
+    def test_la_tangente_declarada_es_la_derivada_de_la_formula(self):
+        """Todo material que da la tangente de su componente fuera del plano
+        (revisión del diff de B-i, hallazgo 3): frente a diferencias centrales
+        en los estados de su recorrido de carga, y la versión por arreglos igual
+        a la puntual."""
+        from solidum.core.linearization import out_of_plane_linearization
+        rng = np.random.default_rng(9)
+        probados = 0
+        for nombre in nombres_programa_principal(MaterialRegistry):
+            for material in _variantes(nombre):
+                for cual in ("stress", "strain"):
+                    if out_of_plane_linearization(material, cual) != "tangent":
+                        continue
+                    estados = _estados_recorridos(material)
+                    with self.subTest(material=nombre, componente=cual,
+                                      hipotesis=getattr(material, "hypothesis", None)):
+                        self.assertEqual(
+                            violaciones_de_tangente(material, cual, estados, rng), [])
+                    probados += 1
+        self.assertGreaterEqual(probados, 2)
+
+    def test_la_comprobacion_de_la_tangente_discrimina(self):
+        """Una tangente con el término desviador cambiado de signo no pasa."""
+        material = MaterialRegistry.create("TensionCompressionDamage2D",
+                                           **MUESTRAS["TensionCompressionDamage2D"],
+                                           hypothesis="plane_strain")
+        original = type(material).out_of_plane_stress_tangent
+
+        class Mal(type(material)):
+            def out_of_plane_stress_tangent(self, sigma, state_vars=None):
+                J = np.array(original(self, sigma, state_vars), dtype=float)
+                J[2] = -J[2]
+                return J
+
+        mal = Mal.__new__(Mal)
+        mal.__dict__.update(material.__dict__)
+        estados = _estados_recorridos(material)
+        self.assertTrue(violaciones_de_tangente(mal, "stress", estados,
+                                                np.random.default_rng(9)))
+
+    def test_la_comprobacion_de_afinidad_discrimina(self):
+        """Declarar afín el daño de tracción y compresión (no lo es con daño)
+        no pasa la comprobación."""
+        material = MaterialRegistry.create("TensionCompressionDamage2D",
+                                           **MUESTRAS["TensionCompressionDamage2D"],
+                                           hypothesis="plane_strain")
+        estados = _estados_recorridos(material)
+        self.assertTrue(any(e and e.get("damage_t", 0.0) > 0.0 for e in estados))
+        self.assertTrue(violaciones_de_afinidad(material, "stress", estados,
+                                                np.random.default_rng(5)))
+
+
 if __name__ == '__main__':
     unittest.main()
+

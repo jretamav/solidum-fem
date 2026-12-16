@@ -329,3 +329,41 @@ class TensionCompressionDamage2D(TensionCompressionMixin, Material):
             tr_eff += np.where(s > 0.0, s / (1.0 - d_t), s / (1.0 - d_c))
         szz_eff = self.nu * tr_eff
         return np.where(szz_eff > 0.0, (1.0 - d_t) * szz_eff, (1.0 - d_c) * szz_eff)
+
+    # No afín en σ: lineal a trozos por el signo de los esfuerzos principales
+    # (consulta del teórico del 2026-12-14). Su linealización en una base
+    # capturada usa la tangente (ADR 0048 punto 4).
+    OUT_OF_PLANE_AFFINE = False
+
+    def out_of_plane_stress_tangent(self, sigma, state_vars=None) -> np.ndarray:
+        """``∂σ_zz/∂σ`` de :meth:`out_of_plane_stress` con los daños fijos, en
+        la rama que usa la fórmula en ``σ``: con ``σ_zz = c_z·ν·Σ_i σ_i/c_i``
+        (``c_i = 1 − d⁺`` si ``σ_i > 0``, ``1 − d⁻`` si no; ``c_z`` igual con el
+        signo de ``σ̄_zz``),
+        ``c_z·ν·∂(σ₁/c₁ + σ₂/c₂)/∂σ``. Nula en esfuerzo plano."""
+        d_t = 0.0 if state_vars is None else float(state_vars.get('damage_t', 0.0))
+        d_c = 0.0 if state_vars is None else float(state_vars.get('damage_c', 0.0))
+        return self._out_of_plane_tangent(np.asarray(sigma, dtype=np.float64).reshape(1, 3),
+                                          np.array([d_t]), np.array([d_c]))[0]
+
+    def batch_out_of_plane_stress_tangent(self, sigma, S):
+        return self._out_of_plane_tangent(sigma, S[:, DT], S[:, DC])
+
+    def _out_of_plane_tangent(self, sigma, d_t, d_c):
+        from solidum.materials._plane_strain import weighted_principal_sum_gradient
+        P = int(sigma.shape[0])
+        if self.hypothesis != 'plane_strain':
+            return np.zeros((P, 3))
+        sx, sy, sxy = sigma[:, 0], sigma[:, 1], sigma[:, 2]
+        r = np.hypot(0.5 * (sx - sy), sxy)
+        mean = 0.5 * (sx + sy)
+        s1, s2 = mean + r, mean - r
+        # Misma rama que out_of_plane_stress (mismas operaciones).
+        tr_eff = (np.where(s1 > 0.0, s1 / (1.0 - d_t), s1 / (1.0 - d_c))
+                  + np.where(s2 > 0.0, s2 / (1.0 - d_t), s2 / (1.0 - d_c)))
+        szz_eff = self.nu * tr_eff
+        w1 = np.where(s1 > 0.0, 1.0 / (1.0 - d_t), 1.0 / (1.0 - d_c))
+        w2 = np.where(s2 > 0.0, 1.0 / (1.0 - d_t), 1.0 / (1.0 - d_c))
+        c_z = np.where(szz_eff > 0.0, 1.0 - d_t, 1.0 - d_c)
+        grad = weighted_principal_sum_gradient(sx, sy, sxy, w1, w2)
+        return (c_z * self.nu)[:, None] * grad

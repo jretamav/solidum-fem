@@ -98,3 +98,22 @@ FAMILY_SIG = types.void(
     F64_2,   # sig_out (N·n_gp, n_sigma)
     I8_1,    # flags  (N·n_gp,)
 )
+
+# capture(kin, mat, X, u, pts, S_in, S_scratch, params, C, rows_out, flags):
+# captura de la base de linealización de un análisis de rigidez fija (ADR
+# 0048 punto 5): deformación, esfuerzo y tangente de cada punto de Gauss a
+# partir del estado committed, sin tocar el trial, en las filas
+# ``[ε_b, σ_b, vec(D_b)]`` (``2·n_sigma + n_sigma²`` columnas).
+CAPTURE_SIG = types.void(
+    types.FunctionType(KIN_SIG),
+    types.FunctionType(MAT_SIG),
+    F64_3,   # X        (N, n_nodos, d)
+    F64_2,   # u        (N, n_dof)
+    F64_2,   # pts      (n_gp, d)
+    F64_2,   # S_in     (N·n_gp, n_state)
+    F64_2,   # S_scratch(N·n_gp, n_state)
+    F64_1,   # params   (n_par,)
+    F64_2,   # C        (n_sigma, n_sigma)
+    F64_2,   # rows_out (N·n_gp, 2·n_sigma + n_sigma²)
+    I8_1,    # flags    (N·n_gp,)
+)

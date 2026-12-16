@@ -60,3 +60,10 @@ class ElementState:
         self.vars_trial = vars_trial
         self.stresses_trial = stresses_trial
         self.linearized_trial = linearized_trial
+
+    def reset_trial(self) -> None:
+        """Estado de prueba ← confirmado (variables y esfuerzos): tras capturar
+        la base de un análisis de rigidez fija, el de prueba es exactamente el
+        de la base (ADR 0048, paso B)."""
+        self.vars_trial = copy.deepcopy(self.vars)
+        self.stresses_trial = [np.copy(s) if s is not None else None for s in self.stresses]

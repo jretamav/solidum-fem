@@ -87,7 +87,7 @@ class _CorotTrussLine(CorotAxialMixin):
         from solidum.core.element_forces import load_integral
         if base_samples is None:
             return {}
-        de = self._chord_rate(U_base, dU)
+        de = self._chord_rate(U_base, self.get_local_displacements(dU))
         q_de = np.asarray(base_samples, dtype=np.float64) @ de
         Q = load_integral(self.LINE_LOAD_POINTS, q_de[:, None], xi)[:, 0]
         return {"N": -float(self.L0) * Q}

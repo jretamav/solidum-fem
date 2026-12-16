@@ -391,7 +391,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         F_local[5]   = F_int[5]
         return _frame2d_forces_from_local(F_local)
 
-    def internal_forces_axes_rate(self, F_e, U_global, dU, equivalent_load=None) -> dict:
+    def internal_forces_axes_rate(self, F_e, U_global, du_e, equivalent_load=None) -> dict:
         """Giro de los ejes de la cuerda en :meth:`internal_forces_from_nodal`
         (spec §11): con ``Δe_x' = (I − e_x'·e_x'ᵀ)·Δd / l`` y ``Δe_y'`` su giro
         de 90°, las componentes ``Δe·F`` de las fuerzas de extremo; los
@@ -399,7 +399,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         ``ΔN = −Δα·V`` y ``ΔV = Δα·N`` en los dos extremos."""
         from solidum.math.geometry import chord_direction_rate
         R, _, l = self.internal_force_axes(U_global)
-        du = self.get_local_displacements(dU)
+        du = np.asarray(du_e, dtype=float)
         de_x = chord_direction_rate(R[0], l, np.array([du[3] - du[0], du[4] - du[1]]))
         dR = np.array([de_x, [-de_x[1], de_x[0]]])
         F = np.asarray(F_e, dtype=float)

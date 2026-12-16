@@ -579,6 +579,10 @@ class VonMises2D(Material):
                 f"en este iterado."
             )
 
+    # Componente fuera del plano en un estado base (ADR 0048 punto 4):
+    # Afines en σ con ε^p_zz fija (sigma_zz_plane_strain y la elástica más la plástica).
+    OUT_OF_PLANE_AFFINE = True
+
     def out_of_plane_strain(self, sigma, state_vars=None) -> float:
         """``ε_zz = −ν/E·(σ_xx + σ_yy) + ε^p_zz`` en plane stress (la elástica
         más la plástica, ``ε^p_zz = −(ε^p_xx + ε^p_yy)``); ``0`` en plane

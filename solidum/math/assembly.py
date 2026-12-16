@@ -1169,14 +1169,34 @@ class Assembler:
         self.forget_converged_forces()
         return base
 
-    def capture_base(self, U, source: str):
-        """Base capturada en ``U`` con el estado confirmado e incremento nulo
-        (la rigidez del ADR 0031): ``K_b`` y ``F_int(U)`` con la cinemática
-        completa. Sobre una etapa no lineal el paso A no instala la
-        linealización de cada punto (la salida de la perturbación llega en el
-        paso C): los ganchos siguen dando la ley real. Reutiliza la instalada si
-        es una captura vigente en los mismos desplazamientos (varias
-        perturbaciones sobre la misma etapa)."""
+    def capture_base(self, U, source: str, equivalent_loads: dict | None = None):
+        """Instala (o reutiliza) la base capturada en ``U`` sobre una etapa no
+        lineal y la devuelve (ADR 0048 puntos 2, 3, 5 y 6; paso B).
+
+        En la misma pasada que da ``K_b`` y ``F_int(U)`` (cinemática completa,
+        estado confirmado e incremento nulo: la rigidez del ADR 0031) se
+        captura la respuesta de cada punto cuya ley no es elástica lineal
+        (captura **ansiosa**; revisión del plan del paso B, pregunta 1): las
+        familias guardan sus filas ``[ε_b, σ_b, vec(D_b)]`` y pasan a la ley
+        afín por punto; los elementos sueltos, el registro de su vista. Desde
+        aquí, toda reevaluación del modelo (la salida, la API de Python) es la
+        del modelo linealizado en la base: los ganchos dan ``σ_b + D_b·(ε −
+        ε_b)`` con las variables ``q_b``, y los elementos de cinemática no
+        lineal, el desarrollo de Taylor de su respuesta en ``u_b`` (punto 6).
+        Los elementos con estado propio (``OWN_STATE``) no se linealizan:
+        reciben una vista de guarda, y su reevaluación fuera de ``u_b`` es
+        error (hallazgo 3). Al terminar, el estado de prueba es el confirmado
+        (hallazgo 12).
+
+        ``equivalent_loads`` son las cargas equivalentes de la carga
+        distribuida en la base (``{id: f_eq}``, de la etapa que se continúa;
+        hallazgo 7): el giro de ejes de las fuerzas internas las necesita.
+
+        Reutiliza la instalada si es una captura vigente en los mismos
+        desplazamientos (varias perturbaciones sobre la misma etapa).
+        Atómica, como :meth:`install_virgin_base`."""
+        from solidum.core.linearization import ElementLinearization, missing_point_records
+        from solidum.core.point_quantity import FLUX, point_quantity
         from solidum.math.solvers.linearization import LinearizationBase
         U = np.asarray(U, dtype=np.float64).reshape(-1)
         current = self._base
@@ -1184,16 +1204,71 @@ class Assembler:
                 and np.array_equal(current.U, U)):
             return current
         self.begin_analysis(None, by=source)
+        loads = {int(k): np.array(v, dtype=np.float64, copy=True)
+                 for k, v in (equivalent_loads or {}).items()}
         base = LinearizationBase(U, virgin=False, key=self.validity_key(), source=source,
-                                 topology_version=getattr(self.domain, "topology_version", None))
+                                 topology_version=getattr(self.domain, "topology_version", None),
+                                 equivalent_loads=loads)
         self._base = base
         try:
+            for fam in self._families:
+                if fam.is_thermal or _law_is_linear_elastic(fam.material):
+                    continue
+                fam.install_point_linearization(base.id, fam.capture_base_rows(U))
+            elements = self._elements()
+            views = []
+            for pos in self._loose:
+                elem = elements[pos]
+                if point_quantity(elem).kind == FLUX:
+                    continue
+                u_b = U[self._elem_dof_indices[pos]]
+                if getattr(type(elem), "OWN_STATE", False):
+                    elem._linearization = ElementLinearization(
+                        base.id, zero_base=False, capturing=False, u_b=u_b, guard_only=True)
+                elif (getattr(type(elem), "GEOMETRICALLY_NONLINEAR", False)
+                      or _own_linearization(elem) or _needs_point_linearization(elem)):
+                    state = getattr(elem, "state", None)
+                    elem._linearization = view = ElementLinearization(
+                        base.id, zero_base=False,
+                        n_points=0 if state is None else state.num_ip,
+                        u_b=u_b, base_U=base.U, equivalent_load=loads.get(elem.id))
+                    views.append((elem, view))
             K, F_int = self.assemble_non_linear_system(U)
+            for elem, view in views:
+                view.freeze()
+                missing = missing_point_records(elem, view)
+                if missing:
+                    raise RuntimeError(
+                        f"{type(elem).__name__}(id={elem.id}): su evaluación en la base de "
+                        f"{source} no pasó por los puntos {missing}, cuya ley no es elástica "
+                        f"lineal; sin su respuesta en la base, responderían con la ley real "
+                        f"(ADR 0048 punto 5). Cada evaluación del elemento debe dar una "
+                        f"respuesta por punto.")
+            self._reset_trial_states()
+            base.K, base.F_int = K, np.array(F_int, dtype=np.float64)
         except BaseException:
-            self._retire_base("un error al capturar la base")
+            if self._base is base:
+                self._retire_base("un error al capturar la base")
             raise
-        base.K, base.F_int = K, np.array(F_int, dtype=np.float64)
         return base
+
+    def _reset_trial_states(self) -> None:
+        """Estado de prueba ← confirmado en familias y elementos sueltos: tras
+        la captura, el de prueba es ``q_b`` exactamente, no el que dejó la ley
+        con incremento nulo (revisión del plan del paso B, hallazgo 12). Los
+        elementos con estado propio quedan como los dejó su evaluación en la
+        base (como en el paso A): parte de su estado no vive en ``ElementState``."""
+        for fam in self._families:
+            np.copyto(fam.state.S_trial, fam.state.S_committed)
+            np.copyto(fam.state.sig_trial, fam.state.sig_committed)
+        elements = self._elements()
+        for pos in self._loose:
+            elem = elements[pos]
+            if getattr(type(elem), "OWN_STATE", False):
+                continue
+            reset = getattr(getattr(elem, "state", None), "reset_trial", None)
+            if reset is not None:
+                reset()
 
     def commit_output_stresses(self) -> None:
         """Commit de salida del estático lineal (ADR 0048 punto 7): los

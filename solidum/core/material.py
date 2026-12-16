@@ -93,6 +93,17 @@ class BatchMaterialHooks:
         return np.array([float(self.out_of_plane_stress(sigma[i], schema.unpack(S[i])))
                          for i in range(P)])
 
+    def batch_out_of_plane_stress_tangent(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
+        """``∂σ_zz/∂σ`` de ``P`` puntos a la vez, ``(P, n_sigma)``: la versión
+        por arreglos de :meth:`Material.out_of_plane_stress_tangent`, que usa
+        la salida por familias con una base capturada (ADR 0048 punto 4). Por
+        omisión, punto a punto desempaquetando cada fila."""
+        from solidum.math.batch.schema import StateSchema
+        schema = StateSchema(self.STATE_SCHEMA or {})
+        return np.array([np.asarray(self.out_of_plane_stress_tangent(sigma[i], schema.unpack(S[i])),
+                                    dtype=np.float64).reshape(-1)
+                         for i in range(int(sigma.shape[0]))]).reshape(sigma.shape)
+
 
 class Material(BatchMaterialHooks, ABC):
     """Clase base abstracta para todos los materiales de Solidum FEM.
@@ -170,6 +181,21 @@ class Material(BatchMaterialHooks, ABC):
         configuración deformada, ``<nombre>_current`` (ADR 0046 punto 5).
         Obligatoria para cada nombre de ``STATE_ANGLES``, sin valor por omisión
         (lo exige el barrido de materiales): el tipo es física del material.
+
+    OUT_OF_PLANE_AFFINE : ClassVar[bool | None]
+        ``True`` si las fórmulas de la componente fuera del plano que redefine
+        el material (:meth:`out_of_plane_stress`, :meth:`out_of_plane_strain`)
+        son afines en ``σ`` con las variables internas fijas: entonces su valor
+        con el esfuerzo linealizado de un análisis de rigidez fija sobre una
+        etapa no lineal es exactamente su linealización (ADR 0048 punto 4).
+        Si no lo son (p. ej. lineales a trozos por el signo de los esfuerzos
+        principales), el material implementa la tangente,
+        :meth:`out_of_plane_stress_tangent` (y
+        :meth:`out_of_plane_strain_tangent`). Todo material que redefina una
+        de esas fórmulas declara una de las dos cosas (lo exige un barrido,
+        que comprueba además numéricamente la afinidad declarada); sin
+        declaración (``None``), un análisis de rigidez fija sobre una etapa no
+        lineal da error al pedir esa salida.
     """
 
     STRAIN_DIM: ClassVar[int]
@@ -180,6 +206,7 @@ class Material(BatchMaterialHooks, ABC):
     SECANT_UNLOADING: ClassVar[bool] = False
     STATE_ANGLES: ClassVar[tuple[str, ...]] = ()
     STATE_ANGLE_KINDS: ClassVar[dict[str, str]] = {}
+    OUT_OF_PLANE_AFFINE: ClassVar[bool | None] = None
 
     # Densidad física del medio continuo (kg/m³, en las unidades del usuario).
     # Opcional al construir: análisis que no invocan peso propio o matriz de
@@ -377,6 +404,24 @@ class Material(BatchMaterialHooks, ABC):
         constitutiva; ver ``solidum.materials._plane_strain``.
         """
         return 0.0
+
+    def out_of_plane_stress_tangent(self, sigma, state_vars=None) -> np.ndarray:
+        """``∂σ_zz/∂σ`` ``(3,)`` de :meth:`out_of_plane_stress` en ``σ`` con las
+        variables internas fijas: la linealización de la salida fuera del plano
+        en el estado base de un análisis de rigidez fija sobre una etapa no
+        lineal (ADR 0048 punto 4). La implementa el material cuya fórmula no
+        es afín en ``σ`` (:attr:`OUT_OF_PLANE_AFFINE`); donde no es derivable,
+        la de la rama que usa la fórmula en ``σ``."""
+        raise NotImplementedError(
+            f"{type(self).__name__} no implementa out_of_plane_stress_tangent: declare "
+            f"OUT_OF_PLANE_AFFINE = True si su out_of_plane_stress es afín en σ.")
+
+    def out_of_plane_strain_tangent(self, sigma, state_vars=None) -> np.ndarray:
+        """``∂ε_zz/∂σ`` ``(3,)`` de :meth:`out_of_plane_strain`, como
+        :meth:`out_of_plane_stress_tangent`."""
+        raise NotImplementedError(
+            f"{type(self).__name__} no implementa out_of_plane_strain_tangent: declare "
+            f"OUT_OF_PLANE_AFFINE = True si su out_of_plane_strain es afín en σ.")
 
 
 def virgin_response(material, state_vars=None):

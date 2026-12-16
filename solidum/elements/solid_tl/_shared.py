@@ -341,7 +341,9 @@ class TotalLagrangianSolid:
         En 2D la componente ``zz`` sale de ``S_33``, que da el material con su
         fórmula de fuera del plano aplicada a ``S``. Si el estado viene de un
         análisis lineal (linealización en ``u = 0``), ``F = I``: las cuatro
-        medidas son las del padre."""
+        medidas son las del padre. Con una base capturada sobre una etapa no
+        lineal, sólo en ``U = u_b`` (paso C del ADR 0048)."""
+        self.ensure_output_at_base(U_global, "la salida por punto (point_output)")
         S, vars_, linearized = self._stored(trial)
         F, E, _, _ = self._point_kinematics(U_global, linearized)
         S33 = None
@@ -361,7 +363,9 @@ class TotalLagrangianSolid:
         (2D: ``σ_33``), ``pk2_stress``, ``pk2_stress_zz`` y
         ``green_lagrange_strain``. Las posiciones ``points_global`` son las de
         la referencia (el punto material). Con el estado de un análisis lineal,
-        los valores del padre."""
+        los valores del padre. Con una base capturada sobre una etapa no
+        lineal, sólo en ``U = u_b`` (paso C del ADR 0048)."""
+        self.ensure_output_at_base(U_global, "el estado por punto (compute_gauss_state)")
         linearized = self.linearized_kinematics
         F, E, _, _ = self._point_kinematics(U_global, linearized)
         n_g = E.shape[0]

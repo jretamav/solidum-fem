@@ -1397,6 +1397,9 @@ class _ElementProbe:
                 parts_out.append(S[rows, fam.schema.offsets[k]])
         loose_sig, loose_out = [], []
         for el in loose:
+            # Lee el estado guardado: con una base capturada, el de un elemento
+            # de cinemática no lineal sólo vale en la base (ADR 0048, paso C).
+            el.ensure_output_at_base(U, f"la sonda de {self.var}")
             if self.var in STRESS_VARS and converts_own_state(el):
                 # Cauchy o PK2 completos desde el estado guardado (ADR 0046).
                 full = np.asarray(el.point_output(U, trial=trial)[self.var], dtype=float)
