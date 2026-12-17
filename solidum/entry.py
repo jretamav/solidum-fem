@@ -29,7 +29,8 @@ import numpy as np
 from solidum.core.domain import Domain
 from solidum.core.load_vector import LoadVector, as_load_vector
 from solidum.math.assembly import Assembler
-from solidum.math.solvers._shared import fixed_stiffness, reject_perturbation
+from solidum.math.solvers._shared import (fixed_stiffness, reject_perturbation,
+                                           static_perturbation)
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
     HarmonicSolver,
     LinearSolver,
@@ -163,7 +164,7 @@ def run(
 
     if previous is not None:
         reject_perturbation(previous, "run")
-    if previous is not None and isinstance(solver, LinearSolver):
+    if static_perturbation(solver, previous is not None):
         # Perturbación lineal sobre el estado de la etapa (ADR 0031): no lo
         # cambia ni comitea; reacciones y fuerzas internas lineales.
         from solidum.math.solvers.perturbation import linear_perturbation
@@ -596,7 +597,7 @@ def run_response_spectrum(
 
 
 def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
-                     open_branch=None) -> StagedResult:
+                     open_branch=None, record_state=None) -> StagedResult:
     """Etapas del YAML (``stages``): cada una continúa la anterior (ADR 0026
     para las estáticas, ADR 0029 para las en el tiempo). Una etapa estática
     hace crecer sus cargas con λ manteniendo constantes las ya aplicadas, y
@@ -617,26 +618,45 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
     estado, con su carga constante (``None`` en la primera) y la que crece
     con λ; la en el tiempo, con ``None, None`` y ``linearized`` (si es un
     integrador lineal, spec ``Quad4TL`` Q13). Lo usa la historia de la salida
-    (ADR 0036). ``open_branch(nombre, número, (U, t))`` (opcional) abre el
-    escritor de un tramo de perturbación en el tiempo y devuelve ``(callback
-    de paso, escritor)``: la rama escribe en sus propios archivos (Q16 (g),
-    ADR 0048 punto 10).
+    (ADR 0036). ``open_branch(nombre, número, (U, t), **etapa)`` (opcional)
+    abre el escritor de una perturbación con pasos (un tramo de un integrador
+    lineal sobre una etapa no lineal o, con ``static=True``, un
+    ``LinearSolver`` sobre una etapa) y devuelve ``(callback de paso,
+    escritor)``: la rama escribe en sus propios archivos (Q16 (g), ADR 0048
+    punto 10). ``record_state(U)`` (opcional) da a la línea principal la fila
+    de una etapa estática que cambió el estado sin dar ningún paso (un
+    ``LinearSolver`` que no es perturbación), leyendo su estado confirmado
+    (el commit de salida; revisión del plan del paso C, hallazgo 2).
+
+    El ``step_callback`` del usuario recibe sólo los pasos que dan los
+    solvers: las filas que añade la salida (la de una etapa sin pasos, la
+    base y la perturbada de una rama estática, la base de una rama en el
+    tiempo) no lo llaman, así que recibe lo mismo con y sin ``write_output``
+    (revisión del diff del paso C-ii, hallazgo 5).
 
     Empieza con los apoyos del nivel raíz y termina con los de la última
     etapa (los del estado final); que una etapa los admita lo comprobó el
     lector al leer el archivo."""
-    from solidum.math.solvers.linearization import stage_naming
+    from solidum.math.solvers.linearization import _has_mechanical_elements, stage_naming
+    from solidum.math.solvers.perturbation import thermal_perturbation_error
+    plan = parser.stage_plan()
+    if not _has_mechanical_elements(domain):
+        # Antes de calcular ninguna etapa (revisión del diff del paso C-ii,
+        # hallazgo 10): la perturbación estática es del estado mecánico.
+        for stage, p in zip(parser.stages, plan):
+            if p.perturbation and p.kind == "static":
+                raise thermal_perturbation_error(f"stages ({stage['name']!r})")
     names, results = [], []
     names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1), (f))
     by_stage: dict = {}              # resultado de cada etapa, por su índice
     parser.restore_root_boundary_conditions()
     for i, (stage, (cls, kind, perturbation, continues)) in enumerate(
-            zip(parser.stages, parser.stage_plan())):
+            zip(parser.stages, plan)):
         previous = None if continues is None else by_stage[continues]
         with stage_naming(stage['name'], names_by_result):
             by_stage[i] = _run_yaml_stage(parser, domain, assembler, step_callback, on_stage,
                                           open_branch, i, stage, cls, kind, perturbation,
-                                          previous)
+                                          previous, record_state)
         names.append(stage['name'])
         results.append(by_stage[i])
         names_by_result[id(by_stage[i])] = stage['name']
@@ -655,7 +675,7 @@ def _start_of(previous):
 
 
 def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_branch, i, stage,
-                    cls, kind, perturbation, previous):
+                    cls, kind, perturbation, previous, record_state=None):
     """Una etapa de :func:`_run_yaml_stages` que continúa ``previous``;
     devuelve su resultado."""
     where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
@@ -673,14 +693,46 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
     if kind == "static":
         F = (sp.get_external_forces() + sp.get_distributed_loads(assembler)
              + sp.get_thermal_loads())
+        F_const = (None if previous is None
+                   else as_load_vector(previous.F_applied, previous.equivalent_loads))
         if on_stage is not None and not perturbation:
-            F_const = (None if previous is None
-                       else as_load_vector(previous.F_applied, previous.equivalent_loads))
             on_stage(i + 1, F_const, F)
-        # Un LinearSolver sobre una etapa es una perturbación (ADR 0031): no
-        # cambia el estado, y la etapa siguiente continúa la anterior.
-        return run(domain, assembler=assembler, solver=solver, F_applied=F,
-                   step_callback=step_callback, previous=previous)
+        if perturbation and open_branch is not None:
+            # Un LinearSolver sobre una etapa es una perturbación (ADR 0031):
+            # no cambia el estado, y la etapa siguiente continúa la anterior.
+            # Su salida va a los archivos de su rama (paso C-ii del ADR 0048):
+            # la fila de la base (factor 0) y la perturbada (factor 1), con la
+            # carga de la base más la de la perturbación; se cierra con la
+            # base aún instalada.
+            _, branch = open_branch(stage['name'], i + 1, (previous.U, 0.0), static=True,
+                                    F_constant=F_const, F_reference=F)
+            try:
+                r = run(domain, assembler=assembler, solver=solver, F_applied=F,
+                        previous=previous)
+                branch.step(1, r.U, 1.0)
+            except Exception as exc:
+                branch.finish_stopped(exc)
+                raise
+            branch.finish()
+            return r
+        pasos = []
+
+        def contado(step, U, factor):
+            pasos.append(step)
+            if step_callback is not None:
+                step_callback(step, U, factor)
+        r = run(domain, assembler=assembler, solver=solver, F_applied=F,
+                step_callback=step_callback if record_state is None else contado,
+                previous=previous)
+        if record_state is not None and not perturbation and not pasos:
+            # La etapa cambió el estado sin dar ningún paso (un análisis
+            # estático de rigidez fija): su fila en la línea principal, con su
+            # estado confirmado (el commit de salida). Antes la línea
+            # principal no la tenía, o la tomaba del último resultado, la
+            # perturbación. Se decide por lo que hizo la etapa, no por el tipo
+            # de solver (revisión del diff del paso C-ii, hallazgo 5).
+            record_state(r.U)
+        return r
     if kind == "transient":
         if perturbation and open_branch is not None:
             # Integrador lineal sobre una etapa no lineal (Q16 (b), (g)): su
@@ -851,12 +903,19 @@ def _solve_yaml_model(model: YamlModel, step_callback, write_output: bool = Fals
         if writer is not None:
             writer.finish_stopped(exc)
         raise
-    final = getattr(result, "final", result)
-    U = getattr(final, "U", None)
-    if U is not None and np.ndim(U) == 2:
-        U = U[-1]
     if "w" in holder:
-        holder["w"].finish(U)
+        if model.parser.stages is not None:
+            # Con etapas, cada etapa que cambió el estado ya dio sus filas: la
+            # línea principal termina en su último estado, no en el del último
+            # resultado (que puede ser una perturbación; ADR 0048 punto 10,
+            # paso C-ii).
+            holder["w"].finish()
+        else:
+            final = getattr(result, "final", result)
+            U = getattr(final, "U", None)
+            if U is not None and np.ndim(U) == 2:
+                U = U[-1]
+            holder["w"].finish(U)
     return result
 
 
@@ -866,13 +925,12 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     que lo alimenta y el escritor."""
     parser, domain, assembler = model.parser, model.domain, model.assembler
     if parser.stages is not None:
-        on_stage = open_branch = None
+        on_stage = open_branch = record_state = None
         if make_writer is not None:
             user_callback = step_callback
-            if parser.time_branch_stages():
-                # Antes de calcular ninguna etapa: la salida de un integrador
-                # lineal sobre una etapa no lineal que todavía no se puede
-                # escribir (ADR 0048, paso C).
+            if parser.branch_stages():
+                # Antes de calcular ninguna etapa: la salida de una
+                # perturbación que no se puede escribir (ADR 0048, paso C).
                 from solidum.utils.output_writer import branch_output_errors
                 from solidum.utils.yaml_parser import YamlValidationError
                 errors = branch_output_errors(domain, parser.output_config)
@@ -889,17 +947,23 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
                 stage_distributed_loads=bool(parser.stages_with_distributed_loads()))
             on_stage = writer.begin_stage
 
-            def open_branch(name, number, start):
+            def open_branch(name, number, start, **stage_info):
                 # Escritor de la rama (ADR 0048 punto 10) y su callback, que
                 # avisa también al del usuario.
-                child = writer.open_branch(name, number, start)
+                child = writer.open_branch(name, number, start, **stage_info)
 
                 def cb(step, U, factor):
                     child.step(step, U, factor)
                     if user_callback is not None:
                         user_callback(step, U, factor)
                 return cb, child
-        return _run_yaml_stages(parser, domain, assembler, step_callback, on_stage, open_branch)
+
+            def record_state(U):
+                # La fila de una etapa estática de rigidez fija que cambió el
+                # estado sin pasos (revisión del plan del paso C, hallazgo 2).
+                writer.step(1, U, 1.0)
+        return _run_yaml_stages(parser, domain, assembler, step_callback, on_stage, open_branch,
+                                record_state)
     solver = parser.get_solver(assembler)
 
     pipeline_kind = getattr(solver, "PIPELINE_KIND", "static")

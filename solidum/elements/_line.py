@@ -242,14 +242,13 @@ class LineElementMixin:
         (:class:`~solidum.core.element_forces.ElementForces`, las del paso; no
         se reevalúa el elemento) y de las muestras de su carga en globales
         (``None``: sin carga a lo largo del elemento). ``U_global`` sólo da la
-        geometría (los ejes de la cuerda en un corotacional)."""
-        from solidum.core.element_forces import forces_along
+        geometría (los ejes de la cuerda en un corotacional). Por el evaluador
+        único de los diagramas (``forces_along_elements``)."""
+        from solidum.core.element_forces import AlongEntry, forces_along_elements
         if not self.INTERNAL_FORCES_ALONG:
             raise ValueError(f"{type(self).__name__}(id={self.id}): no da fuerzas internas a lo "
                              "largo del elemento.")
-        R, L0, l = self.internal_force_axes(U_global)
-        local = None if samples is None else np.asarray(samples, dtype=np.float64) @ R.T
-        return forces_along(forces, self.LINE_LOAD_POINTS, local, L0, l, xi)
+        return forces_along_elements([AlongEntry(self, forces, samples, U_global)], xi)[0]
 
     def perturbation_forces_along(self, forces, base_forces, U_base, dU, xi,
                                   samples=None, base_samples=None):
@@ -261,13 +260,16 @@ class LineElementMixin:
         ``samples``: la carga total; ``base_forces`` y ``base_samples``: las
         del estado base; ``dU``: el incremento. Estática del tramo con los
         ejes y la longitud del estado base, más
-        :meth:`_perturbation_geometric_terms`."""
-        along = self.internal_forces_along(forces, U_base, xi, samples)
-        terms = self._perturbation_geometric_terms(base_forces, U_base, dU, along.xi, base_samples)
-        if not terms:
-            return along
-        comps = {c: v + terms[c] if c in terms else v for c, v in along.components.items()}
-        return type(along)(kind=along.kind, xi=along.xi, s=along.s, components=comps)
+        :meth:`_perturbation_geometric_terms` (sobre una base capturada: con
+        la virgen no hay giro de ejes y el diagrama es el de
+        :meth:`internal_forces_along` con los ejes de la base). Por el
+        evaluador único de los diagramas (``forces_along_elements``)."""
+        from solidum.core.element_forces import AlongBase, AlongEntry, forces_along_elements
+        if not self.INTERNAL_FORCES_ALONG:
+            raise ValueError(f"{type(self).__name__}(id={self.id}): no da fuerzas internas a lo "
+                             "largo del elemento.")
+        base = AlongBase(base_forces, np.asarray(dU, dtype=np.float64), base_samples)
+        return forces_along_elements([AlongEntry(self, forces, samples, U_base, base)], xi)[0]
 
     def _perturbation_geometric_terms(self, base_forces, U_base, dU, xi, base_samples) -> dict:
         """Términos geométricos de primer orden del diagrama de una

@@ -41,6 +41,15 @@ Con una constante (``constant``), todos los puntos de material comparten el
 mismo registro: la base virgen de las familias por lotes, ``(0, σ₀, D₀)`` del
 material (deformación nula en ``u = 0``; consulta del teórico del 2026-12-14).
 
+**Base virgen** (paso C-ii del ADR 0048): también todo elemento mecánico
+recibe una vista, con ``registry`` = la base, que dice dónde vale su registro
+de esfuerzos (``LinearizationBase.registry_point``): el de prueba, donde se
+evaluó el modelo por última vez; el confirmado, donde lo dejó el último commit
+de salida de un estático lineal (``U_lin``, no ``u = 0``). Los que no tienen
+nada que registrar comparten una vista sin registro, que no cambia su
+respuesta. Fuera de ese punto la salida por punto recalcula el esfuerzo del
+modelo linealizado (``Element._reads_registry``).
+
 **Base capturada** sobre una etapa no lineal (paso B del ADR 0048): todo
 elemento mecánico recibe una vista, también con una ley elástica lineal, para
 que su salida sepa que hay una base (paso C: fuera de ella, el esfuerzo por
@@ -303,12 +312,12 @@ class ElementLinearization:
 
     __slots__ = ("base_id", "zero_base", "capturing", "constant",
                  "material", "section", "interface", "u_b", "base_U",
-                 "equivalent_load", "guard_only", "rows", "rows_n_gp", "rows_dim")
+                 "equivalent_load", "guard_only", "rows", "rows_n_gp", "rows_dim", "registry")
 
     def __init__(self, base_id: int, zero_base: bool, *, capturing: bool = True,
                  constant=None, n_points: int = 0, rows: np.ndarray | None = None,
                  rows_n_gp: int = 0, rows_dim: int | None = None, u_b=None, base_U=None,
-                 equivalent_load=None, guard_only: bool = False):
+                 equivalent_load=None, guard_only: bool = False, registry=None):
         self.base_id = int(base_id)
         self.zero_base = bool(zero_base)
         self.capturing = bool(capturing)
@@ -325,6 +334,10 @@ class ElementLinearization:
         self.equivalent_load = (None if equivalent_load is None
                                 else np.array(equivalent_load, dtype=np.float64, copy=True))
         self.guard_only = bool(guard_only)
+        # Base virgen: la base del análisis (``registry_point(trial)``), que
+        # dice dónde vale el registro de esfuerzos (paso C-ii del ADR 0048).
+        # ``None`` en una vista suelta (pruebas): la salida lee el registro.
+        self.registry = registry
 
     @property
     def captured(self) -> bool:
@@ -500,11 +513,11 @@ def linearized_output_unavailable(elem, what: str, hook: str) -> ValueError:
     ``linearized_point_output``; ADR 0048, paso C): un error, nunca el
     esfuerzo de la base leído como el del instante."""
     return ValueError(
-        f"{type(elem).__name__}(id={elem.id}): {what} fuera del estado base de la etapa no "
-        f"lineal que continúa este análisis de rigidez fija no está disponible: el elemento "
-        f"no da la linealización de sus medidas en esa base ({hook}; ADR 0048, paso C). Los "
-        f"desplazamientos, las reacciones, las fuerzas nodales y la energía sí lo están; en "
-        f"el estado base, también esta salida.")
+        f"{type(elem).__name__}(id={elem.id}): {what} del modelo linealizado de este análisis "
+        f"de rigidez fija no está disponible fuera del estado en que vale su registro: el "
+        f"elemento no da la linealización de sus medidas en la base del análisis ({hook}; ADR "
+        f"0048, paso C). Los desplazamientos, las reacciones, las fuerzas nodales y la energía "
+        f"sí lo están; en el estado base, también esta salida.")
 
 
 def taylor_element_forces(elem, K_b, f_b, U_b, du_e, equivalent_load=None,

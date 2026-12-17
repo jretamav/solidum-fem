@@ -62,7 +62,9 @@ que el análisis usó), sin volver a evaluar el material; la deformación, de
 """
 from __future__ import annotations
 
+import copy
 import csv
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -131,6 +133,26 @@ RESERVED_FILE_WORDS = ("puntos", "final", "cargas", "pre_proceso", "historia", "
                        "text_export")
 
 
+@dataclasses.dataclass(frozen=True)
+class _StaticBranchBase:
+    """Estado base de una rama estática (una perturbación lineal sobre una
+    etapa; ADR 0048 punto 10), tomado de su primera fila: ``U``, los
+    desplazamientos de la base; ``forces``, las fuerzas de extremo de la
+    base; ``samples``, la carga de la base a lo largo de cada elemento;
+    ``rotates_axes``, si la base gira los ejes
+    (``LinearizationBase.rotates_axes``: los términos geométricos del
+    diagrama)."""
+
+    U: np.ndarray
+    forces: dict
+    samples: dict
+    rotates_axes: bool
+    #: El campo que da los ejes y las longitudes de los diagramas
+    #: (``LinearizationBase.axes_field``): el de la base capturada o, con la
+    #: virgen, ``U = 0``, como ``SolveResult.internal_forces_along``.
+    U_axes: np.ndarray
+
+
 def branch_file_name(stage_name: str) -> str:
     """Nombre de archivo de la rama de la etapa ``stage_name`` (ADR 0048
     punto 10): letras, dígitos, ``-`` y ``_``; cualquier otro tramo de
@@ -169,32 +191,32 @@ def branch_name_clash(name: str, others) -> str | None:
                     None)
         if word is not None:
             return (f"el nombre de la etapa da archivos <modelo>_{name}… que chocan con los de "
-                    f"{owner} (<modelo>_{prefix}{word}…). Cambie el nombre de la etapa: un "
-                    f"integrador lineal sobre una etapa no lineal escribe su salida con él.")
+                    f"{owner} (<modelo>_{prefix}{word}…). Cambie el nombre de la etapa: una "
+                    f"perturbación (un análisis lineal sobre una etapa) escribe su salida con él.")
     return None
 
 
 def branch_output_errors(domain, output_config: dict) -> list[str]:
-    """Errores, antes de calcular ninguna etapa, de la salida de un tramo de
-    perturbación en el tiempo (un integrador lineal sobre una etapa no
-    lineal; ADR 0048 puntos 8 y 10) que no puede escribirse: la de los
-    elementos con estado propio (``OWN_STATE``), cuya linealización sobre la
-    etapa no se puede formar y cuya reevaluación fuera de la base es error.
-    Desde el paso C, la salida por punto de los demás (sólidos de
-    Lagrangiano total, barras y cables corrotacionales, sondas y nube de
-    puntos) es la del modelo linealizado en cada instante. ``output_config``
-    se conserva en la firma para las comprobaciones de la salida que lo
-    necesiten."""
+    """Errores, antes de calcular ninguna etapa, de la salida de una
+    perturbación (un integrador lineal sobre una etapa no lineal o un
+    ``LinearSolver`` sobre una etapa; ADR 0048 puntos 8 y 10) que no puede
+    escribirse: la de los elementos con estado propio (``OWN_STATE``), cuya
+    linealización sobre la etapa no se puede formar y cuya reevaluación fuera
+    de la base es error. Desde el paso C, la salida por punto de los demás
+    (sólidos de Lagrangiano total, barras y cables corrotacionales, sondas y
+    nube de puntos) es la del modelo linealizado en cada instante.
+    ``output_config`` se conserva en la firma para las comprobaciones de la
+    salida que lo necesiten."""
     from solidum.core.element import missing_output_linearization
     errors = []
     elements = list(domain.elements.values())
     own = sorted({type(e).__name__ for e in elements if getattr(type(e), "OWN_STATE", False)})
     if own:
         errors.append(
-            f"un integrador lineal sobre una etapa no lineal no puede escribir la salida de los "
-            f"elementos con estado propio ({', '.join(own)}): su linealización sobre esa etapa "
-            f"no se puede formar, y reevaluarlos fuera del estado de la etapa es error (ADR "
-            f"0048).")
+            f"una perturbación (un análisis lineal sobre una etapa) no puede escribir la salida "
+            f"de los elementos con estado propio ({', '.join(own)}): su linealización sobre esa "
+            f"etapa no se puede formar, y reevaluarlos fuera del estado de la etapa es error "
+            f"(ADR 0048).")
     # Validación temprana (revisión del diff del paso C-i, hallazgo 9): un
     # elemento sin la linealización de su salida por punto fallaría al
     # escribir el primer instante de la rama, después de calcularla.
@@ -204,8 +226,8 @@ def branch_output_errors(domain, output_config: dict) -> list[str]:
             faltan.setdefault(type(e).__name__, set()).add(hook)
     for name in sorted(faltan):
         errors.append(
-            f"un integrador lineal sobre una etapa no lineal no puede escribir la salida por "
-            f"punto de {name}: el elemento no da la linealización de sus medidas sobre esa "
+            f"una perturbación (un análisis lineal sobre una etapa) no puede escribir la salida "
+            f"por punto de {name}: el elemento no da la linealización de sus medidas sobre esa "
             f"etapa ({', '.join(sorted(faltan[name]))}; ADR 0048, paso C).")
     return errors
 
@@ -463,13 +485,22 @@ class OutputWriter:
         (decisión del usuario del 2026-11-30, spec ``Quad4TL`` Q13). Con
         etapas, lo da :meth:`begin_stage` para cada una.
     branch : str, optional
-        Nombre de la etapa de un tramo de perturbación en el tiempo (un
-        integrador lineal sobre una etapa no lineal; ADR 0048 punto 10): el
-        escritor hijo de esa rama, que crea :meth:`open_branch`. Todos sus
-        archivos llevan el prefijo ``<modelo>_<etapa>`` (historia
-        ``<modelo>_<etapa>_historia.csv``, o ``<file>`` con el sufijo
-        ``_<etapa>``; VTK, ``.pvd``, final y nube de puntos), sin pre-proceso,
-        archivo de cargas ni figuras, que son de la línea principal.
+        Nombre de la etapa de una perturbación (ADR 0048 punto 10): un
+        integrador lineal sobre una etapa no lineal o un ``LinearSolver`` sobre
+        una etapa. Es el escritor hijo de esa rama, que crea
+        :meth:`open_branch`. Todos sus archivos llevan el prefijo
+        ``<modelo>_<etapa>`` (historia ``<modelo>_<etapa>_historia.csv``, o
+        ``<file>`` con el sufijo ``_<etapa>``; VTK, ``.pvd``, final, nube de
+        puntos y diagramas), sin pre-proceso, archivo de cargas ni figuras,
+        que son de la línea principal.
+    parent : OutputWriter, optional
+        El escritor de la línea principal de una rama: el hijo toma su
+        configuración ya resuelta (las columnas de la historia, con sus sondas
+        y zonas) y su estado en marcha (acumuladores de las energías, también
+        los de cada zona, y los veredictos de las comprobaciones de las
+        energías), sin repetir comprobaciones ni ensamblar en ``U = 0``: con
+        una base instalada esas comprobaciones darían un resultado falso
+        (revisión del plan del paso C, hallazgo 3; teórico, hallazgos 4 y 5).
     """
 
     #: Nombre de archivo de la rama (``None`` en la línea principal).
@@ -478,7 +509,8 @@ class OutputWriter:
     def __init__(self, domain, assembler, output_config: dict, yaml_path, F_ext, *,
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
                  stage_distributed_loads: bool = False, distributed_loads: bool = False,
-                 linearized: bool = False, branch: str | None = None):
+                 linearized: bool = False, branch: str | None = None,
+                 parent: "OutputWriter | None" = None):
         self.domain, self.assembler = domain, assembler
         cfg = output_config or {}
         self._cfg, self._yaml_path = cfg, yaml_path
@@ -530,6 +562,17 @@ class OutputWriter:
         # Elementos que entregan su energía almacenada; None mientras ninguna
         # columna pida 'elastic' o 'dissipated' (ADR 0043 §5).
         self._stored_elements = None
+        # Rama: ``(W, E)`` de su primera fila (la base). Desde ahí la energía
+        # almacenada es la del modelo linealizado, ``E = E_b + (W − W_b)``, y
+        # la disipada queda en la de la base (Q16 (g2), decisión del usuario
+        # del 2026-12-16; teórico, revisión del plan del paso C, hallazgo 3).
+        self._branch_energy = None
+        # Rama estática: su estado base (``_StaticBranchBase``), de su primera
+        # fila; lo leen los diagramas.
+        self._static_branch = None
+        self._static_branch_pending = False
+        # Rama de una perturbación estática (``open_branch(static=True)``).
+        self._branch_static = False
         # Magnitudes de elemento del estado de prueba: en el análisis lineal
         # (``finish`` sin pasos) y en los integradores lineales en el tiempo,
         # cuyo estado de prueba deja en U la evaluación linealizada de cada
@@ -584,14 +627,28 @@ class OutputWriter:
         self.pvd: list = []
         self.text_data: list = []
         self._at_pending = sorted(float(v) for v in self.freq["at"]) if isinstance(self.freq, dict) and "at" in self.freq else []
-        self.columns = self._resolve_columns(cfg.get("history"), static)
+        if parent is None:
+            self.columns = self._resolve_columns(cfg.get("history"), static)
+        else:
+            self._adopt_parent(parent)
         self.history_path = None
+        # El encabezado de la historia de una rama se escribe con su primera
+        # fila: una rama que se detiene antes no deja un archivo vacío
+        # (revisión del diff del paso C-ii, hallazgo 10).
+        self._history_header_pending = False
         if self.columns:
             self.history_path = self.base_dir / (self.history_file
                                                  or f"{self.base_name}_historia.csv")
-            with open(self.history_path, "w", newline="", encoding="utf-8") as f:
-                csv.writer(f).writerow(["step", *(["stage"] if self.staged else []), "factor",
-                                        *[c["name"] for c in self.columns]])
+            if self.branch:
+                self._history_header_pending = True
+            else:
+                self._write_history_header()
+
+    def _write_history_header(self) -> None:
+        with open(self.history_path, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(["step", *(["stage"] if self.staged else []), "factor",
+                                    *[c["name"] for c in self.columns]])
+        self._history_header_pending = False
 
     def begin_stage(self, number: int, F_constant=None, F_reference=None, *,
                     linearized: bool = False) -> None:
@@ -621,27 +678,69 @@ class OutputWriter:
         # Una etapa estática recibe su carga de referencia; una en el tiempo, no.
         self._stage_static = F_reference is not None
 
-    def open_branch(self, stage_name: str, number: int, start) -> "OutputWriter":
-        """Escritor hijo del tramo de perturbación en el tiempo de la etapa
-        ``number`` (``stage_name``): un integrador lineal sobre una etapa no
-        lineal, que no cambia el estado (Q16 (b) y (g), ADR 0048 punto 10;
-        revisión del plan del paso B, hallazgo 4). La misma configuración que
-        éste, con sus archivos propios (ver ``branch`` en la clase). Su
-        primera fila es el estado base ``start = (U, t)``, que se escribe con
-        el primer paso convergido, cuando la base ya está instalada. Los
-        acumuladores de este escritor (la línea principal) no ven la rama: la
-        etapa siguiente continúa la base. Lo cierra quien lo abre (``finish``
-        al terminar el tramo, con la base aún instalada, o ``finish_stopped``
-        si se detiene)."""
+    def open_branch(self, stage_name: str, number: int, start, *, static: bool = False,
+                    F_constant=None, F_reference=None) -> "OutputWriter":
+        """Escritor hijo de la perturbación de la etapa ``number``
+        (``stage_name``), que no cambia el estado (Q16 (b) y (g), ADR 0048
+        punto 10; revisión del plan del paso B, hallazgo 4): un tramo de un
+        integrador lineal sobre una etapa no lineal o, con ``static``, un
+        ``LinearSolver`` sobre una etapa (la perturbación estática, ADR 0031).
+        Nace del estado de éste (``parent`` en la clase), con sus archivos
+        propios (``branch``). Su primera fila es el estado base ``start = (U,
+        t)``, que se escribe con el primer resultado, cuando la base ya está
+        instalada; en la estática, con factor 0, y la perturbada con factor 1:
+        la carga aplicada es ``F_constant + λ·F_reference`` (la de la etapa
+        base más la de la perturbación, con sus cargas equivalentes), así que
+        las reacciones y las fuerzas internas de los elementos 1D son las del
+        resultado de la perturbación. Los diagramas de una rama estática se
+        escriben sólo en su instante final (``at`` con factores de la línea
+        principal no tiene sentido en la perturbación; revisión del plan del
+        paso C, hallazgo 10), y los VTK por instante, con ``all_steps`` o
+        ``every``. Los acumuladores de este escritor (la línea principal) no
+        ven la rama: la etapa siguiente continúa la base. Lo cierra quien lo
+        abre (``finish`` al terminar, con la base aún instalada, o
+        ``finish_stopped`` si se detiene)."""
         child = OutputWriter(self.domain, self.assembler, self._cfg, self._yaml_path, None,
                              static=self.static, staged=self.staged,
                              stage_prescribed=self._stage_prescribed,
                              stage_distributed_loads=self._stage_distributed_loads,
-                             branch=stage_name)
-        child.begin_stage(number, None, None, linearized=True)
+                             branch=stage_name, parent=self)
+        child._branch_static = bool(static)
+        if static:
+            child.begin_stage(number, F_constant, F_reference, linearized=True)
+            child._static_branch_pending = True
+            child._at_pending = []
+            child.diagram_at = ["final"] if self.diagram_at else []
+            child._diagram_pending = []
+        else:
+            child.begin_stage(number, None, None, linearized=True)
         U0, t0 = start
         child._pending_start = (np.array(U0, dtype=float, copy=True), float(t0))
         return child
+
+    def _adopt_parent(self, parent: "OutputWriter") -> None:
+        """Configuración ya resuelta y estado en marcha de ``parent`` en este
+        escritor hijo (ver ``parent`` en la clase): las columnas de la
+        historia, con copias propias de sus sondas (que leen este escritor) y
+        de sus zonas (con sus acumuladores); el trabajo acumulado y el último
+        estado del trapecio; los elementos que entregan su energía y los
+        veredictos de las comprobaciones de las energías, que no se repiten."""
+        columns = []
+        for c in parent.columns:
+            c = dict(c)
+            if c["kind"] == "element":
+                c["probe"] = c["probe"].branch_copy(self)
+            elif c["kind"] == "zone_energy":
+                c["zone"] = c["zone"].branch_copy()
+            columns.append(c)
+        self.columns = columns
+        self._W = parent._W
+        self._U_prev = None if parent._U_prev is None else np.array(parent._U_prev, copy=True)
+        self._F_prev = None if parent._F_prev is None else np.array(parent._F_prev, copy=True)
+        self._stored_elements = parent._stored_elements
+        for name in ("_K0_scale", "_f0_elements"):
+            if hasattr(parent, name):
+                setattr(self, name, getattr(parent, name))
 
     def element_line_samples(self, element_id: int, factor: float):
         """Muestras de la carga a lo largo del elemento en el paso (ADR 0044
@@ -679,62 +778,67 @@ class OutputWriter:
             self._forces_now = out
         return self._forces_now
 
+    def _along_entry(self, el, forces, U, factor):
+        """Entrada del evaluador único de los diagramas
+        (``forces_along_elements``) para el elemento ``el`` en el instante:
+        sus fuerzas de extremo y su carga del paso. En la línea principal,
+        con los ejes de ``U``. En una rama estática (una perturbación sobre
+        una etapa; ADR 0048 punto 10), con los ejes y la longitud de la base y,
+        si la base gira los ejes (``LinearizationBase.rotates_axes``), con los
+        términos geométricos sobre las fuerzas de extremo y la carga de la
+        base (las de su primera fila): los mismos valores que
+        ``SolveResult.internal_forces_along`` de la perturbación."""
+        from solidum.core.element_forces import AlongBase, AlongEntry
+        samples = self.line_samples_checked(el.id, factor)
+        branch = self._static_branch
+        if branch is None:
+            return AlongEntry(el, forces, samples, U)
+        base = None
+        if branch.rotates_axes:
+            base = AlongBase(branch.forces[el.id], np.asarray(U, dtype=float) - branch.U,
+                             branch.samples.get(el.id))
+        return AlongEntry(el, forces, samples, branch.U_axes, base)
+
+    def forces_along(self, el, forces, U, factor, xi):
+        """Fuerzas internas del elemento ``el`` a lo largo de él en ``xi``, en
+        el instante (las de la sonda con ``at``): por el evaluador único de
+        los diagramas, como el archivo de diagramas."""
+        from solidum.core.element_forces import forces_along_elements
+        return forces_along_elements([self._along_entry(el, forces, U, factor)], xi)[0]
+
     def _write_diagrams(self, name: str, U, factor) -> None:
         """Archivo de diagramas del instante (ADR 0044 §5): una fila por
         estación de cada elemento con fuerzas internas a lo largo de él
         (``n`` uniformes más los ceros de cada cortante, donde su flector es
         extremo), con ``element, s, xi, x, y, z`` (posición sobre la geometría
-        de referencia) y las componentes, vacías donde no aplican."""
-        from solidum.core.element_forces import (ALONG_LOAD_AXES, forces_along_batch,
-                                                 load_polynomials, shear_zeros)
+        de referencia) y las componentes, vacías donde no aplican. Por el
+        evaluador único de los diagramas (``forces_along_elements``; revisión
+        del plan del paso C del ADR 0048, hallazgos 4 y 10), con los elementos
+        en grupos de la misma familia y la misma carga representada."""
+        from solidum.core.element_forces import forces_along_elements
         forces = self.step_forces(U, factor)
-        groups: dict = {}
+        entries, rank = [], {}
         for el in self._force_elements:
             if not getattr(el, "INTERNAL_FORCES_ALONG", False) or el.id not in forces:
                 continue
-            ef = forces[el.id]
-            R, L0, l = el.internal_force_axes(U)
-            k = ALONG_LOAD_AXES[ef.kind]
-            pts = tuple(el.LINE_LOAD_POINTS)
-            samples = self.line_samples_checked(el.id, factor)
-            local = (np.zeros((len(pts), k)) if samples is None
-                     else (np.asarray(samples, dtype=float) @ R.T)[:, :k])
-            groups.setdefault((ef.kind, pts), []).append((el, ef, local, L0, l))
+            entries.append(self._along_entry(el, forces[el.id], U, factor))
+            rank.setdefault((forces[el.id].kind, tuple(el.LINE_LOAD_POINTS)), len(rank))
         xi_u = np.linspace(0.0, 1.0, self.diagram_stations)
+        alongs = forces_along_elements(entries, xi_u, shear_zero_stations=True)
+        order = sorted(range(len(entries)), key=lambda n: rank[(
+            entries[n].forces.kind, tuple(entries[n].element.LINE_LOAD_POINTS))])
         present = [c for c in _DIAGRAM_COMPONENTS
-                   if any(c in it[1].components for items in groups.values() for it in items)]
+                   if any(c in e.forces.components for e in entries)]
         rows = []
-        for (kind, pts), items in groups.items():
-            coeffs = load_polynomials(pts, np.stack([it[2] for it in items]))
-            ends = {c: np.array([it[1].components[c][0] for it in items])
-                    for c in items[0][1].components}
-            L0 = np.array([it[3] for it in items])
-            l = np.array([it[4] for it in items])
-            uniform = forces_along_batch(kind, ends, coeffs, L0, l, xi_u)
-            for e, (el, _, _, _, _) in enumerate(items):
-                zeros = shear_zeros(kind, {c: v[e] for c, v in ends.items()}, coeffs[e], L0[e])
-                extra = np.unique(np.concatenate([np.empty(0), *zeros.values()]))
-                # Un cero que cae en una estación uniforme ya está: sin fila
-                # repetida. Más cerca que 1e-7 en ξ, la estación da el extremo
-                # a la precisión impresa (error de orden 1e-14) y dos filas casi
-                # iguales harían indistinguible el extremo en la figura.
-                extra = extra[np.min(np.abs(extra[:, None] - xi_u[None, :]), axis=1) > 1e-7]
-                xi_e, vals = xi_u, {c: v[e] for c, v in uniform.items()}
-                if extra.size:
-                    more = forces_along_batch(kind, {c: v[e:e + 1] for c, v in ends.items()},
-                                              coeffs[e:e + 1], L0[e:e + 1], l[e:e + 1], extra)
-                    xi_e = np.concatenate([xi_u, extra])
-                    vals = {c: np.concatenate([vals[c], more[c][0]]) for c in vals}
-                    order = np.argsort(xi_e, kind="stable")
-                    xi_e = xi_e[order]
-                    vals = {c: v[order] for c, v in vals.items()}
-                X = np.array([pad3(nd.coordinates) for nd in el.nodes[:2]])
-                for m, x in enumerate(xi_e):
-                    p = X[0] + x * (X[1] - X[0])
-                    rows.append([el.id, f"{l[e] * x:.10g}", f"{x:.10g}",
-                                 *(f"{v:.10g}" for v in p),
-                                 *(f"{vals[c][m] + 0.0:.10g}" if c in vals else ""
-                                   for c in present)])  # + 0.0: sin «-0»
+        for n in order:
+            el, along = entries[n].element, alongs[n]
+            X = np.array([pad3(nd.coordinates) for nd in el.nodes[:2]])
+            for m, x in enumerate(along.xi):
+                p = X[0] + x * (X[1] - X[0])
+                rows.append([el.id, f"{along.s[m]:.10g}", f"{x:.10g}",
+                             *(f"{v:.10g}" for v in p),
+                             *(f"{along.components[c][m] + 0.0:.10g}" if c in along.components
+                               else "" for c in present)])  # + 0.0: sin «-0»
         path = self.base_dir / name
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -1052,6 +1156,20 @@ class OutputWriter:
         factor = float(factor)
         self.last = (n, np.array(U, copy=True), factor)
         self._forces_now = None            # las del instante se calculan una vez
+        if self._static_branch_pending:
+            # Primera fila de una rama estática: su estado base, el que leen
+            # los diagramas de la perturbación (ejes, fuerzas de extremo y
+            # carga de la base).
+            self._static_branch_pending = False
+            base = self.assembler.linearization_base
+            U_b = np.array(U, dtype=float, copy=True)
+            self._static_branch = _StaticBranchBase(
+                U=U_b,
+                forces=dict(self.step_forces(U, factor)) if self._force_elements else {},
+                samples={el.id: self.element_line_samples(el.id, factor)
+                         for el in self._force_elements},
+                rotates_axes=base is not None and base.rotates_axes,
+                U_axes=U_b if base is None else base.axes_field(U_b))
         want_vtk = self._want_vtk(n, factor)
         F_lin = None
         if want_vtk or self.export_text or any(c["kind"] != "displacement" for c in self.columns):
@@ -1106,6 +1224,8 @@ class OutputWriter:
                     val = c["reduce"](c["probe"].values(U, factor, self._read_trial))
                 # Celda vacía: «no aplica» (las figuras la leen como NaN, un hueco).
                 row.append("" if val is None else f"{c['scale'] * float(val):.10g}")
+            if self._history_header_pending:
+                self._write_history_header()
             with open(self.history_path, "a", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow(row)
         if self.export_text:
@@ -1132,11 +1252,25 @@ class OutputWriter:
         self._U_prev, self._F_prev = U.copy(), np.array(F_int, dtype=float)
         E = None
         if self._stored_elements is not None:
-            # E = Σ_e E_e: ½·u_e·f_e salvo en los elementos que entregan su
-            # energía almacenada (interfaces; ADR 0043 §5).
-            E = 0.5 * float(U @ F_int)
-            if self._stored_elements:
-                E += _stored_energy_correction(self._stored_elements, U, self._read_trial)
+            if self.branch and self._branch_energy is not None:
+                # Rama (una perturbación): la energía almacenada del modelo
+                # linealizado, E_b + f_b·Δu + ½·Δuᵀ·K_b·Δu en cada elemento,
+                # que suma E_b + (W − W_b): el trapecio con F_int lineal es
+                # exacto. La disipada queda en la de la base (Q16 (g2);
+                # teórico, revisión del plan del paso C, hallazgo 3: ½·u·f
+                # dejaba una disipada que variaba un 8.4 % de ΔW con daño de
+                # tracción y compresión en Quad4, *medido*).
+                W_b, E_b = self._branch_energy
+                E = E_b + (self._W - W_b)
+            else:
+                # E = Σ_e E_e: ½·u_e·f_e salvo en los elementos que entregan su
+                # energía almacenada (interfaces; ADR 0043 §5).
+                E = 0.5 * float(U @ F_int)
+                if self._stored_elements:
+                    E += _stored_energy_correction(self._stored_elements, U, self._read_trial)
+                if self.branch:
+                    # La primera fila de la rama es su estado base.
+                    self._branch_energy = (self._W, E)
         return {"external_work": self._W, "elastic": E,
                 "dissipated": None if E is None else self._W - E}
 
@@ -1148,19 +1282,21 @@ class OutputWriter:
         fallo aquí se registra y no tapa el error que detuvo el análisis."""
         if self.last is None:
             if self.branch:
-                # La rama escribe su primera fila (la base) con el primer paso.
-                _log.warning(f"La rama de la etapa {self.stage} se detuvo antes de su primer paso "
-                             f"convergido: no hay resultados de la rama que escribir.")
+                # La rama escribe su primera fila (la base) con su primer resultado.
+                _log.warning(f"La perturbación de la etapa {self.stage} se detuvo antes de su "
+                             f"primer resultado: no hay resultados de la rama que escribir.")
             else:
                 _log.warning("El análisis se detuvo antes del primer paso convergido: no hay "
                              "resultados que escribir (salvo el pre-proceso).")
             return
         n, _, factor = self.last
+        # n cuenta la primera fila de una rama (el estado base).
+        where = (f"factor {factor:.6g}" if getattr(self, "_branch_static", False)
+                 else f"paso {n - 1} del integrador, t = {factor:.6g}")
         if self.branch:
-            # n cuenta la primera fila (el estado base): el integrador dio n − 1 pasos.
-            _log.warning(f"La rama de la etapa {self.stage} se detuvo ({type(exc).__name__}); se "
-                         f"escriben sus resultados hasta su último paso convergido: paso "
-                         f"{n - 1} del integrador, t = {factor:.6g}.")
+            _log.warning(f"La perturbación de la etapa {self.stage} se detuvo "
+                         f"({type(exc).__name__}); se escriben sus resultados hasta el último "
+                         f"que se calculó: {where}.")
         else:
             _log.warning(f"El análisis se detuvo ({type(exc).__name__}); se escriben los "
                          f"resultados del último paso convergido: paso {n}, factor {factor:.6g}.")
@@ -1170,9 +1306,9 @@ class OutputWriter:
             _log.error(f"No se pudieron cerrar los resultados del análisis detenido: {err}")
             return
         if self.branch:
-            note = (f"Resultados de la rama de la etapa {self.stage} escritos hasta su último paso "
-                    f"convergido (paso {n - 1} del integrador, t = {factor:.6g}): historia y VTK "
-                    f"en {self.base_dir} ({self.base_name}*).")
+            note = (f"Resultados de la perturbación de la etapa {self.stage} escritos hasta el "
+                    f"último que se calculó ({where}): historia y VTK en {self.base_dir} "
+                    f"({self.base_name}*).")
         else:
             note = (f"Resultados escritos hasta el último paso convergido (paso {n}, factor "
                     f"{factor:.6g}): historia, VTK final y figuras en {self.base_dir}.")
@@ -1447,6 +1583,17 @@ class _ElementProbe:
                 raise ValueError(f"{ctx}: component {self.component!r} no existe con "
                                  f"{self.n_sigma} componentes; se admiten {sorted(allowed)}.")
 
+    def branch_copy(self, writer) -> "_ElementProbe":
+        """La sonda del escritor hijo ``writer`` de una rama (ADR 0048 punto
+        10): la misma selección ya resuelta, sin repetir sus comprobaciones,
+        leyendo el hijo (sus cargas y sus fuerzas del instante). No guarda
+        estado en marcha; si un día lo guarda (una caché), se copia aquí, no
+        se comparte con la línea principal (revisión del diff del paso C-ii,
+        hallazgo 3)."""
+        other = copy.copy(self)
+        other.writer = writer
+        return other
+
     # -- selección ---------------------------------------------------------
     def _select(self, sel):
         return select_elements(self.writer.domain, sel, self.ctx)
@@ -1510,8 +1657,7 @@ class _ElementProbe:
                 if self.at is None:
                     out.append(float(ef.components[self.var][self.end]))
                 else:
-                    along = el.internal_forces_along(
-                        ef, U, self.at, self.writer.line_samples_checked(el.id, factor))
+                    along = self.writer.forces_along(el, ef, U, factor, self.at)
                     out.append(float(along.components[self.var][0]))
             return np.array(out)
         if self.var in STRAIN_VARS:
@@ -1685,6 +1831,24 @@ class _ZoneEnergy:
                 raise ValueError(f"{ctx}: la zona tiene esfuerzos iniciales: sus energías no se "
                                  f"pueden obtener de ½·u·f_int.")
         self.W = 0.0
+        # Copia de una rama (:meth:`branch_copy`): ``(W, E)`` de su primera
+        # fila, la base; ``None`` hasta escribirla. ``False`` en la línea
+        # principal.
+        self._branch_energy = False
+
+    def branch_copy(self) -> "_ZoneEnergy":
+        """La zona de un escritor hijo (una perturbación; ADR 0048 punto 10):
+        con el trabajo acumulado y el último estado del trapecio de ésta, sin
+        repetir sus comprobaciones (con la etapa base, sus esfuerzos no son
+        nulos: revisión del plan del paso C, hallazgo 3; teórico, hallazgo 4).
+        Su energía almacenada es la del modelo linealizado, como la del modelo
+        completo de la rama (``E = E_b + (W − W_b)``)."""
+        other = copy.copy(self)
+        other.groups = [copy.copy(g) for g in self.groups]
+        for g in other.groups:
+            g.f_prev, g.u_prev = np.array(g.f_prev, copy=True), np.array(g.u_prev, copy=True)
+        other._branch_energy = None
+        return other
 
     def value(self, U: np.ndarray, trial: bool) -> float:
         E = 0.0
@@ -1700,6 +1864,11 @@ class _ZoneEnergy:
             else:
                 E += 0.5 * float(np.sum(u * f))
             g.f_prev, g.u_prev = f, u
+        if self._branch_energy is None:
+            self._branch_energy = (self.W, E)          # la primera fila: la base
+        elif self._branch_energy is not False:
+            W_b, E_b = self._branch_energy
+            E = E_b + (self.W - W_b)
         return {"external_work": self.W, "elastic": E, "dissipated": self.W - E}[self.which]
 
 

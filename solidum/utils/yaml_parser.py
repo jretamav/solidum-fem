@@ -368,8 +368,9 @@ class YamlParser:
         """Por etapa, ``(clase del solver, PIPELINE_KIND, perturbación,
         continúa)``, sin construir el solver (ADR 0048 punto 8).
 
-        - **Perturbación**: un ``LinearSolver`` estático después de una etapa
-          que cambió el estado (ADR 0031), o un integrador lineal en el tiempo
+        - **Perturbación**: un análisis estático de rigidez fija (hoy,
+          ``LinearSolver``; la regla única ``static_perturbation``) después de
+          una etapa que cambió el estado (ADR 0031), o un integrador lineal en el tiempo
           sobre una etapa no lineal o que continúa un tramo de ésos (Q16 (b):
           una perturbación en el tiempo). No cambian el estado; las modal,
           armónica y espectral tampoco.
@@ -384,7 +385,7 @@ class YamlParser:
 
         Estados: virgen, base de rigidez fija (un estático lineal o un
         integrador lineal que no es perturbación) y no lineal."""
-        from solidum.math.solvers import LinearSolver
+        from solidum.math.solvers._shared import static_perturbation
         from solidum.math.solvers.model_checks import solver_fixed_stiffness
         plan = []
         has_state = False       # alguna etapa cambió el estado
@@ -396,7 +397,7 @@ class YamlParser:
             kind = getattr(cls, 'PIPELINE_KIND', 'static')
             fixed = solver_fixed_stiffness(cls, st['solver'])
             if kind == 'static':
-                perturbation = has_state and issubclass(cls, LinearSolver)
+                perturbation = static_perturbation(cls, has_state, st['solver'])
                 continues = base
             elif kind == 'transient' and fixed and branch is not None:
                 perturbation, continues = True, branch
@@ -415,38 +416,46 @@ class YamlParser:
 
     def time_branch_stages(self) -> list:
         """Índices de las etapas que son un tramo de perturbación en el tiempo
-        (un integrador lineal sobre una etapa no lineal, ADR 0048 punto 8):
-        cada una escribe su salida en archivos propios (punto 10)."""
+        (un integrador lineal sobre una etapa no lineal, ADR 0048 punto 8)."""
         return [i for i, p in enumerate(self.stage_plan())
                 if p.kind == 'transient' and p.perturbation]
 
+    def branch_stages(self) -> list:
+        """Índices de las etapas que escriben su salida en archivos propios
+        (ADR 0048 punto 10): las perturbaciones con pasos, un tramo de un
+        integrador lineal sobre una etapa no lineal o un ``LinearSolver`` sobre
+        una etapa (la perturbación estática, ADR 0031; paso C-ii). Las
+        perturbaciones modal, armónica y espectral no escriben salida por
+        pasos."""
+        return [i for i, p in enumerate(self.stage_plan())
+                if p.perturbation and p.kind in ('static', 'transient')]
+
     def _stage_branch_name_errors(self) -> list:
-        """Errores de los nombres de las etapas que son un tramo de
-        perturbación en el tiempo (ADR 0048 puntos 8 y 10), al leer: su salida
-        va a archivos con el prefijo ``<modelo>_<etapa>``, así que el nombre
-        de la etapa, saneado (:func:`branch_file_name`), no puede faltar,
-        repetirse entre ellas (sin distinguir mayúsculas, como el sistema de
-        archivos) ni chocar con los archivos de la línea principal o de otra
-        rama."""
+        """Errores de los nombres de las etapas que escriben su salida en
+        archivos propios (:meth:`branch_stages`; ADR 0048 puntos 8 y 10), al
+        leer: su salida va a archivos con el prefijo ``<modelo>_<etapa>``, así
+        que el nombre de la etapa, saneado (:func:`branch_file_name`), no
+        puede faltar, repetirse entre ellas (sin distinguir mayúsculas, como
+        el sistema de archivos) ni chocar con los archivos de la línea
+        principal o de otra rama."""
         from solidum.utils.output_writer import (
             branch_file_name, branch_name_clash, branch_name_key,
         )
         errors, seen = [], {}           # clave → (nombre de archivo, nombre de la etapa)
-        for i in self.time_branch_stages():
+        for i in self.branch_stages():
             stage = self.stages[i]
             where = f"stages[{i}] ({stage['name']!r})"
             name = branch_file_name(stage['name'])
             if not name:
-                errors.append(f"{where}: un integrador lineal sobre una etapa no lineal escribe "
-                              f"su salida en archivos <modelo>_<etapa>; el nombre de la etapa "
-                              f"no tiene letras ni dígitos.")
+                errors.append(f"{where}: una perturbación (un análisis lineal sobre una etapa) "
+                              f"escribe su salida en archivos <modelo>_<etapa>; el nombre de la "
+                              f"etapa no tiene letras ni dígitos.")
                 continue
             key = branch_name_key(name)
             if key in seen:
                 errors.append(f"{where}: su salida usaría los mismos archivos que la etapa "
                               f"{seen[key][1]!r} (<modelo>_{name}, sin distinguir mayúsculas); "
-                              f"cada integrador lineal sobre una etapa no lineal necesita un "
-                              f"nombre propio.")
+                              f"cada perturbación necesita un nombre propio.")
                 continue
             seen[key] = (name, stage['name'])
         names = [n for n, _ in seen.values()]

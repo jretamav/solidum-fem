@@ -196,6 +196,9 @@ class Family:
         # (sin copia), o ``None``: el acceso al esfuerzo de salida decide con
         # él qué elementos están fuera de la base (paso C del ADR 0048).
         self._base_U = None
+        # Base virgen instalada (``registry_point(trial)``: dónde vale el
+        # registro de esfuerzos), o ``None`` (paso C-ii del ADR 0048).
+        self._registry = None
 
     # ------------------------------------------------------------------
     # Linealización de un análisis de rigidez fija (ADR 0048 punto 5)
@@ -206,12 +209,29 @@ class Family:
         """La familia evalúa la linealización de su material en vez de la ley."""
         return self._real_law is not None
 
+    def _require_small_strain_linearization(self, where: str) -> None:
+        """Las linealizaciones de una familia (la ley afín en la base virgen y
+        las filas de una base capturada) y su salida fuera del registro (la
+        reevaluación de :meth:`gauss_state`) son las de la cinemática de
+        pequeñas deformaciones: una familia de otra formulación (ADR 0046,
+        paso 2) o de cinemática no lineal necesitaría su propia linealización
+        (en ``u = 0`` y, con base capturada, el desarrollo de Taylor con ``u_b``
+        por elemento) y es error (revisión del diff de B-i, hallazgo 6; de
+        C-ii, hallazgo 9)."""
+        if (getattr(self.element_class, "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN
+                or getattr(self.element_class, "GEOMETRICALLY_NONLINEAR", False)):
+            raise NotImplementedError(
+                f"Linealización {where} de una familia de {self.element_class.__name__}: "
+                f"sólo está la de pequeñas deformaciones; la de cinemática no lineal por "
+                f"lotes llega con el paso 2 del ADR 0046.")
+
     def install_linearization(self, sigma0, D0, view) -> None:
         """Sustituye la ley del material por su linealización en la base
         virgen, ``σ = σ₀ + D₀·ε`` (deformación nula en ``u = 0``), con las
         variables de prueba iguales a las confirmadas; ``view`` es la vista
         que reciben sus elementos (``elem.compute_gauss_state`` ve la misma
         linealización que la familia)."""
+        self._require_small_strain_linearization("en la base virgen")
         from solidum.materials._batch import affine_material_kernel
         if self._real_law is None:
             self._real_law = (self.mat_fn, self.mat_params, self.C)
@@ -249,6 +269,23 @@ class Family:
         self._report_material_flags(flags)
         return rows
 
+    def install_virgin_output(self, base, view=None) -> None:
+        """Registra la base virgen ``base`` en la familia (paso C-ii del ADR
+        0048): el acceso :meth:`output_point_stresses` recalcula en ``U`` el
+        esfuerzo de los elementos donde el registro no vale
+        (``base.registry_point``; tras el commit de salida de un estático
+        lineal, el confirmado vale en ``U_lin``, no en ``u = 0``). ``view``,
+        la vista de sus elementos si la familia ya linealizó su ley
+        (:meth:`install_linearization`); sin ella (ley elástica lineal), una
+        vista virgen sin registro, que no cambia su respuesta."""
+        from solidum.core.linearization import ElementLinearization
+        self._require_small_strain_linearization("en la base virgen")
+        self._registry = base
+        if view is None:
+            view = ElementLinearization(base.id, zero_base=True, capturing=False, registry=base)
+            for elem in self.elements:
+                elem._linearization = view
+
     def install_output_base(self, base_id: int, base_U: np.ndarray) -> None:
         """Registra una base capturada en ``base_U`` en una familia cuya ley
         no se sustituye (material elástico lineal: su ley ya es su
@@ -277,16 +314,7 @@ class Family:
         (paso C)."""
         from solidum.core.linearization import ElementLinearization
         from solidum.materials._batch import point_affine_material_kernel
-        # Las filas valen para la cinemática de pequeñas deformaciones: una
-        # familia de otra formulación (ADR 0046, paso 2) o de cinemática no
-        # lineal necesitaría además u_b por elemento para su desarrollo de
-        # Taylor (revisión del diff de B-i, hallazgo 6).
-        if (getattr(self.element_class, "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN
-                or getattr(self.element_class, "GEOMETRICALLY_NONLINEAR", False)):
-            raise NotImplementedError(
-                f"Linealización sobre una etapa no lineal de una familia de "
-                f"{self.element_class.__name__}: sólo está la de pequeñas deformaciones; la "
-                f"de cinemática no lineal por lotes llega con el paso 2 del ADR 0046.")
+        self._require_small_strain_linearization("sobre una etapa no lineal")
         if self._real_law is None:
             self._real_law = (self.mat_fn, self.mat_params, self.C)
         self.mat_fn = point_affine_material_kernel
@@ -318,6 +346,7 @@ class Family:
         self._base_rows = None
         self._no_state = None
         self._base_U = None
+        self._registry = None
         for elem in self.elements:
             elem._linearization = None
 
@@ -555,15 +584,23 @@ class Family:
         self._report_material_flags(flags)
         return eps, sig
 
-    def _elements_off_base(self, U: np.ndarray, elements) -> np.ndarray:
+    def _elements_off_base(self, U: np.ndarray, elements, trial: bool = False) -> np.ndarray:
         """``(len(elements),)``: los elementos ``elements`` (índices en
-        ``self.elements``) cuyos desplazamientos en ``U`` se apartan de los de
-        la base capturada. Gemelo por arreglos de
-        ``Element._base_increment`` (mismo criterio: algún grado de libertad
-        del elemento distinto; lo comprueba una prueba de equivalencia); sólo
-        lee las filas pedidas (revisión del diff de C-i, hallazgo 4)."""
-        dofs = self.dof_indices[np.asarray(elements, dtype=np.int64)]
-        return np.any(U[dofs] != self._base_U[dofs], axis=1)
+        ``self.elements``) cuyos desplazamientos en ``U`` se apartan de los del
+        punto donde vale su registro de esfuerzos: los de la base capturada o,
+        con la virgen, los de ``registry_point(trial)`` (todos, si no se
+        sabe). Gemelo por arreglos de ``Element._reads_registry`` (mismo
+        criterio: algún grado de libertad del elemento distinto; lo comprueba
+        una prueba de equivalencia); sólo lee las filas pedidas (revisión del
+        diff de C-i, hallazgo 4)."""
+        elements = np.asarray(elements, dtype=np.int64)
+        point = self._base_U
+        if self._registry is not None:
+            point = self._registry.registry_point(trial)
+            if point is None or np.shape(point) != np.shape(U):
+                return np.ones(elements.size, dtype=bool)
+        dofs = self.dof_indices[elements]
+        return np.any(U[dofs] != point[dofs], axis=1)
 
     def output_point_stresses(self, U: np.ndarray, rows=None, trial: bool = False) -> np.ndarray:
         """El esfuerzo de salida ``(P, n_sigma)`` de los puntos ``rows`` de la
@@ -571,23 +608,24 @@ class Family:
         orden) en ``U``: el acceso único de los lectores de la salida por
         familias (ADR 0048, paso C), el de ``Element.output_point_stresses``.
 
-        Sin base capturada, el registro guardado (confirmado o, con ``trial``,
-        de prueba), como siempre; también en los elementos que están en la
-        base. Con una base capturada, en los elementos fuera de ella, el del
-        modelo linealizado en ``U``: su reevaluación (la de :meth:`gauss_state`,
-        con la ley afín por punto o la elástica de la familia), sin tocar el
-        estado; ``trial`` no interviene."""
+        Sin base, el registro guardado (confirmado o, con ``trial``, de
+        prueba), como siempre; también en los elementos donde vale (los que
+        están en la base capturada; con la virgen, donde se evaluó o se
+        confirmó por última vez, :meth:`_elements_off_base`). En los demás,
+        con una base instalada, el del modelo linealizado en ``U``: su
+        reevaluación (la de :meth:`gauss_state`, con la ley afín por punto o
+        la elástica de la familia), sin tocar el estado."""
         st = self.state
         stored = st.sig_trial if trial else st.sig_committed
         rows = (np.arange(stored.shape[0]) if rows is None
                 else np.asarray(rows, dtype=np.int64).reshape(-1))
         out = np.array(stored[rows], dtype=np.float64)
-        if self._base_U is None or self.is_thermal:
+        if (self._base_U is None and self._registry is None) or self.is_thermal:
             return out
         elem_of_row = rows // self.n_gp
         asked = np.unique(elem_of_row)
         moved = np.zeros(self.n_elements, dtype=bool)
-        moved[asked] = self._elements_off_base(U, asked)
+        moved[asked] = self._elements_off_base(U, asked, trial)
         sel = moved[elem_of_row]
         if not sel.any():
             return out

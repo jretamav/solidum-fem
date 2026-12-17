@@ -595,15 +595,13 @@ def test_familia_y_elemento_deciden_igual_quien_esta_fuera_de_la_base(material):
     assert not fam._elements_off_base(r.U, np.arange(fam.n_elements)).any()
 
 
-@pytest.mark.xfail(strict=True, reason="hueco conocido, anterior al paso C: con la base virgen "
-                   "el registro vale en U_lin tras el commit de salida, no en u = 0; lo cierra "
-                   "el paso C-ii (revisión del diff de C-i, hallazgo 2)")
 @pytest.mark.parametrize("batch", [True, False], ids=["familias", "por_elemento"])
 def test_tras_una_perturbacion_sobre_un_estatico_lineal_la_nube_da_el_modelo_linealizado(
         tmp_path, batch):
     """Perturbación sobre un estático lineal (base virgen): la nube en
-    ``U_pert`` debería dar σ(U_pert); hoy da σ(U_lin) (84.6 % en el caso del
-    arquitecto, *medido*)."""
+    ``U_pert`` da σ(U_pert), no el registro del estático, que vale en
+    ``U_lin`` (antes 84.6 % en el caso del arquitecto, *medido*; paso C-ii,
+    revisión del diff de C-i, hallazgo 2)."""
     mat = Elastic2D(E=2.0e8, nu=0.3, hypothesis="plane_strain")
     dom, asm, tip = _placa(mat, batch=batch, nx=8, thickness=0.3)
     r = solidum.run(dom, assembler=asm, solver=LinearSolver(asm),

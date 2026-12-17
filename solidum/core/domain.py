@@ -54,6 +54,15 @@ class Domain:
         # elementos (``Assembler.commit_all_states``): el modelo ya no está en
         # su estado inicial (ADR 0026).
         self.committed_history: bool = False
+        # Dónde vale el registro de esfuerzos confirmado de los elementos tras
+        # el último commit de salida de un estático lineal (ADR 0048 punto 7,
+        # paso C-ii): ``None`` si no hubo ninguno (vale el del estado
+        # inicial); ``(U, topology_version)`` si se sabe; ``(None, None)`` si
+        # dejó de saberse (``Assembler.invalidate``, un commit del estado). Vive
+        # con el registro, no en el ensamblador: lo lee también otro
+        # ensamblador del mismo dominio (revisión del diff del paso C-ii,
+        # hallazgo 1).
+        self.output_registry: tuple | None = None
 
     def add_nodal_mass(self, node_id: int, **masses: float) -> None:
         """Masa concentrada en un nudo (ADR 0024).

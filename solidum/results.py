@@ -946,10 +946,24 @@ class SolveResult:
                 "muestras, p. ej. al convertirla con np.asarray).")
         values = None if samples is None else samples.values
         base = self.perturbation_base
+        lin = self.linearization
+        if lin is not None and not lin.rotates_axes:
+            # Rigidez fija sobre la base virgen (el estático lineal y su
+            # perturbación): la cinemática es la linealizada en u = 0 (spec
+            # Quad4TL Q4), con los ejes y la longitud de la referencia, que
+            # da U = 0 sin depender de que la base siga instalada; sin giro de
+            # ejes en las fuerzas de extremo ni términos geométricos en el
+            # diagrama (un solo interruptor, ``LinearizationBase.rotates_axes``;
+            # consulta del teórico del 2026-12-16: antes el diagrama de la
+            # perturbación se apartaba de sus propios extremos en Δl·V_i,b, 59
+            # N·m *medido*).
+            return element.internal_forces_along(self.element_forces[eid],
+                                                 lin.axes_field(self.U), xi, values)
         if base is None:
             return element.internal_forces_along(self.element_forces[eid], self.U, xi, values)
-        # Perturbación lineal (ADR 0031): linealización de la estática del
-        # tramo alrededor del estado base, con sus ejes (ADR 0044 §2).
+        # Perturbación lineal sobre una base capturada (ADR 0031):
+        # linealización de la estática del tramo alrededor del estado base,
+        # con sus ejes (ADR 0044 §2).
         if eid not in base.element_forces:
             raise ValueError(f"internal_forces_along: el elemento {eid} no tiene fuerzas "
                              "internas en el estado base de la perturbación.")

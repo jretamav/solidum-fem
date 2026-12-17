@@ -894,16 +894,45 @@ class Element(ABC):
         arreglos es ``Family._elements_off_base``, con una prueba de
         equivalencia): no evalúa el elemento ni toca su estado.
 
-        Con la base **virgen** no decide nada: tras el commit de salida de un
-        estático lineal el registro vale en ``U_lin``, no en ``u = 0``, y el
-        acceso lee el registro guardado; una perturbación sobre un estático
-        lineal lo leería en su ``U`` (hueco conocido, anterior al paso C, que
-        cierra el paso C-ii; revisión del diff de C-i, hallazgo 2)."""
+        Con la base **virgen** no decide nada (no hay desarrollo de Taylor):
+        la salida decide con :meth:`_reads_registry`."""
         u_b = self._base_displacements()
         if u_b is None:
             return None
         du = np.asarray(self.get_local_displacements(U_global), dtype=np.float64) - u_b
         return du if np.any(du) else None
+
+    def _reads_registry(self, U_global: np.ndarray, trial: bool) -> bool:
+        """¿Vale en ``U_global`` el registro de esfuerzos guardado del elemento
+        (el de prueba con ``trial``, el confirmado sin él)? Predicado puro de
+        las plantillas de la salida por punto (:meth:`output_point_stresses`,
+        :meth:`point_output`); su gemelo por arreglos es
+        ``Family._elements_off_base``.
+
+        Sin base, sí: el registro es el que dejó el análisis. Con una base
+        capturada, sólo en ``U = u_b`` (:meth:`_base_increment`; ``trial`` no
+        interviene: el estado de prueba de un elemento de cinemática no lineal
+        es el de la base). Con la virgen, donde lo dice la base
+        (``LinearizationBase.registry_point``): el de prueba, donde se evaluó
+        el modelo por última vez; el confirmado, donde lo dejó el último
+        commit de salida, que tras un estático lineal es ``U_lin`` y no
+        ``u = 0`` (paso C-ii del ADR 0048; revisión del diff del paso C-i,
+        hallazgo 2: una perturbación sobre un estático lineal leía en su ``U``
+        el registro del estático, 84.6 % *medido*)."""
+        lin = self._linearization
+        if lin is None:
+            return True
+        if not lin.zero_base:
+            return self._base_increment(U_global) is None
+        if lin.registry is None:
+            return True
+        point = lin.registry.registry_point(trial)
+        if point is None or np.shape(point) != np.shape(U_global):
+            return False
+        get = self.get_local_displacements
+        d = (np.asarray(get(U_global), dtype=np.float64)
+             - np.asarray(get(point), dtype=np.float64))
+        return not np.any(d)
 
     def _taylor_at(self, U_global: np.ndarray, what: str):
         """``(K_b, f_b, Δu_e, vista)`` si la salida ``what`` del
@@ -974,19 +1003,19 @@ class Element(ABC):
         Método plantilla (ADR 0048, paso C) que ninguna subclase redefine:
         acceso único de los lectores de la salida (nube de puntos, sondas de la
         historia) al esfuerzo de un elemento suelto; el de las familias es
-        ``Family.output_point_stresses``. Sin base, con la virgen o en
-        ``U = u_b``, el registro guardado (confirmado o, con ``trial``, de
-        prueba), como siempre. Con una base capturada sobre una etapa no lineal
-        y ``U`` fuera de ella, el del modelo linealizado en ``U``,
+        ``Family.output_point_stresses``. Donde vale el registro guardado
+        (confirmado o, con ``trial``, de prueba; :meth:`_reads_registry`), ése,
+        como siempre: sin base, en ``U = u_b`` de una base capturada, y con la
+        virgen donde se evaluó o se confirmó por última vez. Fuera de él, con
+        una base instalada, el del modelo linealizado en ``U``,
         :meth:`linearized_point_stresses`, calculado desde ``U`` sin tocar el
-        estado; ``trial`` no interviene (el estado de prueba es el de la base).
-        Con la vista de guarda de un elemento con estado propio, fuera de
-        ``u_b`` es error."""
+        estado. Con la vista de guarda de un elemento con estado propio, fuera
+        de ``u_b`` es error."""
         lin = self._linearization
         if lin is not None and lin.guard_only:
             lin.require_base(self, self.get_local_displacements(U_global),
                              "el esfuerzo por punto de la salida")
-        if self._base_increment(U_global) is None:
+        if self._reads_registry(U_global, trial):
             st = self.state
             stored = st.stresses_trial if trial else st.stresses
             return [np.atleast_1d(np.asarray(s, dtype=float)) for s in stored]
@@ -995,9 +1024,10 @@ class Element(ABC):
 
     def linearized_point_stresses(self, U_global: np.ndarray):
         """El esfuerzo de cada punto (la medida que guarda el elemento) en el
-        modelo linealizado sobre una base capturada, en ``U_global`` fuera de
-        la base, desde ``U`` y sin tocar el estado: lo pide la plantilla
-        :meth:`output_point_stresses`.
+        modelo linealizado sobre la base instalada (capturada sobre una etapa
+        no lineal, o la virgen en ``u = 0``), en ``U_global``, desde ``U`` y
+        sin tocar el estado: lo pide la plantilla
+        :meth:`output_point_stresses` donde el registro guardado no vale.
 
         Por omisión, en un elemento de cinemática lineal con
         ``compute_gauss_state`` (los sólidos), su reevaluación en ``U``: los
@@ -1020,11 +1050,11 @@ class Element(ABC):
         :meth:`compute_point_output`).
 
         Método plantilla (ADR 0048, paso C) que ninguna subclase redefine, con
-        el despacho de :meth:`output_point_stresses`: sin base, con la virgen o
-        en ``U = u_b``, :meth:`compute_point_output` desde el estado guardado
-        (confirmado o de prueba); con una base capturada y ``U`` fuera de
-        ella, :meth:`linearized_point_output`, la salida del modelo
-        linealizado en ``U`` (``trial`` no interviene)."""
+        el despacho de :meth:`output_point_stresses`: donde vale el registro
+        guardado (:meth:`_reads_registry`), :meth:`compute_point_output` desde
+        el estado guardado (confirmado o de prueba); fuera de él, con una base
+        instalada, :meth:`linearized_point_output`, la salida del modelo
+        linealizado en ``U``."""
         if not converts_own_state(self):
             raise NotImplementedError(
                 f"{type(self).__name__} no convierte su estado para la salida (no define "
@@ -1034,7 +1064,7 @@ class Element(ABC):
         if lin is not None and lin.guard_only:
             lin.require_base(self, self.get_local_displacements(U_global),
                              "la salida por punto (point_output)")
-        if self._base_increment(U_global) is None:
+        if self._reads_registry(U_global, trial):
             return self.compute_point_output(U_global, trial)
         return self.linearized_point_output(U_global)
 
@@ -1046,11 +1076,10 @@ class Element(ABC):
             f"{type(self).__name__} no define compute_point_output.")
 
     def linearized_point_output(self, U_global: np.ndarray) -> dict:
-        """La salida de :meth:`point_output` en el modelo linealizado sobre una
-        base capturada, en ``U_global`` fuera de la base, desde ``U`` y sin
+        """La salida de :meth:`point_output` en el modelo linealizado sobre la
+        base instalada (capturada o virgen), en ``U_global``, desde ``U`` y sin
         tocar el estado. Por omisión no existe (error): la redefine todo
-        elemento que convierte su estado y puede estar en una base capturada
-        (lo exige un barrido)."""
+        elemento que convierte su estado (lo exige un barrido)."""
         from solidum.core.linearization import linearized_output_unavailable
         raise linearized_output_unavailable(self, "la salida por punto (point_output)",
                                             "linearized_point_output")

@@ -59,6 +59,9 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     stage = make_stage(assembler, previous.U, previous.F_applied, name)
     u_b = stage.U0
     base = start_analysis(solver, assembler, previous, kind="static")
+    if base is None:
+        # Un modelo sólo térmico no tiene base mecánica (antes, AttributeError).
+        raise thermal_perturbation_error(name)
     linearized = base.virgin
     K_t = base.K
     # F_int en el estado de la etapa, del modelo linealizado (exacta).
@@ -104,7 +107,7 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         idx = elem.get_global_dof_indices()
         K_e, f_e = _tangent_and_force(elem, u_b[idx], linearized)
         ef = taylor_element_forces(elem, K_e, f_e, u_b, dU[idx], eq_loads.get(elem_id),
-                                   base_eq.get(elem_id), rotate_axes=not linearized)
+                                   base_eq.get(elem_id), rotate_axes=base.rotates_axes)
         if ef is None:
             continue
         element_forces[elem_id] = ef
@@ -115,6 +118,18 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
         F_int=F_int_lin, element_forces=element_forces, perturbation=True,
         perturbation_base=previous, condition_estimate=None, linearization=base,
     )
+
+
+def thermal_perturbation_error(where: str) -> ValueError:
+    """Error de una perturbación estática sobre una etapa de un modelo sólo
+    térmico (revisión del plan del paso C del ADR 0048, hallazgo 12): la
+    perturbación lineal (ADR 0031) es del estado mecánico. Texto de hechos,
+    sin recomendar qué hacer: qué deben hacer las etapas estacionarias
+    térmicas lo decidirá el usuario."""
+    return ValueError(
+        f"{where}: un análisis estático de rigidez fija sobre una etapa es una perturbación "
+        f"lineal del estado mecánico de esa etapa (ADR 0031), y el modelo sólo tiene "
+        f"elementos térmicos: la perturbación de un estado térmico no está definida.")
 
 
 def _defines_from_nodal(elem) -> bool:

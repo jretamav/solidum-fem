@@ -107,6 +107,83 @@ class LinearizationBase:
         # su rigidez geométrica es nula y K_0 es semidefinida: el aviso (f) no
         # cuenta. Lo da la pasada que instala la base (Assembler).
         self.initial_element_forces: bool = False
+        # Base virgen: desplazamientos donde valen el registro de esfuerzos de
+        # prueba (la última evaluación del modelo) y el confirmado (el último
+        # commit de salida de un estático lineal, o u = 0); ``None``: no se
+        # sabe (una evaluación a medias). Los pone al día el ensamblador
+        # (paso C-ii del ADR 0048; revisión del diff del paso C-i, hallazgo 2).
+        self._trial_point: np.ndarray | None = None
+        self._committed_point: np.ndarray | None = None
+        self._zero_field: np.ndarray | None = None          # :meth:`axes_field`
+
+    @property
+    def rotates_axes(self) -> bool:
+        """El modelo linealizado sigue el giro de los ejes de los elementos de
+        cinemática no lineal: sólo con una base capturada sobre una etapa no
+        lineal. Interruptor único (revisión del plan del paso C, hallazgos 4 y
+        10) del giro de ejes de las fuerzas internas de extremo
+        (``taylor_element_forces``) y de los términos geométricos del diagrama
+        a lo largo del elemento; con la base virgen la cinemática es la
+        linealizada en ``u = 0`` y ninguno de los dos existe (spec ``Quad4TL``
+        Q4; consulta del teórico del 2026-12-16)."""
+        return not self.virgin
+
+    def axes_field(self, U) -> np.ndarray:
+        """El campo que da los ejes y las longitudes de los elementos 1D en un
+        resultado de esta base (diagramas a lo largo del elemento): ``U`` con
+        una base que gira los ejes; con la virgen, ``U = 0`` (la cinemática
+        linealizada en ``u = 0``: los de la referencia, sin depender de que la
+        base siga instalada). Un solo sitio para la regla, con los ceros
+        guardados (revisión del diff del paso C-ii, hallazgo 7)."""
+        if self.rotates_axes:
+            return U
+        zeros = getattr(self, "_zero_field", None)
+        if zeros is None or zeros.shape != np.shape(U):
+            zeros = np.zeros(np.shape(U))
+            zeros.setflags(write=False)
+            self._zero_field = zeros
+        return zeros
+
+    def registry_point(self, trial: bool) -> np.ndarray | None:
+        """Desplazamientos globales donde vale el registro de esfuerzos de los
+        puntos (el de prueba con ``trial``, el confirmado sin él): fuera de
+        ellos, la salida por punto recalcula el del modelo linealizado en
+        ``U`` (paso C del ADR 0048). Con la base capturada es ``u_b`` en los
+        dos (la regla del paso C-i: el estado de prueba de un elemento de
+        cinemática no lineal es el de la base). Con la virgen, el registro de
+        prueba vale donde se evaluó el modelo por última vez y el confirmado
+        donde lo dejó el último commit de salida (``u = 0`` antes del
+        primero): tras un estático lineal, en ``U_lin``, no en la base
+        (revisión del diff del paso C-i, hallazgo 2). ``None`` si no se
+        sabe: la salida recalcula. Invariante: sólo el ensamblador que tiene
+        instalada la base escribe el registro de prueba de los elementos (y lo
+        anota con :meth:`note_evaluation`); quien lo escriba por otra vía debe
+        anotarlo igual."""
+        if not self.virgin:
+            return self.U
+        return self._trial_point if trial else self._committed_point
+
+    def note_evaluation(self, U) -> None:
+        """La evaluación del modelo en ``U`` deja el registro de prueba en
+        ``U`` (``None``: empieza una evaluación, y hasta que termine no se
+        sabe dónde vale). Sólo cuenta en la base virgen; lo llama el
+        ensamblador."""
+        if self.virgin:
+            self._trial_point = None if U is None else _read_only_copy(U)
+
+    def note_output_commit(self) -> None:
+        """El commit de salida del estático lineal (ADR 0048 punto 7) pasa el
+        registro de prueba al confirmado: desde aquí el confirmado vale donde
+        valía el de prueba."""
+        if self.virgin:
+            self._committed_point = self._trial_point
+
+    def set_committed_point(self, U) -> None:
+        """Dónde vale el registro confirmado al instalar la base virgen
+        (``Assembler._committed_registry_point``): el del último commit de
+        salida que sigue vigente, ``u = 0`` si no hubo ninguno, o ``None`` si
+        no se sabe."""
+        self._committed_point = None if U is None else _read_only_copy(U)
 
     @property
     def zero(self) -> bool:
@@ -127,6 +204,14 @@ class LinearizationBase:
     def __repr__(self) -> str:
         kind = "virgen" if self.virgin else "capturada"
         return f"<LinearizationBase {self.id} ({kind}, de {self.source})>"
+
+
+def _read_only_copy(U) -> np.ndarray:
+    """Copia de sólo lectura de un campo global: la comparten sin copia las
+    familias y las vistas que deciden dónde vale el registro."""
+    out = np.array(U, dtype=np.float64, copy=True).reshape(-1)
+    out.setflags(write=False)
+    return out
 
 
 @contextlib.contextmanager

@@ -433,6 +433,11 @@ class Assembler:
         linealización instalada y la invalida (ADR 0048 punto 3)."""
         if self._base is not None:
             self._retire_base("Assembler.invalidate")
+        if getattr(self.domain, "output_registry", None) is not None:
+            # El modelo cambió (un material, un espesor): el registro del
+            # último commit de salida ya no es el del modelo (revisión del
+            # diff del paso C-ii, hallazgo 1: 67 % *medido* tras cambiar E).
+            self.domain.output_registry = (None, None)
         self._epoch += 1
         self._release_families()
         self.forget_converged_forces()
@@ -506,6 +511,11 @@ class Assembler:
         # fuerzas del paso confirmado dejan de describirlo, también si la
         # evaluación falla a medias.
         self.forget_converged_forces()
+        # Con la base virgen, el registro de prueba vale donde termina esta
+        # evaluación; mientras dura, en ningún sitio conocido (paso C-ii).
+        base = self._base
+        if base is not None:
+            base.note_evaluation(None)
         # Evaluación nueva: todavía no revisada (ADR 0041, guarda del commit).
         self._evaluation_revised = False
 
@@ -536,6 +546,8 @@ class Assembler:
             data[p0:p0 + n_idx ** 2] = K_e.ravel()
 
         self._last_evaluation = (U_current.copy(), F_int_global.copy())
+        if base is not None:
+            base.note_evaluation(U_current)
         return self._to_csr(data), F_int_global
 
     def internal_forces_at(self, U: np.ndarray, *, linearized: bool = False) -> np.ndarray:
@@ -1146,6 +1158,13 @@ class Assembler:
         La misma pasada da ``K_b`` y ``F_int(0)``. Los elementos de cinemática
         no lineal reciben una vista aunque su ley sea elástica: su cinemática
         confirmada pasa a ser la linealizada (``Element.linearized_kinematics``).
+        Toda familia y todo elemento mecánico reciben la base, también con una
+        ley elástica lineal (una vista virgen sin registro, que no cambia su
+        respuesta): su salida por punto sabe así dónde vale su registro de
+        esfuerzos (``LinearizationBase.registry_point``) y fuera de él
+        recalcula el del modelo linealizado (paso C-ii; revisión del diff del
+        paso C-i, hallazgo 2). El registro confirmado vale donde lo dejó el
+        último commit de salida (``u = 0`` si no hubo).
 
         Atómica (revisión del diff del paso A, hallazgo 3): la base se registra
         antes de tocar familias o elementos, y cualquier fallo la retira entera.
@@ -1156,32 +1175,48 @@ class Assembler:
         self._ensure_topology()
         if self.base_is_current(self._base) and self._base.virgin:
             return self._base
+        from solidum.core.point_quantity import FLUX, point_quantity
         self.begin_analysis(None, by=source)
         base = LinearizationBase(np.zeros(self.ndof), virgin=True,
                                  key=self.validity_key(), source=source,
                                  topology_version=getattr(self.domain, "topology_version", None))
+        base.set_committed_point(self._committed_registry_point())
         self._base = base
         try:
             for fam in self._families:
-                if fam.is_thermal or _law_is_linear_elastic(fam.material):
+                if fam.is_thermal:
+                    continue
+                if _law_is_linear_elastic(fam.material):
+                    fam.install_virgin_output(base)
                     continue
                 sigma0, D0 = virgin_response(fam.material)
                 n = fam.n_sigma
                 view = ElementLinearization(
                     base.id, zero_base=True, capturing=False,
                     constant=(np.zeros(n), np.array(sigma0, dtype=np.float64).reshape(n),
-                              np.array(D0, dtype=np.float64).reshape(n, n)))
+                              np.array(D0, dtype=np.float64).reshape(n, n)), registry=base)
                 fam.install_linearization(sigma0, D0, view)
+                fam.install_virgin_output(base, view)
             elements = self._elements()
             views = []
+            shared = None
             # Fuerzas internas en u = 0 de los elementos de cinemática no lineal
             # (su rigidez geométrica; aviso (f) de los integradores lineales).
             nonlinear = {}
             for pos in self._loose:
                 elem = elements[pos]
                 if _own_linearization(elem) or _needs_point_linearization(elem):
-                    elem._linearization = view = ElementLinearization(base.id, zero_base=True)
+                    elem._linearization = view = ElementLinearization(base.id, zero_base=True,
+                                                                      registry=base)
                     views.append((elem, view))
+                elif point_quantity(elem).kind != FLUX:
+                    # Sin nada que registrar: una vista compartida sin
+                    # registro, para que su salida sepa dónde vale su registro
+                    # de esfuerzos (paso C-ii). Sus ganchos responden con la ley.
+                    if shared is None:
+                        shared = ElementLinearization(base.id, zero_base=True, capturing=False,
+                                                      registry=base)
+                    elem._linearization = shared
                 if getattr(type(elem), "GEOMETRICALLY_NONLINEAR", False):
                     nonlinear[pos] = 0.0
             K, F_int = self.assemble_non_linear_system(np.zeros(self.ndof), linearized=True,
@@ -1338,7 +1373,8 @@ class Assembler:
         al registro de esfuerzos confirmados; las variables internas no
         cambian, ni la época de las bases, ni ``domain.committed_history``.
         Así ``elem.stresses`` y las salidas que leen el estado confirmado ven
-        ``σ_lin``."""
+        ``σ_lin``. Desde aquí el registro confirmado vale donde valía el de
+        prueba (``U_lin``), no en la base virgen (paso C-ii)."""
         self._ensure_topology()
         for fam in self._families:
             fam.state.commit_stresses()
@@ -1348,10 +1384,35 @@ class Assembler:
             commit = getattr(state, "commit_stresses", None)
             if commit is not None:
                 commit()
+        base = self._base
+        if base is not None:
+            base.note_output_commit()
+            self.domain.output_registry = (base.registry_point(trial=False),
+                                           getattr(self.domain, "topology_version", None))
         self._converged_forces, self._last_evaluation = self._last_evaluation, None
+
+    def _committed_registry_point(self):
+        """Dónde vale el registro de esfuerzos confirmado de los elementos al
+        instalar la base virgen (paso C-ii; revisión del diff, hallazgo 1): el
+        del último commit de salida, que guarda el dominio con su versión de
+        topología; ``u = 0`` sólo si el dominio nunca tuvo uno (vale el estado
+        inicial); ``None`` («no se sabe»: la salida recalcula, que siempre es
+        correcto) si dejó de saberse (``invalidate``, un commit del estado) o
+        si la topología o el número de grados de libertad cambiaron."""
+        record = getattr(self.domain, "output_registry", None)
+        if record is None:
+            return np.zeros(self.ndof)
+        U, version = record
+        if (U is None or version != getattr(self.domain, "topology_version", None)
+                or np.shape(U) != (self.ndof,)):
+            return None
+        return U
 
     def _commit_states(self) -> None:
         self.domain.committed_history = True
+        # El registro confirmado vale ahora en el U del commit, que aquí no se
+        # conoce (y con historia no hay base virgen; Q16 (c)).
+        self.domain.output_registry = (None, None)
         if not self._topology_built or self._topology_key != self._current_topology_key():
             for elem in self.domain.elements.values():
                 elem.commit_state()

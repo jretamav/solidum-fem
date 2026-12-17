@@ -434,6 +434,25 @@ def fixed_stiffness(solver) -> bool:
     return solver_fixed_stiffness(cls, options)
 
 
+def static_perturbation(solver, continues_state: bool, options: dict | None = None) -> bool:
+    """¿Es una perturbación estática (ADR 0031) el análisis del ``solver``
+    (instancia, o clase con las ``options`` de su bloque YAML) que continúa un
+    estado (``continues_state``: ``previous`` en Python; en el YAML, alguna
+    etapa anterior cambió el estado)? Lo es todo análisis estático de rigidez
+    fija sobre una etapa: no cambia el estado. Regla única de ``solidum.run``,
+    del plan de etapas del lector YAML y de sus ramas de salida (revisión del
+    plan del paso C del ADR 0048, hallazgo 9): un solver estático N+1 de
+    rigidez fija se clasifica igual en Python y en el YAML."""
+    if not continues_state:
+        return False
+    cls = solver if isinstance(solver, type) else type(solver)
+    if getattr(cls, "PIPELINE_KIND", "static") != "static":
+        return False
+    if isinstance(solver, type):
+        return solver_fixed_stiffness(cls, options or {})
+    return fixed_stiffness(solver)
+
+
 def base_constant(base, T, g) -> np.ndarray:
     """Término constante de los grados de libertad libres de un integrador
     lineal sobre su base (spec ``NewmarkSolver`` §7; ADR 0048 punto 9):

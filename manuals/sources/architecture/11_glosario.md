@@ -102,7 +102,7 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 
 **Pivote pequeño**. Valor de la diagonal de la factorización pequeño frente a la diagonal de la matriz (`|U_ii|/√(|K_rr|·|K_cc|) < 10⁻⁸`): puede delatar una matriz singular, pero su tamaño también depende del contraste de rigideces y del tamaño del modelo. Desde el 20 de octubre de 2026 Solidum lo usa sólo como filtro: el veredicto sobre un mecanismo interno lo da la energía por elemento del modo de menor energía. ADR 0019.
 
-**Perturbación lineal**. Análisis lineal estático (`LinearSolver`) sobre el estado de una etapa, con la rigidez tangente de los elementos y sin cambiar ese estado: da casos superponibles sobre la estructura cargada (`SolveResult.perturbation`). ADR 0031.
+**Perturbación lineal**. Análisis lineal estático (`LinearSolver`) sobre el estado de una etapa, con la rigidez tangente de los elementos y sin cambiar ese estado: da casos superponibles sobre la estructura cargada (`SolveResult.perturbation`). ADR 0031. En un YAML con etapas, su salida va a archivos propios, `<modelo>_<etapa>…` (ADR 0048 punto 10).
 
 **Pseudo-tiempo**. Parámetro de control de un solver que avanza por pasos (factor de carga, longitud de arco, magnitud del control indirecto, tiempo). El solver declara su incremento en cada intento de paso y el ensamblador entrega a los materiales IMPL-EX la razón con el incremento del último paso confirmado. ADR 0034.
 

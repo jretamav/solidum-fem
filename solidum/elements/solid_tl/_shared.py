@@ -368,24 +368,11 @@ class TotalLagrangianSolid:
         lineal y ``U`` fuera de ella, las medidas del modelo linealizado en
         ``U`` (las de :meth:`linearized_point_output`; ADR 0048, paso C)."""
         du = self._base_increment(U_global)
-        if du is not None:
-            m = self._linearized_point_measures(du)
-            F, E, cauchy, pk2, S, S33 = (m["F"], m["green_lagrange_strain"], m["stress"],
-                                         m["pk2_stress"], m["S"], m["S33"])
-            strain = m["strain"]
-        else:
-            linearized = self.linearized_kinematics
-            F, E, _, _ = self._point_kinematics(U_global, linearized)
-            n_g = E.shape[0]
-            S = np.empty_like(E)
-            S33 = np.zeros(n_g)
-            for g in range(n_g):
-                S_g, _, _ = self.material_response(g, E[g].copy())
-                S[g] = S_g
-                if E.shape[1] == 3:
-                    S33[g] = self.point_out_of_plane_stress(g, S[g])
-            cauchy, pk2 = stress_measures(F, S, S33 if E.shape[1] == 3 else None)
-            strain = almansi_strain(F, E)
+        m = (self._linearized_point_measures(du) if du is not None
+             else self._point_measures(U_global, self.linearized_kinematics))
+        F, E, cauchy, pk2, S, S33 = (m["F"], m["green_lagrange_strain"], m["stress"],
+                                     m["pk2_stress"], m["S"], m["S33"])
+        strain = m["strain"]
         pts, _ = self.batch_quadrature()
         d = pts.shape[1]
         Nf = self.batch_shape_functions(pts)
@@ -454,11 +441,51 @@ class TotalLagrangianSolid:
                 "green_lagrange_strain": E_b + dE, "F": F_b,
                 "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33}
 
+    def _point_state(self, U_global: np.ndarray, linearized: bool):
+        """``(F, E, S, S_33)`` de cada punto desde ``U_global``: la cinemática
+        completa o, con ``linearized``, la del padre (``F = I``, ``E = B·u``),
+        y ``S`` = la respuesta del material en ``E`` con las variables
+        confirmadas (una consulta auxiliar, ``material_probe``; con una base
+        instalada, la afín de su registro), con su ``S_33`` (2D) por el acceso
+        fuera del plano (``None`` en 3D). Puro: no toca el estado."""
+        F, E, _, _ = self._point_kinematics(U_global, linearized)
+        n_g, nv = E.shape
+        S = np.array([np.asarray(self.material_probe(g, E[g].copy())[0],
+                                 dtype=np.float64).reshape(nv) for g in range(n_g)])
+        S33 = None
+        if nv == 3:
+            S33 = np.array([self.point_out_of_plane_stress(g, S[g]) for g in range(n_g)])
+        return F, E, S, S33
+
+    def _point_measures(self, U_global: np.ndarray, linearized: bool) -> dict:
+        """Las medidas de :meth:`_point_state` convertidas (Cauchy y PK2,
+        Almansi): las de :meth:`compute_gauss_state` sin base capturada y,
+        con ``linearized``, las del modelo linealizado en la base virgen."""
+        F, E, S, S33 = self._point_state(U_global, linearized)
+        cauchy, pk2 = stress_measures(F, S, S33)
+        return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
+                "green_lagrange_strain": E, "F": F, "S": S,
+                "S33": np.zeros(E.shape[0]) if S33 is None else S33}
+
+    def _virgin_point_measures(self, U_global: np.ndarray) -> dict:
+        """Medidas de cada punto en el modelo linealizado en la base virgen
+        (``u = 0``), en ``U_global``: las del padre (spec §9, Q4), ``F = I``,
+        ``E = B·u`` y ``S`` = la respuesta del material en ``E`` (la afín del
+        registro en ``u = 0``, o la ley elástica lineal, exacta), con su
+        ``S_33`` (2D) por el acceso fuera del plano; Cauchy y PK2 coinciden y
+        Almansi es ``E``. Las mismas fórmulas con que el registro de la
+        evaluación linealizada se convierte en :meth:`compute_point_output`,
+        desde ``U`` (paso C-ii del ADR 0048). Puro: no toca el estado."""
+        return self._point_measures(U_global, True)
+
     def linearized_point_stresses(self, U_global: np.ndarray) -> np.ndarray:
         """El PK2 de cada punto (la medida que guarda el elemento) en el modelo
-        linealizado en ``U_global`` sobre la base capturada: ``S_lin``, la
-        respuesta afín del material en ``E_b + B_L(u_b)·δu`` (ADR 0048, paso
-        C; lo pide ``output_point_stresses``)."""
+        linealizado en ``U_global`` sobre la base instalada (ADR 0048, paso C;
+        lo pide ``output_point_stresses`` donde el registro no vale): con una
+        base capturada, ``S_lin``, la respuesta afín del material en ``E_b +
+        B_L(u_b)·δu``; con la virgen, la del padre en ``B·u``."""
+        if self.linearized_kinematics:
+            return self._point_state(U_global, True)[2]
         du = self._base_increment(U_global)
         if du is None:
             return self._stored(trial=False)[0]
@@ -466,15 +493,20 @@ class TotalLagrangianSolid:
 
     def linearized_point_output(self, U_global: np.ndarray) -> dict:
         """La salida de ``point_output`` en el modelo linealizado en
-        ``U_global`` sobre la base capturada (spec ``NewmarkSolver`` §3; ADR
-        0048, paso C): Cauchy y Almansi por las funciones linealizadas,
-        ``S_lin`` y ``E_b + δE``, y ``F = F_b``. Las variables internas son las
-        de la base (Diálogo de ``Quad4TL``, Q16 (d))."""
+        ``U_global`` sobre la base instalada (ADR 0048, paso C): con una base
+        capturada (spec ``NewmarkSolver`` §3), Cauchy y Almansi por las
+        funciones linealizadas, ``S_lin`` y ``E_b + δE``, y ``F = F_b``, con
+        las variables internas de la base (Diálogo de ``Quad4TL``, Q16 (d));
+        con la virgen, las medidas del padre (Q4)."""
+        keys = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")
+        if self.linearized_kinematics:
+            m = self._virgin_point_measures(U_global)
+            return {k: m[k] for k in keys}
         du = self._base_increment(U_global)
         if du is None:
             return self.compute_point_output(U_global, False)
         m = self._linearized_point_measures(du)
-        return {k: m[k] for k in ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")}
+        return {k: m[k] for k in keys}
 
     # ------------------------------------------------------------------
     # Energía almacenada (ADR 0038, enmienda del 2026-11-29; spec §14)

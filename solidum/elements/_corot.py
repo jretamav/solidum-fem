@@ -146,7 +146,15 @@ class CorotAxialMixin(CorotLinearizationMixin):
         ``ε_lin``, ``σ_b + E_t,b·δε`` (``material_probe``). Sin peso propio
         coincide con ``N_lin/A`` de las fuerzas internas de Taylor: el giro del
         eje no cambia ``N`` (``f_b ∥ e_b``, ``Δe ⊥ e_b``; teórico, revisión del
-        plan del paso C, hallazgo 1). Puro: no evalúa el elemento."""
+        plan del paso C, hallazgo 1). Con la base virgen, la cinemática
+        linealizada en ``u = 0`` (spec ``Quad4TL`` Q4): ``ε = (δ₀ + e₀·Δd)/L₀``
+        con la cuerda inicial, la de la evaluación linealizada (paso C-ii).
+        Puro: no evalúa el elemento."""
+        if self.linearized_kinematics:
+            u_e = np.asarray(self.get_local_displacements(U_global), dtype=np.float64)
+            eps = float(self._reference_geometry(u_e)[-1]) / float(self.L0)
+            sigma = self.material_probe(0, eps)[0]
+            return np.array([[float(np.asarray(sigma, dtype=float).reshape(-1)[0])]])
         du = self._base_increment(U_global)
         if du is None:
             return np.array([[self._state_stress(trial=False)]])
