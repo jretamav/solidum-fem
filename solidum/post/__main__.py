@@ -32,7 +32,7 @@ def main(argv=None) -> int:
     if not plots:
         print(f"[!] {ruta.name} no declara output.plots.", file=sys.stderr)
         return 2
-    errores = validate_plots_block(plots)
+    errores = validate_plots_block(plots) or _stage_errors(data, plots)
     if errores:
         print("[!] output.plots tiene errores:\n  " + "\n  ".join(errores), file=sys.stderr)
         return 2
@@ -44,6 +44,26 @@ def main(argv=None) -> int:
     for p in escritas:
         print(p)
     return 0
+
+
+def _stage_errors(data: dict, plots: list) -> list[str]:
+    """Las figuras que nombran una etapa (``stage``) con la misma regla que
+    al leer el modelo (``plot_stage_errors``), con el plan de las etapas del
+    YAML sin construir el modelo. Si el plan no se puede formar (un solver
+    de un módulo de usuario sin cargar), no se comprueba aquí: una etapa
+    equivocada da después el error del archivo que falta."""
+    from solidum.post.plots import figure_stage, plot_stage_errors
+    if not any(figure_stage(p) is not None for p in plots):
+        return []
+    stages = data.get("stages") or []
+    if not isinstance(stages, list) or not all(isinstance(s, dict) for s in stages):
+        return []
+    from solidum.utils.yaml_parser import branch_stage_kinds
+    try:
+        branches = branch_stage_kinds(stages)
+    except (KeyError, ValueError, TypeError):
+        return []
+    return plot_stage_errors(plots, branches)
 
 
 if __name__ == "__main__":

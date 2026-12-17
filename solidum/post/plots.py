@@ -27,6 +27,15 @@ volver a calcular, con ``python -m solidum.post modelo.yaml``.
   externos a lo largo de los elementos (una solución cerrada) en tinta
   neutra, con la misma escala.
 
+``deformed``, ``curve`` y ``diagram`` admiten ``stage: <etapa>``: la figura
+es de la rama de esa etapa (una perturbación con archivos propios
+``<modelo>_<etapa>…``, ADR 0048 punto 10), con sus instantes, su historia y
+sus diagramas; ``at`` da los factores (o los tiempos) de la rama, que los
+escribe aunque ``results.frequency`` no los pida (en una perturbación
+estática sólo hay dos, 0 y 1). Con
+``compare``, las historias de los otros modelos son las de su etapa del mismo
+nombre.
+
 Mallas 2D (sólidos planos y elementos de línea en el plano); las 3D, todavía
 no. Colores (guía de visualización del proyecto): curvas con la paleta
 categórica en orden fijo; campos positivos con una rampa azul de un solo
@@ -48,12 +57,12 @@ PLOT_TYPES = ("mesh", "deformed", "curve", "diagram")
 #: Fuerzas internas que dibuja la figura 'diagram' (ADR 0044 §5).
 _DIAGRAM_VARS = ("N", "V", "M")
 _KEYS = {
-    "diagram": {"type", "file", "title", "zoom", "at", "var", "scale", "reference"},
+    "diagram": {"type", "file", "title", "zoom", "at", "var", "scale", "reference", "stage"},
     "mesh": {"type", "file", "title", "zoom", "markers"},
     "deformed": {"type", "file", "title", "zoom", "at", "field", "field_label", "scale", "limits",
-                 "edges", "label_column", "show_undeformed"},
+                 "edges", "label_column", "show_undeformed", "stage"},
     "curve": {"type", "file", "title", "x", "y", "compare", "labels", "xlabel", "ylabel",
-              "reference", "xlim", "ylim", "xscale", "yscale"},
+              "reference", "xlim", "ylim", "xscale", "yscale", "stage"},
 }
 _REFERENCE_KEYS = {"file", "points", "x", "y", "label", "style", "scale"}
 #: Referencia de un diagrama: valores a lo largo de los elementos.
@@ -122,6 +131,9 @@ def validate_plots_block(plots) -> list[str]:
             files.add(f)
         if "zoom" in p and not _numbers(p["zoom"], 4):
             errors.append(f"{ctx}.zoom: se esperaba [xmin, xmax, ymin, ymax].")
+        if "stage" in p and not (isinstance(p["stage"], str) and p["stage"].strip()):
+            errors.append(f"{ctx}.stage: se esperaba el nombre de una etapa (la de una "
+                          "perturbación, que escribe archivos propios).")
         if kind == "deformed":
             at = p.get("at", ["final"])
             if not isinstance(at, list) or not at or not all(
@@ -172,6 +184,60 @@ def validate_plots_block(plots) -> list[str]:
                     errors.append(f"{ctx}.{key}: se esperaba 'linear' o 'log'.")
             if "reference" in p:
                 errors.extend(_validate_references(p["reference"], f"{ctx}.reference"))
+    return errors
+
+
+def figure_stage(spec) -> str | None:
+    """Etapa que nombra una figura (``stage``), o ``None``: la de la línea
+    principal. El nombre se compara tal cual con el de la etapa
+    (``stages[].name``) en todos los sitios: al leer el modelo
+    (:func:`plot_stage_errors`), en el escritor de la rama
+    (:func:`stage_figures`) y al dibujar (:func:`make_plots`)."""
+    stage = spec.get("stage") if isinstance(spec, dict) else None
+    return stage if isinstance(stage, str) else None
+
+
+def stage_figures(plots, stage: str) -> list[dict]:
+    """Figuras de ``plots`` que nombran la etapa ``stage``: sus instantes los
+    escribe la rama de esa etapa."""
+    return [p for p in (plots or []) if figure_stage(p) == stage]
+
+
+def plot_stage_errors(plots, branches: dict) -> list[str]:
+    """Errores, al leer el modelo, de las figuras que nombran una etapa
+    (``stage``). ``branches``: ``{nombre de la etapa: es estática}`` de las
+    perturbaciones que escriben archivos propios (``branch_stage_kinds``;
+    vacío sin etapas). La etapa tiene que ser una de ellas (las demás no
+    escriben archivos propios: sus resultados son los de la línea principal);
+    la de una figura ``diagram``, una perturbación estática (los diagramas
+    sólo se escriben en análisis estáticos), y en una perturbación estática
+    ``at`` sólo puede pedir sus dos instantes, 0 y 1."""
+    if not isinstance(plots, list):
+        return []
+    errors = []
+    for i, p in enumerate(plots):
+        stage = figure_stage(p)
+        if stage is None:
+            continue
+        ctx = f"output.plots[{i}].stage"
+        if stage not in branches:
+            where = (f"en este modelo, {', '.join(repr(n) for n in branches)}" if branches
+                     else "este modelo no tiene ninguna")
+            errors.append(f"{ctx}: {stage!r} no es una etapa con archivos propios; los escriben "
+                          f"las perturbaciones (un análisis lineal sobre una etapa): {where}. Los "
+                          f"resultados de las demás etapas son los de la línea principal (la "
+                          f"figura sin 'stage').")
+        elif p.get("type") == "diagram" and not branches[stage]:
+            errors.append(f"{ctx}: la etapa {stage!r} es en el tiempo; los diagramas de fuerzas "
+                          f"internas sólo se escriben en análisis estáticos (en el tiempo "
+                          f"faltarían la inercia y el amortiguamiento repartidos sobre el "
+                          f"elemento).")
+        elif branches[stage] and isinstance(p.get("at"), list):
+            other = [v for v in p["at"] if v != "final" and _is_number(v) and v not in (0, 1)]
+            if other:
+                errors.append(f"output.plots[{i}].at: la perturbación estática {stage!r} tiene "
+                              f"dos instantes, 0 (el estado de la etapa que continúa) y 1 (el "
+                              f"perturbado); se admiten 0, 1 y 'final', no {other}.")
     return errors
 
 
@@ -276,12 +342,32 @@ def _numbers(v, n) -> bool:
 # ----------------------------------------------------------------------------
 
 class ResultFiles:
-    """Archivos de resultados de un modelo: ``<carpeta>/<nombre>*``."""
+    """Archivos de resultados de un modelo: ``<carpeta>/<nombre>*``; con
+    ``stage``, los de la rama de esa etapa (:meth:`branch`)."""
 
     def __init__(self, base_dir, base_name, history_file=None):
         self.base_dir = Path(base_dir)
         self.base_name = base_name
+        # ``output.history.file`` tal como lo declara el YAML (sin el sufijo
+        # de una rama): de él sale la historia de cada rama.
+        self.history_file = history_file
+        self.stage = None
         self.history_path = self.base_dir / (history_file or f"{base_name}_historia.csv")
+
+    def branch(self, stage: str) -> "ResultFiles":
+        """Archivos de la rama de la etapa ``stage`` (ADR 0048 punto 10):
+        ``<nombre>_<etapa>*``, con los nombres que da el escritor de la rama
+        (``branch_file_name``, ``branch_history_file``)."""
+        from solidum.utils.output_writer import branch_file_name, branch_history_file
+        name = branch_file_name(stage)
+        if not name:
+            raise ValueError(f"La etapa {stage!r} no tiene un nombre válido para sus archivos.")
+        out = ResultFiles(self.base_dir, f"{self.base_name}_{name}",
+                          None if self.history_file is None
+                          else branch_history_file(self.history_file, name))
+        out.history_file = self.history_file
+        out.stage = stage
+        return out
 
     @classmethod
     def of_yaml(cls, yaml_path) -> "ResultFiles":
@@ -788,11 +874,17 @@ def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
         cb.set_label(spec.get("field_label") or field)
         cb.outline.set_visible(False)
     fig.suptitle(spec.get("title") or (f"Deformada × {scale:.3g}"
-                                       + (f", {spec.get('field_label') or field}" if field else "")),
+                                       + (f", {spec.get('field_label') or field}" if field else "")
+                                       + _stage_suffix(files)),
                  color=_INK, fontsize=10)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
+
+
+def _stage_suffix(files: ResultFiles) -> str:
+    """Rótulo de la etapa en el título por omisión de una figura de una rama."""
+    return "" if files.stage is None else f", etapa {files.stage}"
 
 
 def _step_of(path: Path):
@@ -809,7 +901,8 @@ def plot_curve(files: ResultFiles, spec: dict, out: Path) -> Path:
         path = Path(other)
         if not path.is_absolute():
             path = files.base_dir / path
-        runs.append((path.stem, ResultFiles.of_yaml(path)))
+        run = ResultFiles.of_yaml(path)
+        runs.append((path.stem, run if files.stage is None else run.branch(files.stage)))
     series = [(name, run, y) for name, run in runs for y in ys]
     labels = spec.get("labels")
     if labels is not None and len(labels) != len(series):
@@ -1159,7 +1252,7 @@ def plot_diagram(files: ResultFiles, spec: dict, out: Path) -> Path:
         ax.set_xlabel("x")
         ax.set_ylabel("y")
         side = " (del lado de la fibra en tracción)" if var == "M" else ""
-        ax.set_title(spec.get("title") or f"{var}{side}, {label}")
+        ax.set_title(spec.get("title") or f"{var}{side}, {label}{_stage_suffix(files)}")
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -1176,6 +1269,10 @@ def make_plots(files: ResultFiles, plots: list) -> list[Path]:
     for i, spec in enumerate(plots or []):
         out = _output_path(files, spec, i)
         out.parent.mkdir(parents=True, exist_ok=True)
-        written.append(_DRAW[spec["type"]](files, spec, out))
+        # Una figura que nombra una etapa lee los archivos de su rama; el
+        # archivo de la figura sigue el nombre del modelo.
+        stage = figure_stage(spec)
+        source = files if stage is None else files.branch(stage)
+        written.append(_DRAW[spec["type"]](source, spec, out))
         _log.info(f"Figura escrita: {out}")
     return written

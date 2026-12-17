@@ -165,6 +165,15 @@ def branch_file_name(stage_name: str) -> str:
     return name if re.search(r"[^\W_]", name, flags=re.UNICODE) else ""
 
 
+def branch_history_file(history_file: str, branch: str) -> str:
+    """Historia de la rama ``branch`` (nombre de archivo, :func:`branch_file_name`)
+    cuando la línea principal declara ``output.history.file``: el mismo
+    archivo con el sufijo ``_<rama>`` (``h.csv`` → ``h_<rama>.csv``). La usan el
+    escritor de la rama y las figuras que la nombran (``stage``)."""
+    stem = Path(history_file)
+    return str(stem.with_name(f"{stem.stem}_{branch}{stem.suffix}"))
+
+
 def branch_name_key(name: str) -> str:
     """Clave con la que se comparan dos nombres de archivo de rama: sin
     distinguir mayúsculas, como el sistema de archivos de Windows (NTFS) y el
@@ -492,7 +501,8 @@ class OutputWriter:
         ``<modelo>_<etapa>`` (historia ``<modelo>_<etapa>_historia.csv``, o
         ``<file>`` con el sufijo ``_<etapa>``; VTK, ``.pvd``, final, nube de
         puntos y diagramas), sin pre-proceso, archivo de cargas ni figuras,
-        que son de la línea principal.
+        que son de la línea principal (la que dibuja también, al terminar,
+        las figuras que nombran la rama con ``stage``).
     parent : OutputWriter, optional
         El escritor de la línea principal de una rama: el hijo toma su
         configuración ya resuelta (las columnas de la historia, con sus sondas
@@ -587,10 +597,13 @@ class OutputWriter:
         self._check_field_names()
         self.integration_points = bool(res.get("integration_points", False))
         # Archivo de diagramas (ADR 0044 §5): instantes propios, por omisión
-        # sólo el final; también los que pidan las figuras 'diagram'.
+        # sólo el final; también los que pidan las figuras 'diagram' de la
+        # línea principal (las que nombran una rama con 'stage' los piden a
+        # esa rama: open_branch).
+        from solidum.post.plots import figure_stage
         diag = res.get("diagrams", False)
         wanted = [p for p in (cfg.get("plots") or []) if isinstance(p, dict)
-                  and p.get("type") == "diagram"]
+                  and p.get("type") == "diagram" and figure_stage(p) is None]
         self.diagram_at: list = []
         self.diagram_stations = DIAGRAM_STATIONS
         if diag or wanted:
@@ -612,16 +625,16 @@ class OutputWriter:
         self.text_cfg = cfg.get("text_export") or {}
         self.export_text = bool(self.text_cfg.get("export", False))
         # Las figuras, el pre-proceso y el archivo de cargas son de la línea
-        # principal. Las figuras de una rama todavía no se pueden pedir (ni
-        # desde output.plots ni con solidum-post): sus archivos sí se escriben.
+        # principal. Las figuras de una rama (las que la nombran con 'stage')
+        # también las dibuja la línea principal, al terminar, cuando ya
+        # están escritos los archivos de todas las ramas.
         self.plots = [] if self.branch else (cfg.get("plots") or [])
         # Archivo de cargas del modelo, el que dibuja la figura 'mesh' (ADR 0039 §8).
         self._loads_file = any(isinstance(p, dict) and p.get("type") == "mesh"
                                for p in self.plots)
         self.history_file = (cfg.get("history") or {}).get("file")
         if self.history_file and self.branch:
-            stem = Path(self.history_file)
-            self.history_file = str(stem.with_name(f"{stem.stem}_{self.branch}{stem.suffix}"))
+            self.history_file = branch_history_file(self.history_file, self.branch)
         self.n_steps = 0
         self.last = None
         self.pvd: list = []
@@ -693,27 +706,44 @@ class OutputWriter:
         base más la de la perturbación, con sus cargas equivalentes), así que
         las reacciones y las fuerzas internas de los elementos 1D son las del
         resultado de la perturbación. Los diagramas de una rama estática se
-        escriben sólo en su instante final (``at`` con factores de la línea
-        principal no tiene sentido en la perturbación; revisión del plan del
-        paso C, hallazgo 10), y los VTK por instante, con ``all_steps`` o
-        ``every``. Los acumuladores de este escritor (la línea principal) no
+        escriben en su instante final si la línea principal pide diagramas
+        (``at`` con factores de la línea principal no tiene sentido en la
+        perturbación; revisión del plan del paso C, hallazgo 10) y en los
+        instantes que pidan las figuras ``diagram`` que la nombran
+        (``stage``), con los factores de la rama. Sus VTK por instante son
+        sus dos filas, la base y la perturbada, siempre que la línea
+        principal escriba instantes (:meth:`_want_vtk`). En toda rama, las
+        figuras ``deformed`` que la nombran le piden además los instantes de
+        su ``at`` (factores o tiempos de la rama): la frecuencia de la línea
+        principal está en sus propios factores y la figura no encontraría su
+        instante. Los acumuladores de este escritor (la línea principal) no
         ven la rama: la etapa siguiente continúa la base. Lo cierra quien lo
         abre (``finish`` al terminar, con la base aún instalada, o
         ``finish_stopped`` si se detiene)."""
+        from solidum.post.plots import stage_figures
         child = OutputWriter(self.domain, self.assembler, self._cfg, self._yaml_path, None,
                              static=self.static, staged=self.staged,
                              stage_prescribed=self._stage_prescribed,
                              stage_distributed_loads=self._stage_distributed_loads,
                              branch=stage_name, parent=self)
         child._branch_static = bool(static)
+        figures = stage_figures(self._cfg.get("plots"), stage_name)
+        instants = {float(v) for p in figures if p.get("type") == "deformed"
+                    for v in p.get("at", ["final"]) if v != "final"}
         if static:
             child.begin_stage(number, F_constant, F_reference, linearized=True)
             child._static_branch_pending = True
-            child._at_pending = []
-            child.diagram_at = ["final"] if self.diagram_at else []
-            child._diagram_pending = []
+            # Los factores 'at' de la línea principal no son los de la rama.
+            child._at_pending = sorted(instants)
+            at = ["final"] if self.diagram_at else []
+            for p in figures:
+                if p.get("type") == "diagram":
+                    at.extend(p.get("at", ["final"]))
+            child.diagram_at = at
+            child._diagram_pending = sorted({float(v) for v in at if v != "final"})
         else:
             child.begin_stage(number, None, None, linearized=True)
+            child._at_pending = sorted(set(child._at_pending) | instants)
         U0, t0 = start
         child._pending_start = (np.array(U0, dtype=float, copy=True), float(t0))
         return child
@@ -1135,15 +1165,25 @@ class OutputWriter:
 
     def _want_vtk(self, step, factor) -> bool:
         f = self.freq
+        # Instantes pendientes: los de 'at' y, en una rama, los que piden sus
+        # figuras (open_branch); se consumen aunque otra regla ya escriba el
+        # instante, para no repetirlo en el paso siguiente.
+        due = bool(self._at_pending) and factor >= self._at_pending[0] - 1e-12 * max(1.0, abs(factor))
+        while self._at_pending and factor >= self._at_pending[0] - 1e-12 * max(1.0, abs(factor)):
+            self._at_pending.pop(0)
+        if self._branch_static:
+            # La rama estática tiene dos instantes, la base (factor 0) y la
+            # perturbada (factor 1): se escriben los dos, con su .pvd, siempre
+            # que la línea principal escriba instantes. Los pasos ('every') y
+            # los factores ('at') de la línea principal no tienen sentido en
+            # la perturbación: con ellos la rama no escribía ningún instante
+            # (validación del paso C del ADR 0048, hueco H2, 2026-12-17).
+            return f != "last_step" or due
         if f == "all_steps":
             return True
         if isinstance(f, dict) and "every" in f:
-            return step % int(f["every"]) == 0
-        if self._at_pending and factor >= self._at_pending[0] - 1e-12 * max(1.0, abs(factor)):
-            while self._at_pending and factor >= self._at_pending[0] - 1e-12 * max(1.0, abs(factor)):
-                self._at_pending.pop(0)
-            return True
-        return False
+            return due or step % int(f["every"]) == 0
+        return due
 
     def step(self, step, U, factor):
         """Callback de paso convergido: ``(paso, U, factor de carga o tiempo)``.
