@@ -1799,7 +1799,8 @@ elements:
   \item \textbf{Elemento invertido} ($\det\mathbf F \le 0$ en un punto): el intento del paso no se acepta y el paso se repite más corto.
   \item \textbf{Rango de validez}: el aviso de rango (capítulo de solvers, \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}, 1 \% por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (\texttt{Elastic2D} y \texttt{VonMises2D}; con los demás materiales, sólo las del plano).
   \item \textbf{Salida}: \texttt{Sigma\_*} y \texttt{Von\_Mises} son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; \texttt{S\_*} y \texttt{Von\_Mises\_S}, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\sigma}). En la historia, \texttt{var: stress} (Cauchy) con \texttt{var: strain} (Almansi), y \texttt{var: pk2\_stress} con \texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}. El ángulo de la grieta fija se escribe en los dos ejes: \texttt{theta} (el del material, en la configuración inicial) y \texttt{theta\_current} (el de la deformada). La deformada se dibuja a escala real con \texttt{scale: auto}.
-  \item \textbf{Todavía no disponible}: la presión seguidora (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta), el kernel por lotes (los TL van por elemento), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
+  \item \textbf{Rendimiento}: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 \texttt{Quad4TL}: 1,3 ms por ensamblaje frente a 1,0 ms del \texttt{Quad4}). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango se calculan todavía elemento a elemento.
+  \item \textbf{Todavía no disponible}: la presión seguidora (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
 \end{itemize}
 
 \begin{lstlisting}[language=yaml]
@@ -4335,8 +4336,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 17 de diciembre de 2026, 07:22\\[0.5em]
-Commit Git: \texttt{03055f9}\\[1em]
+Compilado el 17 de diciembre de 2026, 09:09\\[0.5em]
+Commit Git: \texttt{5d9335e}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
