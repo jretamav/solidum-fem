@@ -700,14 +700,3 @@ def test_el_coste_de_las_salidas_de_taylor_no_depende_del_tamano_del_modelo():
     assert el.stored_energy(U) == esperado[1]
     for c, v in el.internal_forces(U, p.equivalent_loads.get(el.id)).components.items():
         np.testing.assert_array_equal(v, esperado[2].components[c])
-
-
-def test_una_familia_de_otra_formulacion_no_se_linealiza_sobre_una_etapa():
-    """Revisión del diff de B-i, hallazgo 6: las filas de la base valen para
-    pequeñas deformaciones; otra formulación por lotes (ADR 0046, paso 2) da
-    un error claro en vez de un desarrollo de Taylor sin u_b."""
-    dom, asm, tip, r = _etapa_plastica(True)
-    fam = asm.families[0]
-    fam.element_class = type("Quad4LotesNoLineal", (Quad4,), {"GEOMETRICALLY_NONLINEAR": True})
-    with pytest.raises(NotImplementedError, match="ADR 0046"):
-        fam.install_point_linearization(1, np.zeros((fam.n_elements * fam.n_gp, 15)), r.U)

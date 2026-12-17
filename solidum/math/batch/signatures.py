@@ -117,3 +117,64 @@ CAPTURE_SIG = types.void(
     F64_2,   # rows_out (N·n_gp, 2·n_sigma + n_sigma²)
     I8_1,    # flags    (N·n_gp,)
 )
+
+# ---------------------------------------------------------------------------
+# Lagrangiano total (ADR 0046, paso 2)
+# ---------------------------------------------------------------------------
+#
+# La cinemática del punto y su rigidez geométrica llegan al kernel TL como
+# funciones tipadas, igual que ``kin`` y ``mat``, y no como llamadas directas:
+# Numba incrusta en el código cacheado de un kernel las funciones que llama
+# directamente y sólo invalida su caché cuando cambia el archivo del kernel,
+# así que un cambio futuro de la cinemática TL no llegaría al camino por lotes
+# (revisión del arquitecto del plan del paso 2, hallazgo 1, *medido*). Con la
+# llamada por puntero, el kernel ejecuta siempre la versión vigente.
+#
+# ``J = tl_kin(dN_dX, u_e, F, E, B_L)``: de ``dN/dX`` ``(d, n)`` y ``u_e``
+# ``(d·n,)`` escribe ``F`` ``(d, d)``, ``E`` ``(n_sigma,)`` y ``B_L``
+# ``(n_sigma, d·n)`` y devuelve ``det F``. ``tl_geo(dN_dX, S, dV, K)`` suma a
+# ``K`` la rigidez geométrica del punto. 2D y 3D tienen la misma firma: la
+# dimensión la decide la función que se pasa.
+TL_KIN_SIG = types.float64(F64_2, F64_1, F64_2, F64_1, F64_2)
+TL_GEO_SIG = types.void(F64_2, F64_1, types.float64, F64_2)
+
+# kernel(grad, tl_kin, tl_geo, mat, X, u, pts, w, scale, S_in, S_out, params,
+#        C, K_out, F_out, sig_out, flags): ``FAMILY_SIG`` con el gradiente de
+# la referencia (``BATCH_GRADIENT``, firma ``KIN_SIG``) y las dos funciones TL.
+TL_FAMILY_SIG = types.void(
+    types.FunctionType(KIN_SIG),
+    types.FunctionType(TL_KIN_SIG),
+    types.FunctionType(TL_GEO_SIG),
+    types.FunctionType(MAT_SIG),
+    F64_3,   # X      (N, n_nodos, d)
+    F64_2,   # u      (N, n_dof)
+    F64_2,   # pts    (n_gp, d)
+    F64_1,   # w      (n_gp,)
+    F64_1,   # scale  (N,)
+    F64_2,   # S_in   (N·n_gp, n_state)
+    F64_2,   # S_out  (N·n_gp, n_state)
+    F64_1,   # params (n_par,)
+    F64_2,   # C      (n_sigma, n_sigma)
+    F64_3,   # K_out  (N, n_dof, n_dof)
+    F64_2,   # F_out  (N, n_dof)
+    F64_2,   # sig_out (N·n_gp, n_sigma)
+    I8_1,    # flags  (N·n_gp,)
+)
+
+# capture(grad, tl_kin, mat, X, u, pts, S_in, S_scratch, params, C, rows_out,
+#         flags): ``CAPTURE_SIG`` con la cinemática TL; filas ``[E_b, S_b,
+# vec(D_b)]``.
+TL_CAPTURE_SIG = types.void(
+    types.FunctionType(KIN_SIG),
+    types.FunctionType(TL_KIN_SIG),
+    types.FunctionType(MAT_SIG),
+    F64_3,   # X        (N, n_nodos, d)
+    F64_2,   # u        (N, n_dof)
+    F64_2,   # pts      (n_gp, d)
+    F64_2,   # S_in     (N·n_gp, n_state)
+    F64_2,   # S_scratch(N·n_gp, n_state)
+    F64_1,   # params   (n_par,)
+    F64_2,   # C        (n_sigma, n_sigma)
+    F64_2,   # rows_out (N·n_gp, 2·n_sigma + n_sigma²)
+    I8_1,    # flags    (N·n_gp,)
+)

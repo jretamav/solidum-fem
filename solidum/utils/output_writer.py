@@ -1777,13 +1777,13 @@ class _ElementProbe:
         """``[(familia, filas)]`` de los elementos en familia y ``(None,
         [elementos sueltos])``; se recalcula si alguna familia dejó de estar
         adoptada."""
-        from solidum.math.batch.postprocess import family_of
+        from solidum.math.batch.postprocess import output_family_of
         plan = getattr(self, "_plan", None)
         if plan is not None and all(f is None or f.adopted for f, _ in plan):
             return plan
         groups, loose = {}, []
         for el in self.elements:
-            fam = family_of(el)
+            fam = output_family_of(el)
             if fam is None:
                 loose.append(el)
             else:
@@ -1926,7 +1926,7 @@ class _ZoneGroup:
     miembro ``m`` entrega su energía almacenada."""
 
     def __init__(self, members: list, stored_ids=frozenset()):
-        from solidum.math.batch.postprocess import family_of
+        from solidum.math.batch.postprocess import output_family_of
         self.members = members
         self.stored = np.array([id(el) in stored_ids for el in members], dtype=bool)
         el0 = members[0]
@@ -1955,7 +1955,7 @@ class _ZoneGroup:
         self.n_flat = G.shape[2]
         self.f_prev = np.zeros((len(members), n_dof))
         self.u_prev = np.zeros((len(members), n_dof))
-        self._family_of = family_of
+        self._family_of = output_family_of
         self._plan = None
 
     def _gather_plan(self):

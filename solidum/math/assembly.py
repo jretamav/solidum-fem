@@ -496,14 +496,17 @@ class Assembler:
         23 en una columna corrotacional, *medido* por el teórico en la
         verificación de B-i, hallazgo 3); la alcanzaban
         ``internal_forces_at(U)``, ``build_solve_result(F_int=None)`` y la
-        historia. Las familias de pequeñas deformaciones no cambian (su
-        evaluación es su linealización); una familia de otra formulación debe
-        evaluar su linealización con el kernel de pequeñas deformaciones (ADR
-        0046, paso 2).
+        historia. Las familias reciben ``linearized``: las de pequeñas
+        deformaciones no cambian (su evaluación es su linealización); una de
+        cinemática no lineal (TL) evalúa el kernel de su padre con la base
+        virgen o en un análisis lineal, y el desarrollo de Taylor en la base
+        con una capturada (``Family.evaluate``; ADR 0046, paso 2).
 
         ``_forces_of`` (de uso interno: lo pasa la instalación de la base
         virgen) es ``{posición: máximo}``: guarda el máximo de ``|f_e|`` de los
-        elementos sueltos de esas posiciones, sin otra evaluación."""
+        elementos de esas posiciones, sueltos o en familia (el aviso no
+        depende de ``batch``; revisión del arquitecto del plan del paso 2 del
+        ADR 0046, hallazgo 8), sin otra evaluación."""
         if self._base is not None and not self._capturing:
             linearized = True
         self._ensure_topology()
@@ -524,7 +527,14 @@ class Assembler:
         U_current = np.asarray(U_current, dtype=np.float64)
 
         for fam in self._families:
-            fam.evaluate(U_current, data, F_int_global)
+            peaks = None
+            if _forces_of is not None and any(int(p) in _forces_of for p in fam.positions):
+                peaks = np.zeros(fam.n_elements)
+            fam.evaluate(U_current, data, F_int_global, linearized=linearized, force_peak=peaks)
+            if peaks is not None:
+                for e, pos in enumerate(fam.positions):
+                    if int(pos) in _forces_of:
+                        _forces_of[int(pos)] = float(peaks[e])
 
         elements = self._elements()
         for pos in self._loose:
@@ -1201,8 +1211,11 @@ class Assembler:
             views = []
             shared = None
             # Fuerzas internas en u = 0 de los elementos de cinemática no lineal
-            # (su rigidez geométrica; aviso (f) de los integradores lineales).
-            nonlinear = {}
+            # (su rigidez geométrica; aviso (f) de los integradores lineales),
+            # sueltos o en familia.
+            nonlinear = {int(pos): 0.0 for fam in self._families
+                         if getattr(fam.element_class, "GEOMETRICALLY_NONLINEAR", False)
+                         for pos in fam.positions}
             for pos in self._loose:
                 elem = elements[pos]
                 if _own_linearization(elem) or _needs_point_linearization(elem):

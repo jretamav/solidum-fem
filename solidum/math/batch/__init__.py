@@ -26,7 +26,13 @@ from solidum.math.batch.family import (
     family_key,
     material_is_batchable,
 )
-from solidum.math.batch.postprocess import family_of, gauss_states, group_by_family
+from solidum.math.batch.postprocess import (
+    family_of,
+    gauss_states,
+    group_by_family,
+    group_by_output_family,
+    output_family_of,
+)
 from solidum.math.batch.schema import StateSchema
 from solidum.math.batch.signatures import FAMILY_SIG, GAUSS_SIG, KIN_SIG, MAT_SIG
 from solidum.math.batch.state import BatchedElementState, FamilyState
@@ -43,6 +49,8 @@ __all__ = [
     "family_of",
     "gauss_states",
     "group_by_family",
+    "group_by_output_family",
+    "output_family_of",
     "KIN_SIG",
     "MAT_SIG",
     "FAMILY_SIG",

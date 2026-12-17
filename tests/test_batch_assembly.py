@@ -88,6 +88,18 @@ def _materials_for(strain_dim):
     }
 
 
+def _geom_of(name):
+    """Geometría de referencia de un elemento batchable: la suya o, en un
+    sólido de Lagrangiano total, la de su padre (derivada de la clase, no de
+    una lista de nombres; ADR 0046 punto 12)."""
+    if name in _GEOM:
+        return _GEOM[name]
+    for klass in ElementRegistry.get(name).__mro__[1:]:
+        if klass.__name__ in _GEOM and getattr(klass, 'BATCH_KINEMATICS', None) is not None:
+            return _GEOM[klass.__name__]
+    raise KeyError(name)
+
+
 def _make(name, nodes, material):
     cls = ElementRegistry.get(name)
     if name in ('Quad4Thermal', 'Hex8Thermal'):
@@ -102,7 +114,7 @@ def _make(name, nodes, material):
 def _domain_of(name, material, n_copies=3, perturb=0.04):
     """``n_copies`` elementos del mismo tipo con nodos propios, geometría
     perturbada y desplazados a lo largo de x."""
-    geom = np.asarray(_GEOM[name], dtype=float)
+    geom = np.asarray(_geom_of(name), dtype=float)
     d = geom.shape[1]
     span = geom[:, 0].max() - geom[:, 0].min()
     dom = Domain()
@@ -193,13 +205,13 @@ class TestEquivalenciaBarrido(unittest.TestCase):
                 continue
             if nombre in ('Quad4Thermal', 'Hex8Thermal'):
                 continue    # térmicos: caso propio abajo
-            if cls.BATCH_FORMULATION != 'small_strain':
-                continue    # Lagrangiano total: por elemento hasta su kernel (ADR 0046, paso 2)
+            # Desde el paso 2 del ADR 0046, también los sólidos en Lagrangiano
+            # total (su giro finito, en tests/test_solid_tl_batch.py).
             for etiqueta, material in _materials_for(cls.STRAIN_DIM).items():
                 with self.subTest(elemento=nombre, material=etiqueta):
                     self._check(nombre, material)
                     cubiertos += 1
-        self.assertGreaterEqual(cubiertos, 10 * 4)
+        self.assertGreaterEqual(cubiertos, 20 * 4)
 
     def _check(self, nombre, material):
         dom = _domain_of(nombre, material)
@@ -507,8 +519,6 @@ class TestKernelParalelo(unittest.TestCase):
                 continue
             if nombre in ('Quad4Thermal', 'Hex8Thermal'):
                 continue
-            if cls.BATCH_FORMULATION != 'small_strain':
-                continue    # Lagrangiano total: por elemento hasta su kernel (ADR 0046, paso 2)
             materiales = _materials_for(cls.STRAIN_DIM)
             for etiqueta in list(materiales)[:1] + [k for k in materiales if 'VonMises' in k or 'Damage' in k][:2]:
                 with self.subTest(elemento=nombre, material=etiqueta):
@@ -519,7 +529,7 @@ class TestKernelParalelo(unittest.TestCase):
                     for a, b in zip(serie, paralelo):
                         np.testing.assert_array_equal(a, b)
                     cubiertos += 1
-        self.assertGreaterEqual(cubiertos, 10 * 2)
+        self.assertGreaterEqual(cubiertos, 20 * 2)
 
     def test_bloques_parciales_y_varios_bloques(self):
         """Más elementos que ``PARALLEL_BLOCK`` y un último bloque incompleto."""

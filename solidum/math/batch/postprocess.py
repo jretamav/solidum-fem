@@ -25,14 +25,40 @@ def family_of(elem) -> Family | None:
     return fam
 
 
+def output_family_of(elem) -> Family | None:
+    """Familia por cuyos arreglos se lee la **salida** del elemento, o
+    ``None`` si se lee elemento a elemento: sin familia vigente, o con una
+    cuya formulación no lee su salida por arreglos
+    (``Family.reads_output_by_arrays``: las familias TL, cuyo almacén guarda
+    PK2, hasta el paso 3 del ADR 0046). Es el acceso único de los lectores de
+    la salida (VTK, nube de puntos, historia, zonas de energía,
+    :func:`gauss_states`); ninguno obtiene la familia de otra forma (prueba
+    sintáctica). :func:`family_of` responde otra pregunta: qué familia
+    evalúa el elemento."""
+    fam = family_of(elem)
+    if fam is None or not fam.reads_output_by_arrays:
+        return None
+    return fam
+
+
 def group_by_family(elements) -> tuple[dict[Family, list[int]], list[int]]:
     """Separa ``elements`` (secuencia) en ``{familia: [posiciones]}`` y la
     lista de posiciones sin familia. Las posiciones se refieren a
     ``elements``; dentro de cada familia se conserva el orden."""
+    return _group(elements, family_of)
+
+
+def group_by_output_family(elements) -> tuple[dict[Family, list[int]], list[int]]:
+    """:func:`group_by_family` con las familias por las que se lee la salida
+    (:func:`output_family_of`): la que usan los lectores de la salida."""
+    return _group(elements, output_family_of)
+
+
+def _group(elements, of) -> tuple[dict[Family, list[int]], list[int]]:
     groups: dict[Family, list[int]] = {}
     loose: list[int] = []
     for pos, elem in enumerate(elements):
-        fam = family_of(elem)
+        fam = of(elem)
         if fam is None:
             loose.append(pos)
         else:
@@ -56,7 +82,7 @@ def gauss_states(domain, U: np.ndarray) -> dict[int, dict]:
     no aparece en el resultado.
     """
     elements = list(domain.elements.values())
-    groups, loose = group_by_family(elements)
+    groups, loose = group_by_output_family(elements)
     out: dict[int, dict] = {}
     for fam, positions in groups.items():
         members = [elements[p] for p in positions]

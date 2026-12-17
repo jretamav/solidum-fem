@@ -43,6 +43,16 @@ class FamilyState:
         self.sig_committed = np.zeros((P, self.n_sigma))
         self.sig_trial = np.zeros((P, self.n_sigma))
         self.flags = np.zeros(P, dtype=np.int8)
+        # Con qué cinemática se calcularon los esfuerzos de prueba de cada
+        # elemento: ``True`` tras la evaluación linealizada en ``u = 0`` de una
+        # familia de cinemática no lineal (la del padre). Una por elemento y
+        # no por familia (revisión del arquitecto del plan del paso 2,
+        # hallazgo 6, que corrige lo fijado en M3 del paso 1): una evaluación
+        # directa de un miembro desde Python no debe cambiar la de sus
+        # hermanos. ``Family.evaluate`` la llena entera. En pequeñas
+        # deformaciones, siempre ``False``. La de los confirmados no se guarda:
+        # se deriva de la base instalada.
+        self.linearized_trial = np.zeros(self.n_elem, dtype=bool)
 
     @property
     def nbytes(self) -> int:
@@ -128,6 +138,16 @@ class _RowView:
 class BatchedElementState(ElementState):
     """``ElementState`` cuyo almacenamiento vive en un ``FamilyState``."""
 
+    @property
+    def linearized_trial(self) -> bool:
+        """La bandera del elemento en su familia
+        (:attr:`FamilyState.linearized_trial`)."""
+        return bool(self.family_state.linearized_trial[self.elem_index])
+
+    @linearized_trial.setter
+    def linearized_trial(self, value: bool) -> None:
+        self.family_state.linearized_trial[self.elem_index] = bool(value)
+
     def __init__(self, family_state: FamilyState, elem_index: int):
         # Sin super().__init__: no hay listas propias.
         self.num_ip = family_state.n_gp
@@ -150,13 +170,14 @@ class BatchedElementState(ElementState):
     def snapshot_trial(self):
         fs = self.family_state
         r = fs.rows(self.elem_index)
-        return (fs.S_trial[r].copy(), fs.sig_trial[r].copy())
+        return (fs.S_trial[r].copy(), fs.sig_trial[r].copy(), self.linearized_trial)
 
     def restore_trial(self, snapshot) -> None:
         fs = self.family_state
         r = fs.rows(self.elem_index)
         fs.S_trial[r] = snapshot[0]
         fs.sig_trial[r] = snapshot[1]
+        self.linearized_trial = snapshot[2]
 
     def reset_trial(self) -> None:
         fs = self.family_state
@@ -172,6 +193,7 @@ class BatchedElementState(ElementState):
         """Copia en las filas el contenido de un ``ElementState`` clásico."""
         if plain is None:
             return
+        self.linearized_trial = plain.linearized_trial
         n = min(plain.num_ip, self.num_ip)
         for i in range(n):
             self.vars[i] = plain.vars[i]
@@ -188,4 +210,5 @@ class BatchedElementState(ElementState):
         plain.vars_trial = [self.vars_trial[i] for i in range(self.num_ip)]
         plain.stresses = [self.stresses[i] for i in range(self.num_ip)]
         plain.stresses_trial = [self.stresses_trial[i] for i in range(self.num_ip)]
+        plain.linearized_trial = self.linearized_trial
         return plain

@@ -264,7 +264,8 @@ elements:
 - **Elemento invertido** ($\det\mathbf F \le 0$ en un punto): el intento del paso no se acepta y el paso se repite más corto.
 - **Rango de validez**: el aviso de rango (capítulo de solvers, `small_strain_limit`, 1 % por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (`Elastic2D` y `VonMises2D`; con los demás materiales, sólo las del plano).
 - **Salida**: `Sigma_*` y `Von_Mises` son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; `S_*` y `Von_Mises_S`, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen σ). En la historia, `var: stress` (Cauchy) con `var: strain` (Almansi), y `var: pk2_stress` con `var: green_lagrange_strain`. El ángulo de la grieta fija se escribe en los dos ejes: `theta` (el del material, en la configuración inicial) y `theta_current` (el de la deformada). La deformada se dibuja a escala real con `scale: auto`.
-- **Todavía no disponible**: la presión seguidora (una `pressure` sobre una cara TL es error salvo `follower: false`, la presión muerta), el kernel por lotes (los TL van por elemento), el amortiguamiento de Rayleigh con β en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
+- **Rendimiento**: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 `Quad4TL`: 1,3 ms por ensamblaje frente a 1,0 ms del `Quad4`). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango se calculan todavía elemento a elemento.
+- **Todavía no disponible**: la presión seguidora (una `pressure` sobre una cara TL es error salvo `follower: false`, la presión muerta), el amortiguamiento de Rayleigh con β en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
 
 ```yaml
 mesh: viga.geo

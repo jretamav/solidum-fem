@@ -549,6 +549,18 @@ class Element(ABC):
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
+        # La formulación cinemática del camino por lotes es un conjunto
+        # cerrado con kernels (tabla de ``math/batch/family.py``): se
+        # comprueba aquí, al definir la clase, una sola vez (revisión del
+        # arquitecto del plan del paso 2 del ADR 0046, hallazgo 11).
+        if cls.BATCH_FORMULATION not in BATCH_FORMULATIONS:
+            raise TypeError(
+                f"{cls.__name__}.BATCH_FORMULATION = {cls.BATCH_FORMULATION!r}: las "
+                f"formulaciones del camino por lotes son {list(BATCH_FORMULATIONS)}. Una "
+                f"formulación nueva necesita su entrada en BATCH_FORMULATIONS "
+                f"(solidum/core/element.py) y en la tabla de kernels de "
+                f"solidum/math/batch/family.py; sin kernel, el elemento no declara "
+                f"BATCH_KINEMATICS y va por elemento.")
         for name, advice in _FINAL_METHODS.items():
             if getattr(cls, name) is not getattr(Element, name):
                 raise TypeError(
@@ -863,7 +875,7 @@ class Element(ABC):
             return self.compute_element_state(u_e)
         if lin is not None and lin.captured and self.GEOMETRICALLY_NONLINEAR:
             K_b, f_b = lin.base_response(self)
-            du = np.asarray(u_e, dtype=np.float64) - lin.u_b
+            du = np.asarray(u_e, dtype=np.float64) - self._base_displacements()
             return K_b, f_b + K_b @ du
         return self.compute_linearized_state(u_e)
 

@@ -6,10 +6,9 @@ class ElementState:
     Gestiona las variables históricas y de estado interno en los puntos de integración
     de un elemento finito, resolviendo violaciones al SRP.
     """
-    # Valor de clase para los estados que no pasan por ``__init__`` (las
-    # vistas por lotes, ``BatchedElementState``, de familias de pequeñas
-    # deformaciones, cuya evaluación es su linealización). Una familia de otra
-    # formulación guardará la bandera en su ``FamilyState`` (ADR 0046, paso 2).
+    # Valor de clase para los estados que no pasan por ``__init__``. Las
+    # vistas por lotes (``BatchedElementState``) la redefinen como propiedad
+    # que lee la del elemento en su ``FamilyState`` (ADR 0046, paso 2).
     linearized_trial = False
 
     def __init__(self, num_ip: int, init_stress=None):

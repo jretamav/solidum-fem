@@ -10,15 +10,14 @@ los materiales se reutilizan sin cambio.
 
 Dos piezas:
 
-1. **Núcleos compilados por dimensión** (punto 2 del ADR 0046): de las
-   derivadas ``dN/dX`` del punto (las del gradiente del padre,
-   ``BATCH_GRADIENT``) y de ``u_e`` a ``F``, ``J = det F``, ``E`` en Voigt y
-   ``B_L(F)`` (:func:`_tl2d_kinematics`, :func:`_tl3d_kinematics`), y la
-   rigidez geométrica ``K_σ`` (:func:`_tl2d_geometric_stiffness`,
-   :func:`_tl3d_geometric_stiffness`). ``H = ∇₀u`` se forma con ``dN/dX`` y
-   ``u``, nunca restando posiciones (spec §2; lección del ADR 0007). La parte
-   material ``B_Lᵀ·C_t·B_L`` y ``B_Lᵀ·S`` usa los mismos integrandos que el
-   padre, de modo que con ``u = 0`` la rigidez es la del padre bit a bit.
+1. **Núcleos compilados por dimensión** (punto 2 del ADR 0046), en
+   :mod:`solidum.math.tl_kinematics` (los comparte el kernel por lotes de
+   ``math/batch/_kernels_tl.py``; paso 2): de las derivadas ``dN/dX`` del punto
+   (las del gradiente del padre, ``BATCH_GRADIENT``) y de ``u_e`` a ``F``,
+   ``J = det F``, ``E`` en Voigt y ``B_L(F)``, y la rigidez geométrica
+   ``K_σ``. La parte material ``B_Lᵀ·C_t·B_L`` y ``B_Lᵀ·S`` usa los mismos
+   integrandos que el padre, de modo que con ``u = 0`` la rigidez es la del
+   padre bit a bit.
 2. **Base** :class:`TotalLagrangianSolid`, que comparten los diez sólidos TL
    (``Quad4TL(TotalLagrangianSolid, Quad4)``). No define ``__init__``: el
    lector valida los argumentos por la firma del constructor del padre.
@@ -26,148 +25,12 @@ Dos piezas:
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
 
 from solidum.core.element import ElementInversionError
 from solidum.elements.solid_2d._shared import compute_integrands
 from solidum.elements.solid_3d._shared import _compute_integrands_3d
 from solidum.math.finite_strain import almansi_strain, stress_measures
-
-
-# ---------------------------------------------------------------------------
-# Núcleos compilados 2D (Voigt [E_11, E_22, 2E_12]; deformación o esfuerzo
-# plano: F_33 = 1 en la cinemática, spec §2).
-# ---------------------------------------------------------------------------
-
-@njit(cache=True)
-def _tl2d_kinematics(dN_dx, u_e, F, E, B):
-    """Cinemática TL 2D de un punto: escribe ``F`` ``(2, 2)``, ``E`` ``(3,)``
-    (Green-Lagrange en Voigt, cortante *engineering*) y ``B_L`` ``(3, 2n)``, y
-    devuelve ``J = det F`` (del plano).
-
-    ``dN_dx`` ``(2, n)`` son las derivadas respecto de las coordenadas de
-    referencia y ``u_e`` ``(2n,)`` los desplazamientos ``[ux_1, uy_1, …]``.
-    ``H_kI = Σ_a u_ak·N_a,I``; ``E = ½(H + Hᵀ + HᵀH)``. La columna del grado de
-    libertad ``k`` del nodo ``a`` de ``B_L`` es ``F_kI·N_a,I`` en las filas
-    normales y ``F_kI·N_a,J + F_kJ·N_a,I`` en la de cortante (spec §8)."""
-    n = dN_dx.shape[1]
-    H00 = 0.0
-    H01 = 0.0
-    H10 = 0.0
-    H11 = 0.0
-    for a in range(n):
-        ux = u_e[2 * a]
-        uy = u_e[2 * a + 1]
-        d0 = dN_dx[0, a]
-        d1 = dN_dx[1, a]
-        H00 += ux * d0
-        H01 += ux * d1
-        H10 += uy * d0
-        H11 += uy * d1
-    F00 = 1.0 + H00
-    F01 = H01
-    F10 = H10
-    F11 = 1.0 + H11
-    F[0, 0] = F00
-    F[0, 1] = F01
-    F[1, 0] = F10
-    F[1, 1] = F11
-    E[0] = H00 + 0.5 * (H00 * H00 + H10 * H10)
-    E[1] = H11 + 0.5 * (H01 * H01 + H11 * H11)
-    E[2] = H01 + H10 + (H00 * H01 + H10 * H11)
-    for a in range(n):
-        d0 = dN_dx[0, a]
-        d1 = dN_dx[1, a]
-        c = 2 * a
-        B[0, c] = F00 * d0
-        B[0, c + 1] = F10 * d0
-        B[1, c] = F01 * d1
-        B[1, c + 1] = F11 * d1
-        B[2, c] = F00 * d1 + F01 * d0
-        B[2, c + 1] = F10 * d1 + F11 * d0
-    return F00 * F11 - F01 * F10
-
-
-@njit(cache=True)
-def _tl2d_geometric_stiffness(dN_dx, S, dV, K):
-    """Suma a ``K`` ``(2n, 2n)`` la rigidez geométrica del punto,
-    ``(K_σ)_{ak,bl} = δ_kl·∇₀N_a·S·∇₀N_b·dV`` con ``S = [S_11, S_22, S_12]``
-    (cortante tensorial). ``S_33`` no entra: ``N_a,3 = 0`` (spec §9)."""
-    n = dN_dx.shape[1]
-    for a in range(n):
-        g0 = S[0] * dN_dx[0, a] + S[2] * dN_dx[1, a]
-        g1 = S[2] * dN_dx[0, a] + S[1] * dN_dx[1, a]
-        for b in range(n):
-            g = (g0 * dN_dx[0, b] + g1 * dN_dx[1, b]) * dV
-            K[2 * a, 2 * b] += g
-            K[2 * a + 1, 2 * b + 1] += g
-
-
-# ---------------------------------------------------------------------------
-# Núcleos compilados 3D (Voigt [11, 22, 33, 12, 23, 13], Reglas §5).
-# ---------------------------------------------------------------------------
-
-@njit(cache=True)
-def _tl3d_kinematics(dN_dx, u_e, F, E, B):
-    """Cinemática TL 3D de un punto: escribe ``F`` ``(3, 3)``, ``E`` ``(6,)``
-    y ``B_L`` ``(6, 3n)`` y devuelve ``J = det F``. Misma construcción que
-    :func:`_tl2d_kinematics`, con las filas de cortante en el orden de Voigt
-    del proyecto ``(12, 23, 13)``."""
-    n = dN_dx.shape[1]
-    H = np.zeros((3, 3))
-    for a in range(n):
-        for k in range(3):
-            uk = u_e[3 * a + k]
-            for i in range(3):
-                H[k, i] += uk * dN_dx[i, a]
-    for k in range(3):
-        for i in range(3):
-            F[k, i] = H[k, i]
-        F[k, k] += 1.0
-    # (HᵀH)_IJ = Σ_k H_kI·H_kJ
-    E[0] = H[0, 0] + 0.5 * (H[0, 0] * H[0, 0] + H[1, 0] * H[1, 0] + H[2, 0] * H[2, 0])
-    E[1] = H[1, 1] + 0.5 * (H[0, 1] * H[0, 1] + H[1, 1] * H[1, 1] + H[2, 1] * H[2, 1])
-    E[2] = H[2, 2] + 0.5 * (H[0, 2] * H[0, 2] + H[1, 2] * H[1, 2] + H[2, 2] * H[2, 2])
-    E[3] = H[0, 1] + H[1, 0] + (H[0, 0] * H[0, 1] + H[1, 0] * H[1, 1] + H[2, 0] * H[2, 1])
-    E[4] = H[1, 2] + H[2, 1] + (H[0, 1] * H[0, 2] + H[1, 1] * H[1, 2] + H[2, 1] * H[2, 2])
-    E[5] = H[0, 2] + H[2, 0] + (H[0, 0] * H[0, 2] + H[1, 0] * H[1, 2] + H[2, 0] * H[2, 2])
-    for a in range(n):
-        d0 = dN_dx[0, a]
-        d1 = dN_dx[1, a]
-        d2 = dN_dx[2, a]
-        for k in range(3):
-            c = 3 * a + k
-            f0 = F[k, 0]
-            f1 = F[k, 1]
-            f2 = F[k, 2]
-            B[0, c] = f0 * d0
-            B[1, c] = f1 * d1
-            B[2, c] = f2 * d2
-            B[3, c] = f0 * d1 + f1 * d0
-            B[4, c] = f1 * d2 + f2 * d1
-            B[5, c] = f0 * d2 + f2 * d0
-    return (F[0, 0] * (F[1, 1] * F[2, 2] - F[1, 2] * F[2, 1])
-            - F[0, 1] * (F[1, 0] * F[2, 2] - F[1, 2] * F[2, 0])
-            + F[0, 2] * (F[1, 0] * F[2, 1] - F[1, 1] * F[2, 0]))
-
-
-@njit(cache=True)
-def _tl3d_geometric_stiffness(dN_dx, S, dV, K):
-    """Rigidez geométrica 3D del punto, con
-    ``S = [S_11, S_22, S_33, S_12, S_23, S_13]``."""
-    n = dN_dx.shape[1]
-    for a in range(n):
-        x = dN_dx[0, a]
-        y = dN_dx[1, a]
-        z = dN_dx[2, a]
-        g0 = S[0] * x + S[3] * y + S[5] * z
-        g1 = S[3] * x + S[1] * y + S[4] * z
-        g2 = S[5] * x + S[4] * y + S[2] * z
-        for b in range(n):
-            g = (g0 * dN_dx[0, b] + g1 * dN_dx[1, b] + g2 * dN_dx[2, b]) * dV
-            K[3 * a, 3 * b] += g
-            K[3 * a + 1, 3 * b + 1] += g
-            K[3 * a + 2, 3 * b + 2] += g
+from solidum.math.tl_kinematics import POINT_FUNCTIONS
 
 
 def _voigt_to_tensor(v: np.ndarray, engineering: bool) -> np.ndarray:
@@ -198,11 +61,9 @@ def _principal_values(E_voigt: np.ndarray) -> np.ndarray:
 
 
 # Núcleos por dimensión espacial: (cinemática, rigidez geométrica, componentes
-# de Voigt).
-_KERNELS = {
-    2: (_tl2d_kinematics, _tl2d_geometric_stiffness, 3),
-    3: (_tl3d_kinematics, _tl3d_geometric_stiffness, 6),
-}
+# de Voigt). Las funciones son las de ``POINT_FUNCTIONS``, la misma tabla que
+# recibe el kernel por lotes (revisión del diff del paso 2, hallazgo 8).
+_KERNELS = {d: (*POINT_FUNCTIONS[d], nv) for d, nv in ((2, 3), (3, 6))}
 
 
 class TotalLagrangianSolid:

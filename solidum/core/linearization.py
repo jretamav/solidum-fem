@@ -472,8 +472,11 @@ class ElementLinearization:
         ``u_b`` con el estado confirmado (los ganchos dan la respuesta del
         registro, que en ``u_b`` es la de la ley), sin dejar huella en su
         estado de prueba. No se guardan (1.4 GB con 50 000 Hex20TL): se
-        recalculan bajo demanda, una evaluación por elemento."""
-        return evaluate_without_trace(elem, self.u_b.copy())
+        recalculan bajo demanda, una evaluación por elemento. ``u_b`` por su
+        acceso único, ``Element._base_displacements``: la vista compartida de
+        una familia no lo guarda y lo lee del campo de la base (un TL por
+        lotes; paso 2 del ADR 0046)."""
+        return evaluate_without_trace(elem, np.array(elem._base_displacements(), copy=True))
 
     def require_base(self, elem, u_e, what: str) -> None:
         """Error si ``u_e`` no son los desplazamientos de la base: ``what`` del

@@ -130,7 +130,7 @@ from solidum.core.domain import Domain
 from solidum.core.point_quantity import FLUX, JUMP, STRAIN, has_point_stress_output, point_quantity
 from solidum.core.section import Section
 from solidum.logging import get_logger
-from solidum.math.batch.postprocess import group_by_family
+from solidum.math.batch.postprocess import group_by_output_family
 
 try:
     import meshio
@@ -763,7 +763,7 @@ class VtkExporter:
         flux_by_type = {ct: np.zeros((len(c), 3)) for ct, c in conn_by_type.items()}
 
         # --- Campos por celda: familias por arreglos, el resto por elemento ---
-        groups, loose = group_by_family(elements)
+        groups, loose = group_by_output_family(elements)
         for fam, positions in groups.items():
             positions = [p for p in positions if slot[p] is not None]
             if not positions:
@@ -947,7 +947,7 @@ class VtkExporter:
         interfaces = [e for e in exported if _is_interface_cell(e)]
         names, _ = state_variable_names(elements + interfaces)
         blocks = []   # (posiciones, desplazamientos, σ (n, 6), ids, punto, {var: (n,)}, {campo: (n,)})
-        groups, loose = group_by_family(elements)
+        groups, loose = group_by_output_family(elements)
         for fam, positions in groups.items():
             if fam.is_thermal:
                 continue

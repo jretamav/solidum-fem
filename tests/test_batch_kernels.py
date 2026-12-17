@@ -184,11 +184,9 @@ class TestCinematicaDeElementos(unittest.TestCase):
             with self.subTest(elemento=nombre):
                 elem = ARNES_PROGRAMA_PRINCIPAL().construir(nombre)
                 q = point_quantity(type(elem))
-                # Los sólidos en Lagrangiano total siguen el camino por
-                # elemento hasta que exista su kernel (ADR 0046, paso 2).
-                esperado = ((q.kind == STRAIN and q.dim in (3, 6)
-                             and type(elem).BATCH_FORMULATION == "small_strain")
-                            or q.kind == FLUX)
+                # Desde el paso 2 del ADR 0046, también los sólidos en
+                # Lagrangiano total (kernel de su formulación).
+                esperado = (q.kind == STRAIN and q.dim in (3, 6)) or q.kind == FLUX
                 self.assertEqual(element_is_batchable(elem), esperado)
 
     def test_cinematica_integra_el_volumen_y_anula_traslaciones(self):
@@ -224,8 +222,37 @@ class TestCinematicaDeElementos(unittest.TestCase):
                     self.assertAlmostEqual(volumen * escala / esperado, 1.0, places=12)
 
     def test_cinematica_por_lotes_coincide_con_compute_gauss_state(self):
-        """Deformación por punto de Gauss: ``B_batch · u_e`` == la que reporta
-        ``compute_gauss_state`` (camino por elemento), en geometría perturbada."""
+        """Deformación por punto de Gauss de la cinemática por lotes == la que
+        reporta ``compute_gauss_state`` (camino por elemento), en geometría
+        perturbada. Por formulación (ADR 0046 punto 12): la deformación del
+        registro es la medida que declara la formulación, ``B·u`` en pequeñas
+        deformaciones y Green-Lagrange (de ``BATCH_GRADIENT`` y la cinemática
+        TL de los kernels) en Lagrangiano total, que difiere de ``B·u``."""
+        from solidum.core.element import BATCH_FORMULATIONS, SMALL_STRAIN, TOTAL_LAGRANGIAN
+        from solidum.math.tl_kinematics import tl2d_kinematics, tl3d_kinematics
+
+        def pequenas(elem, pts, coords, u_e, gs):
+            B = np.zeros((elem.STRAIN_DIM, len(u_e)))
+            for g in range(pts.shape[0]):
+                type(elem).BATCH_KINEMATICS(pts[g], coords, B)
+                np.testing.assert_allclose(B @ u_e, gs['strain'][g], rtol=1e-13, atol=1e-18)
+
+        def lagrangiano_total(elem, pts, coords, u_e, gs):
+            d = pts.shape[1]
+            nv = elem.STRAIN_DIM
+            dN = np.zeros((d, len(elem.nodes)))
+            F, E, B = np.zeros((d, d)), np.zeros(nv), np.zeros((nv, len(u_e)))
+            kin = tl2d_kinematics if d == 2 else tl3d_kinematics
+            for g in range(pts.shape[0]):
+                type(elem).BATCH_GRADIENT(pts[g], coords, dN)
+                kin(dN, u_e, F, E, B)
+                np.testing.assert_allclose(E, gs['green_lagrange_strain'][g],
+                                           rtol=1e-13, atol=1e-18)
+                # Mide algo distinto de B·u (si no, la prueba no distingue).
+                self.assertGreater(np.abs(E - B @ u_e).max(), 0.0)
+
+        por_formulacion = {SMALL_STRAIN: pequenas, TOTAL_LAGRANGIAN: lagrangiano_total}
+        self.assertEqual(set(por_formulacion), set(BATCH_FORMULATIONS))
         for nombre in nombres_programa_principal(ElementRegistry):
             if _es_termico(nombre):
                 continue
@@ -234,7 +261,6 @@ class TestCinematicaDeElementos(unittest.TestCase):
                 continue
             with self.subTest(elemento=nombre):
                 self._perturbed(elem)
-                kin = type(elem).BATCH_KINEMATICS
                 pts, _ = elem.batch_quadrature()
                 d = pts.shape[1]
                 coords = elem.batch_reference_coordinates(d)
@@ -249,10 +275,7 @@ class TestCinematicaDeElementos(unittest.TestCase):
                 U = np.zeros(eq)
                 U[elem.get_global_dof_indices()] = u_e
                 gs = elem.compute_gauss_state(U)
-                B = np.zeros((elem.STRAIN_DIM, n_dof))
-                for g in range(pts.shape[0]):
-                    kin(pts[g], coords, B)
-                    np.testing.assert_allclose(B @ u_e, gs['strain'][g], rtol=1e-13, atol=1e-18)
+                por_formulacion[type(elem).BATCH_FORMULATION](elem, pts, coords, u_e, gs)
 
     def test_jacobiano_invertido_devuelve_detj_no_positivo_sin_lanzar(self):
         """Contrato ``KIN_SIG``: la cinemática por lotes **no lanza** (una

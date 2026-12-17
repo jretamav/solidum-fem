@@ -6,11 +6,17 @@ número de nodos. La clave se deriva de atributos que ya existen; un
 elemento nuevo cae en su propia familia sin tocar el ensamblador.
 
 Un elemento participa en el camino por lotes si su clase declara
-``BATCH_KINEMATICS`` y su material declara ``STATE_SCHEMA`` y un kernel
-puntual (``batch_kernel()``). Si falta cualquiera de las dos cosas, el
-elemento queda en el camino por elemento de siempre, sin penalización
-de diseño: el kernel por lotes es una capacidad que cada componente
-declara, no un requisito del contrato.
+``BATCH_KINEMATICS`` (y la cinemática que pida su formulación) y su material
+declara ``STATE_SCHEMA`` y un kernel puntual (``batch_kernel()``). Si falta
+cualquiera de las dos cosas, el elemento queda en el camino por elemento de
+siempre, sin penalización de diseño: el kernel por lotes es una capacidad que
+cada componente declara, no un requisito del contrato.
+
+Tabla de formulaciones (ADR 0046 punto 3, paso 2): la formulación cinemática
+de la clase (``BATCH_FORMULATION``) elige los kernels de la familia. Pequeñas
+deformaciones (``kernels.py``, ``B`` de ``BATCH_KINEMATICS``) y Lagrangiano
+total (``_kernels_tl.py``, ``dN/dX`` de ``BATCH_GRADIENT``; importado al
+construir la primera familia TL). Una formulación fuera de la tabla es error.
 
 Por qué la instancia de material y no su clase: los parámetros del
 material (``E``, ``σ_y``, …) entran al kernel como constantes de la
@@ -21,12 +27,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from typing import Callable, NamedTuple
+
 from solidum.constants import BATCH_MEMORY_BUDGET_BYTES, BATCH_PARALLEL_DEFAULT
-from solidum.core.element import SMALL_STRAIN
+from solidum.core.element import SMALL_STRAIN, TOTAL_LAGRANGIAN, ElementInversionError
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.logging import get_logger
 from solidum.math.batch.kernels import (
     FLAG_BAD_JACOBIAN,
+    solid_family_capture_kernel,
+    solid_family_capture_kernel_parallel,
     solid_family_gauss_kernel,
     solid_family_gauss_kernel_parallel,
     solid_family_kernel,
@@ -36,6 +46,113 @@ from solidum.math.batch.schema import StateSchema
 from solidum.math.batch.state import BatchedElementState, FamilyState
 
 _log = get_logger("assembly.batch")
+
+
+class FormulationKernels(NamedTuple):
+    """Kernels de una formulación cinemática del camino por lotes (ADR 0046
+    punto 3).
+
+    - ``kinematics``: atributo de clase con la función cinemática que reciben
+      los kernels (``BATCH_KINEMATICS``: ``B`` y ``det J``; ``BATCH_GRADIENT``:
+      ``dN/dX`` y ``det J₀``).
+    - ``evaluate`` y ``capture``: ``(serie, paralelo)`` con las firmas
+      ``FAMILY_SIG`` y ``CAPTURE_SIG`` (``TL_FAMILY_SIG``, ``TL_CAPTURE_SIG``).
+    - ``gauss``: ``(serie, paralelo)`` del kernel de puntos de la salida
+      (``GAUSS_SIG``), o ``None`` si la formulación aún no lo tiene (TL, hasta
+      el paso 3 del ADR 0046): entonces los lectores de la salida leen la
+      familia elemento a elemento (``postprocess.output_family_of``) y sus
+      accesos de salida por arreglos son error. Es la única marca de la
+      salida por arreglos (revisión del diff del paso 2, hallazgo 1): una
+      familia sin kernel de puntos no puede reevaluar sus puntos con el de
+      otra formulación.
+    - ``evaluate_args`` y ``capture_args``: ``d → tupla`` de las funciones del
+      punto que reciben esos kernels detrás de la cinemática (las de
+      Lagrangiano total por dimensión; ninguna en pequeñas deformaciones).
+    - ``linearizes_to_parent``: su evaluación linealizada en ``u = 0`` (análisis
+      lineal, base virgen) es la de pequeñas deformaciones con la ``B`` de
+      ``BATCH_KINEMATICS`` (la del elemento padre; spec ``Quad4TL`` Q4), y con
+      una base capturada, el desarrollo de Taylor de su evaluación en la base
+      (ADR 0048 punto 6).
+    - ``flag_inverted`` y ``det_F``: marca de elemento invertido de sus
+      kernels (``None`` si la formulación no la tiene) y ``det F`` del punto
+      marcado, ``det_F(cinemática, punto, X_e, u_e)``, para el mensaje.
+    """
+    kinematics: str
+    evaluate: tuple
+    capture: tuple
+    evaluate_args: Callable
+    capture_args: Callable
+    gauss: tuple | None
+    linearizes_to_parent: bool
+    flag_inverted: int | None
+    det_F: Callable | None
+
+
+def _small_strain_kernels(kinematics: str) -> FormulationKernels:
+    return FormulationKernels(
+        kinematics,
+        (solid_family_kernel, solid_family_kernel_parallel),
+        (solid_family_capture_kernel, solid_family_capture_kernel_parallel),
+        evaluate_args=lambda d: (), capture_args=lambda d: (),
+        gauss=(solid_family_gauss_kernel, solid_family_gauss_kernel_parallel),
+        linearizes_to_parent=False, flag_inverted=None, det_F=None)
+
+
+def _total_lagrangian_kernels(kinematics: str) -> FormulationKernels:
+    # Importación perezosa (ADR 0046 punto 3): los kernels TL se compilan o
+    # se cargan del caché sólo en los análisis que tienen una familia TL.
+    from solidum.math.batch import _kernels_tl as kernels_tl
+    from solidum.math.batch import kernels
+    from solidum.math.tl_kinematics import POINT_FUNCTIONS, point_det_F
+    # Las constantes del kernel TL son copias (su caché no vería un cambio de
+    # las de kernels.py; revisión del arquitecto del plan del paso 2, hallazgo 1).
+    for name in ("FLAG_BAD_JACOBIAN", "PARALLEL_BLOCK"):
+        if getattr(kernels_tl, name) != getattr(kernels, name):
+            raise RuntimeError(
+                f"_kernels_tl.{name} = {getattr(kernels_tl, name)} y kernels.{name} = "
+                f"{getattr(kernels, name)}: las dos copias deben coincidir.")
+    # La salida de una familia TL por arreglos (Cauchy y Almansi desde el
+    # almacén de PK2; su kernel de puntos) es del paso 3: hasta entonces, sin
+    # kernel de puntos, elemento a elemento.
+    return FormulationKernels(
+        kinematics,
+        (kernels_tl.tl_family_kernel, kernels_tl.tl_family_kernel_parallel),
+        (kernels_tl.tl_family_capture_kernel, kernels_tl.tl_family_capture_kernel_parallel),
+        evaluate_args=lambda d: POINT_FUNCTIONS[d],
+        capture_args=lambda d: POINT_FUNCTIONS[d][:1],
+        gauss=None, linearizes_to_parent=True,
+        flag_inverted=kernels_tl.FLAG_INVERTED, det_F=point_det_F)
+
+
+# Formulación → (cinemática que exige la clase, cargador de sus kernels). La
+# cinemática vive sólo aquí: el cargador la recibe (revisión del diff del paso
+# 2, hallazgo 8). Las claves son el conjunto cerrado ``BATCH_FORMULATIONS`` de
+# ``core/element.py`` (lo comprueba una prueba).
+_FORMULATIONS = {
+    SMALL_STRAIN: ("BATCH_KINEMATICS", _small_strain_kernels),
+    TOTAL_LAGRANGIAN: ("BATCH_GRADIENT", _total_lagrangian_kernels),
+}
+_LOADED: dict[str, FormulationKernels] = {}
+
+
+def _formulation_entry(name: str):
+    entry = _FORMULATIONS.get(name)
+    if entry is None:
+        raise ValueError(
+            f"Formulación cinemática del camino por lotes desconocida: {name!r}. "
+            f"Las que tienen kernels son {sorted(_FORMULATIONS)} (BATCH_FORMULATIONS de "
+            f"solidum.core.element).")
+    return entry
+
+
+def formulation_kernels(name: str) -> FormulationKernels:
+    """Kernels de la formulación ``name`` (``BATCH_FORMULATION``); los carga
+    la primera vez. ``ValueError`` si no está en la tabla."""
+    kernels = _LOADED.get(name)
+    if kernels is None:
+        kinematics, loader = _formulation_entry(name)
+        kernels = _LOADED[name] = loader(kinematics)
+    return kernels
 
 
 def material_is_batchable(material) -> bool:
@@ -50,8 +167,11 @@ def material_is_batchable(material) -> bool:
 
 # Los ganchos de paso (``prepare_step``, P5; ``revise_step``, P9 del ADR 0041)
 # también cuentan: un elemento que toma decisiones discretas guarda estado que
-# el núcleo compilado no ve.
-_OWN_STATE_METHODS = ("compute_element_state", "commit_state", "prepare_step", "revise_step")
+# el núcleo compilado no ve. ``compute_linearized_state`` también: la familia
+# de una formulación de cinemática no lineal la sustituye por el kernel del
+# padre (revisión del arquitecto del plan del paso 2, hallazgo 7).
+_OWN_STATE_METHODS = ("compute_element_state", "compute_linearized_state", "commit_state",
+                      "prepare_step", "revise_step")
 
 
 def _has_own_state(cls) -> bool:
@@ -71,14 +191,15 @@ def _has_own_state(cls) -> bool:
 
 
 def element_is_batchable(elem) -> bool:
-    """El elemento declara cinemática compilada, no tiene estado propio y su
-    material es batchable."""
-    if getattr(type(elem), "BATCH_KINEMATICS", None) is None:
+    """El elemento declara cinemática compilada (la ``B`` de
+    ``BATCH_KINEMATICS`` y la que pida su formulación), no tiene estado propio
+    y su material es batchable. La formulación de la clase ya está en la tabla:
+    lo comprueba ``Element.__init_subclass__`` al definirla."""
+    cls = type(elem)
+    if getattr(cls, "BATCH_KINEMATICS", None) is None:
         return False
-    # El kernel por lotes es el de pequeñas deformaciones (ε = B·u). Los
-    # sólidos en Lagrangiano total siguen el camino por elemento hasta que
-    # exista su kernel (ADR 0046, paso 2).
-    if getattr(type(elem), "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN:
+    kinematics, _ = _formulation_entry(getattr(cls, "BATCH_FORMULATION", SMALL_STRAIN))
+    if getattr(cls, kinematics, None) is None:
         return False
     if _has_own_state(type(elem)):
         return False
@@ -111,14 +232,22 @@ class Family:
         self.elements = elements
         self.positions = np.asarray(positions, dtype=np.int64)
         self.parallel = BATCH_PARALLEL_DEFAULT if parallel is None else bool(parallel)
-        self.kernel = solid_family_kernel_parallel if self.parallel else solid_family_kernel
-        self.gauss_kernel = (solid_family_gauss_kernel_parallel if self.parallel
-                             else solid_family_gauss_kernel)
         elem0 = elements[0]
+        self.element_class = type(elem0)
+        # Kernels de la formulación de la clase (tabla, ADR 0046 punto 3).
+        self.formulation = getattr(self.element_class, "BATCH_FORMULATION", SMALL_STRAIN)
+        self._kernels = formulation_kernels(self.formulation)
+        pick = 1 if self.parallel else 0
+        self.kernel = self._kernels.evaluate[pick]
+        self.capture_kernel = self._kernels.capture[pick]
+        gauss = self._kernels.gauss
+        self.gauss_kernel = None if gauss is None else gauss[pick]
+        # Evaluación linealizada en u = 0 de una formulación de cinemática no
+        # lineal: la de pequeñas deformaciones con la B del padre.
+        self.linear_kernel = solid_family_kernel_parallel if self.parallel else solid_family_kernel
         # Familia térmica: el "esfuerzo" del kernel es k·∇T = −q.
         quantity = point_quantity(elem0)
         self.is_thermal = quantity.kind == FLUX
-        self.element_class = type(elem0)
         self.material = elem0.material
         N = len(elements)
 
@@ -131,7 +260,13 @@ class Family:
         self.n_dof = len(elem0.DOF_NAMES) * self.n_nodes
         self.n_sigma = int(quantity.dim)
 
-        self.kin_fn = self.element_class.BATCH_KINEMATICS
+        self.kin_fn = getattr(self.element_class, self._kernels.kinematics)
+        self.linear_kin_fn = self.element_class.BATCH_KINEMATICS
+        # Funciones del punto que reciben los kernels de la formulación (las
+        # de Lagrangiano total de la dimensión; ninguna en pequeñas
+        # deformaciones).
+        self._evaluate_args = tuple(self._kernels.evaluate_args(self.spatial_dim))
+        self._capture_args = tuple(self._kernels.capture_args(self.spatial_dim))
         self.mat_fn = self.material.batch_kernel()
         self.mat_params = np.ascontiguousarray(
             np.asarray(self.material.batch_params(), dtype=np.float64).reshape(-1))
@@ -199,6 +334,10 @@ class Family:
         # Base virgen instalada (``registry_point(trial)``: dónde vale el
         # registro de esfuerzos), o ``None`` (paso C-ii del ADR 0048).
         self._registry = None
+        # Tipo de la base instalada: ``None``, ``"virgin"`` o ``"captured"``
+        # (revisión del arquitecto del plan del paso 2, hallazgo 3): decide la
+        # evaluación linealizada de una formulación de cinemática no lineal.
+        self._base_kind = None
 
     # ------------------------------------------------------------------
     # Linealización de un análisis de rigidez fija (ADR 0048 punto 5)
@@ -209,21 +348,28 @@ class Family:
         """La familia evalúa la linealización de su material en vez de la ley."""
         return self._real_law is not None
 
-    def _require_small_strain_linearization(self, where: str) -> None:
-        """Las linealizaciones de una familia (la ley afín en la base virgen y
-        las filas de una base capturada) y su salida fuera del registro (la
-        reevaluación de :meth:`gauss_state`) son las de la cinemática de
-        pequeñas deformaciones: una familia de otra formulación (ADR 0046,
-        paso 2) o de cinemática no lineal necesitaría su propia linealización
-        (en ``u = 0`` y, con base capturada, el desarrollo de Taylor con ``u_b``
-        por elemento) y es error (revisión del diff de B-i, hallazgo 6; de
-        C-ii, hallazgo 9)."""
-        if (getattr(self.element_class, "BATCH_FORMULATION", SMALL_STRAIN) != SMALL_STRAIN
-                or getattr(self.element_class, "GEOMETRICALLY_NONLINEAR", False)):
+    @property
+    def reads_output_by_arrays(self) -> bool:
+        """Los lectores de la salida leen esta familia por arreglos
+        (``postprocess.output_family_of``): su formulación tiene kernel de
+        puntos. Una familia TL no (hasta el paso 3 del ADR 0046): su almacén
+        guarda PK2 y su salida se convierte elemento a elemento por la
+        plantilla ``point_output``."""
+        return self.gauss_kernel is not None
+
+    def _require_array_output(self, what: str) -> None:
+        """Los accesos de salida de la familia (:meth:`gauss_state`,
+        :meth:`output_point_stresses`, :meth:`points_out_of_plane_stress`)
+        leen el registro como esfuerzo de pequeñas deformaciones: en una
+        familia cuya formulación no lee su salida por arreglos sería PK2
+        rotulado como Cauchy, y es error (ADR 0046 punto 8, guarda hasta el
+        paso 3; también la reevaluación fuera del registro, revisión del diff
+        de B-i, hallazgo 6, y de C-ii, hallazgo 9)."""
+        if not self.reads_output_by_arrays:
             raise NotImplementedError(
-                f"Linealización {where} de una familia de {self.element_class.__name__}: "
-                f"sólo está la de pequeñas deformaciones; la de cinemática no lineal por "
-                f"lotes llega con el paso 2 del ADR 0046.")
+                f"{what} por arreglos de una familia de {self.element_class.__name__} "
+                f"(formulación {self.formulation}): su salida se lee elemento a elemento "
+                f"(point_output) hasta el paso 3 del ADR 0046.")
 
     def install_linearization(self, sigma0, D0, view) -> None:
         """Sustituye la ley del material por su linealización en la base
@@ -231,10 +377,10 @@ class Family:
         variables de prueba iguales a las confirmadas; ``view`` es la vista
         que reciben sus elementos (``elem.compute_gauss_state`` ve la misma
         linealización que la familia)."""
-        self._require_small_strain_linearization("en la base virgen")
         from solidum.materials._batch import affine_material_kernel
         if self._real_law is None:
             self._real_law = (self.mat_fn, self.mat_params, self.C)
+        self._base_kind = "virgin"
         self.mat_fn = affine_material_kernel
         self.mat_params = np.ascontiguousarray(
             np.asarray(sigma0, dtype=np.float64).reshape(self.n_sigma))
@@ -247,11 +393,9 @@ class Family:
         """Filas de la base capturada en ``U`` (ADR 0048 punto 5):
         ``[ε_b, σ_b, vec(D_b)]`` de cada punto, la respuesta de la ley real
         desde el estado confirmado e incremento nulo (la del ADR 0031), sin
-        tocar el estado de prueba."""
-        from solidum.math.batch.kernels import (
-            solid_family_capture_kernel,
-            solid_family_capture_kernel_parallel,
-        )
+        tocar el estado de prueba. En una familia TL, ``ε_b`` es la
+        deformación de Green-Lagrange y ``σ_b`` el PK2 (el kernel de captura
+        de su formulación)."""
         if self._real_law is not None:
             raise RuntimeError("Family.capture_base_rows con una linealización instalada.")
         n = self.n_sigma
@@ -260,12 +404,11 @@ class Family:
         u = np.ascontiguousarray(U[self.dof_indices], dtype=np.float64)
         st = self.state
         flags = np.zeros(P, dtype=np.int8)
-        capture = (solid_family_capture_kernel_parallel if self.parallel
-                   else solid_family_capture_kernel)
-        capture(
-            self.kin_fn, self.mat_fn, self.X, u, self.gp_points,
+        self.capture_kernel(
+            self.kin_fn, *self._capture_args, self.mat_fn, self.X, u, self.gp_points,
             st.S_committed, np.empty_like(st.S_trial), self.mat_params, self.C, rows, flags)
         self._raise_if_bad_jacobian(flags)
+        self._raise_if_inverted(flags, u)
         self._report_material_flags(flags)
         return rows
 
@@ -279,8 +422,8 @@ class Family:
         (:meth:`install_linearization`); sin ella (ley elástica lineal), una
         vista virgen sin registro, que no cambia su respuesta."""
         from solidum.core.linearization import ElementLinearization
-        self._require_small_strain_linearization("en la base virgen")
         self._registry = base
+        self._base_kind = "virgin"
         if view is None:
             view = ElementLinearization(base.id, zero_base=True, capturing=False, registry=base)
             for elem in self.elements:
@@ -295,6 +438,7 @@ class Family:
         hallazgo 1)."""
         from solidum.core.linearization import ElementLinearization
         self._base_U = base_U
+        self._base_kind = "captured"
         view = ElementLinearization(base_id, zero_base=False, capturing=False, base_U=base_U)
         for elem in self.elements:
             elem._linearization = view
@@ -314,10 +458,10 @@ class Family:
         (paso C)."""
         from solidum.core.linearization import ElementLinearization
         from solidum.materials._batch import point_affine_material_kernel
-        self._require_small_strain_linearization("sobre una etapa no lineal")
         if self._real_law is None:
             self._real_law = (self.mat_fn, self.mat_params, self.C)
         self.mat_fn = point_affine_material_kernel
+        self._base_kind = "captured"
         self._base_rows = np.ascontiguousarray(rows, dtype=np.float64)
         self._no_state = np.zeros((self._base_rows.shape[0], 0))
         np.copyto(self.state.S_trial, self.state.S_committed)
@@ -347,6 +491,7 @@ class Family:
         self._no_state = None
         self._base_U = None
         self._registry = None
+        self._base_kind = None
         for elem in self.elements:
             elem._linearization = None
 
@@ -406,21 +551,46 @@ class Family:
     # ------------------------------------------------------------------
 
     def evaluate(self, U: np.ndarray, data: np.ndarray, F_int: np.ndarray,
-                 keep_trial: bool = False) -> None:
+                 keep_trial: bool = False, linearized: bool = False,
+                 force_peak: np.ndarray | None = None) -> None:
         """Evalúa ``K_e`` y ``F_int_e`` de todos los elementos en ``U`` y los
         vuelca en el vector COO ``data`` (contiguo, ``float64``) y en
         ``F_int``. Escribe el estado y los esfuerzos **trial** de la familia,
         salvo con ``keep_trial=True`` (evaluación auxiliar, p. ej. la rigidez
         en ``u = 0`` de ``assemble_system``): entonces el trial previo se
-        restaura al salir, como hace ``Element.compute_global_stiffness``."""
+        restaura al salir, como hace ``Element.compute_global_stiffness``.
+
+        ``linearized`` es la evaluación de un análisis de rigidez fija (la de
+        ``Element.linearized_response``; ADR 0046 punto 10, ADR 0048 punto 6).
+        En pequeñas deformaciones no cambia nada (la evaluación es su
+        linealización). En una formulación de cinemática no lineal
+        (``linearizes_to_parent``), la tabla de la revisión del arquitecto del
+        plan del paso 2 (hallazgo 3), la del camino por elemento:
+
+        - ``linearized`` con una base **capturada**: el desarrollo de Taylor
+          de su respuesta en la base, ``K_b`` y ``f_b + K_b·(u − u_b)``, con
+          ``K_b`` y ``f_b`` del kernel de la formulación en ``u_b`` con la ley
+          de la familia, sin tocar el estado de prueba ni su bandera;
+        - ``linearized`` sin base o con la virgen: la del padre, el kernel de
+          pequeñas deformaciones con ``BATCH_KINEMATICS``, que anota la
+          cinemática linealizada en el estado (spec ``Quad4TL`` Q4);
+        - sin ``linearized`` (Newton, pasada de captura, ``assemble_system``):
+          el kernel de la formulación con la ley instalada (real, afín
+          constante o afín por punto); nunca Taylor.
+
+        ``force_peak`` ``(N,)``, si se da, recibe el máximo de ``|f_e|`` de cada
+        elemento (el aviso de fuerzas iniciales de la base virgen, sin
+        depender de si el elemento va en familia)."""
         if keep_trial:
             st = self.state
-            saved = (st.S_trial.copy(), st.sig_trial.copy())
+            saved = (st.S_trial.copy(), st.sig_trial.copy(), st.linearized_trial.copy())
             try:
-                self.evaluate(U, data, F_int, keep_trial=False)
+                self.evaluate(U, data, F_int, keep_trial=False, linearized=linearized,
+                              force_peak=force_peak)
             finally:
                 np.copyto(st.S_trial, saved[0])
                 np.copyto(st.sig_trial, saved[1])
+                np.copyto(st.linearized_trial, saved[2])
             return
         if self.ptr_start is None:
             raise RuntimeError("Family.evaluate: la familia no tiene posición en la COO.")
@@ -434,6 +604,23 @@ class Family:
         # Con una base capturada, el kernel afín por punto lee las filas de la
         # base en el lugar de las de estado y no escribe variables internas.
         S_in, S_out = self._state_rows()
+        sig_out = st.sig_trial
+        kernel, kin, args = self.kernel, self.kin_fn, self._evaluate_args
+        u_eval, du = u, None
+        nonlinear = self._kernels.linearizes_to_parent
+        if nonlinear and linearized and self._base_kind == "captured":
+            # Taylor en la base: el kernel se evalúa en u_b hacia zonas de
+            # trabajo; el estado de prueba (el de la base) no cambia.
+            u_eval = np.ascontiguousarray(self._base_U[self.dof_indices], dtype=np.float64)
+            du = u - u_eval
+            if S_out is st.S_trial:
+                S_out = np.empty_like(st.S_trial)
+            sig_out = np.empty_like(st.sig_trial)
+        elif nonlinear and linearized:
+            kernel, kin, args = self.linear_kernel, self.linear_kin_fn, ()
+            st.linearized_trial.fill(True)
+        else:
+            st.linearized_trial.fill(False)
         for e0 in range(0, N, self.chunk):
             e1 = min(N, e0 + self.chunk)
             n = e1 - e0
@@ -441,15 +628,20 @@ class Family:
             p0 = self.ptr_start + e0 * n2
             K_out = data[p0:p0 + n * n2].reshape(n, n_dof, n_dof)
             F_out = self._F_out[:n]
-            self.kernel(
-                self.kin_fn, self.mat_fn,
-                self.X[e0:e1], u[e0:e1], self.gp_points, self.gp_weights,
+            kernel(
+                kin, *args, self.mat_fn,
+                self.X[e0:e1], u_eval[e0:e1], self.gp_points, self.gp_weights,
                 self.scale[e0:e1],
                 S_in[r0:r1], S_out[r0:r1],
                 self.mat_params, self.C,
-                K_out, F_out, st.sig_trial[r0:r1], st.flags[r0:r1],
+                K_out, F_out, sig_out[r0:r1], st.flags[r0:r1],
             )
             self._raise_if_bad_jacobian(st.flags[r0:r1], e0)
+            self._raise_if_inverted(st.flags[r0:r1], u_eval, e0)
+            if du is not None:
+                F_out += np.einsum("eij,ej->ei", K_out, du[e0:e1])
+            if force_peak is not None:
+                force_peak[e0:e1] = np.max(np.abs(F_out), axis=1)
             F_int += np.bincount(
                 self.dof_flat[e0 * n_dof:e1 * n_dof],
                 weights=F_out.reshape(-1), minlength=F_int.shape[0],
@@ -479,6 +671,24 @@ class Family:
             f"id={ids if len(ids) > 1 else ids[0]}{more}. Revisa la conectividad "
             f"(orden de nodos) o la distorsión del elemento."
         )
+
+    def _raise_if_inverted(self, flags: np.ndarray, u: np.ndarray, e_offset: int = 0) -> None:
+        """Convierte la marca de elemento invertido de los kernels de una
+        formulación de cinemática no lineal (``det F ≤ 0``) en la
+        ``ElementInversionError`` del camino por elemento, con el id del
+        primer elemento marcado, su punto y su ``det F`` (ADR 0046 punto 4).
+        ``u`` son los desplazamientos locales de toda la familia con que se
+        evaluó; ``e_offset``, el primer elemento de ``flags``."""
+        mark = self._kernels.flag_inverted
+        if mark is None:
+            return
+        bad = np.flatnonzero(flags == mark)
+        if bad.size == 0:
+            return
+        r = int(bad[0])
+        e, g = e_offset + r // self.n_gp, r % self.n_gp
+        det_F = self._kernels.det_F(self.kin_fn, self.gp_points[g], self.X[e], u[e])
+        raise ElementInversionError(self.elements[e].id, self.element_class.__name__, g, det_F)
 
     def _report_material_flags(self, flags: np.ndarray) -> None:
         n_flagged = int(np.count_nonzero(flags > 0))
@@ -524,6 +734,7 @@ class Family:
         ``self.elements[i].compute_gauss_state(U)`` (salvo el último bit
         del orden de suma de ``B·u``).
         """
+        self._require_array_output("compute_gauss_state")
         N = self.n_elements
         n_gp = self.n_gp
         n_sig = self.n_sigma
@@ -548,6 +759,7 @@ class Family:
         en ``U``, desde el estado confirmado (o las filas de la base) y sin
         tocar el de prueba: el núcleo de :meth:`gauss_state`, que evalúa cada
         elemento por separado (un subconjunto da los mismos bits)."""
+        self._require_array_output("La reevaluación de los puntos")
         n_gp = self.n_gp
         n_sig = self.n_sigma
         st = self.state
@@ -615,6 +827,7 @@ class Family:
         con una base instalada, el del modelo linealizado en ``U``: su
         reevaluación (la de :meth:`gauss_state`, con la ley afín por punto o
         la elástica de la familia), sin tocar el estado."""
+        self._require_array_output("El esfuerzo de salida")
         st = self.state
         stored = st.sig_trial if trial else st.sig_committed
         rows = (np.arange(stored.shape[0]) if rows is None
@@ -677,6 +890,7 @@ class Family:
             out_of_plane_linearization,
             undeclared_out_of_plane_error,
         )
+        self._require_array_output("La componente fuera del plano")
         S = self.state.S_trial if trial else self.state.S_committed
         if rows is not None:
             S = S[rows]
