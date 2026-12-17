@@ -702,7 +702,9 @@ def violaciones_de_tangente(material, cual, estados, rng) -> list[str]:
     """Estados en que ``out_of_plane_<cual>_tangent`` no es la derivada de la
     fórmula (diferencias centrales con un paso relativo de 10⁻⁷: la
     probabilidad de caer sobre un cambio de rama es despreciable) o en que la
-    versión por arreglos del esfuerzo difiere de la puntual."""
+    versión por arreglos (``batch_out_of_plane_<cual>_tangent``) difiere de la
+    puntual (también la de la deformación desde el paso 3 del ADR 0046;
+    revisión del arquitecto del diff, hallazgo 8)."""
     from solidum.math.batch.schema import StateSchema
     g = getattr(material, f"out_of_plane_{cual}")
     J = getattr(material, f"out_of_plane_{cual}_tangent")
@@ -720,15 +722,14 @@ def violaciones_de_tangente(material, cual, estados, rng) -> list[str]:
             dado = np.asarray(J(s, estado), dtype=float).reshape(-1)
             if not np.allclose(dado, fd, rtol=1e-5, atol=1e-7):
                 malas.append(f"estado {k}: {dado} frente a {fd}")
-            if cual == "stress":
-                fila = np.zeros(schema.n_state)
-                if estado is not None:
-                    schema.pack(estado, fila)
-                sigmas.append(s)
-                filas.append(fila)
+            fila = np.zeros(schema.n_state)
+            if estado is not None:
+                schema.pack(estado, fila)
+            sigmas.append(s)
+            filas.append(fila)
     if sigmas:
         S = np.array(filas).reshape(len(filas), schema.n_state)
-        por_lotes = material.batch_out_of_plane_stress_tangent(np.array(sigmas), S)
+        por_lotes = getattr(material, f"batch_out_of_plane_{cual}_tangent")(np.array(sigmas), S)
         puntual = np.array([np.asarray(J(s, schema.unpack(f)), dtype=float).reshape(-1)
                             for s, f in zip(sigmas, S)])
         if not np.allclose(por_lotes, puntual, rtol=1e-13, atol=0.0):

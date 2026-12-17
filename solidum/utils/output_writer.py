@@ -75,6 +75,7 @@ from solidum.core.point_quantity import JUMP, STRAIN, has_point_stress_output, p
 from solidum.utils.element_selection import pad3, select_elements
 from solidum.core.element import converts_own_state, defines_nodal_forces
 from solidum.logging import get_logger
+from solidum.math.batch.postprocess import OutputPlan
 
 _log = get_logger("output")
 
@@ -572,6 +573,8 @@ class OutputWriter:
         # Elementos que entregan su energía almacenada; None mientras ninguna
         # columna pida 'elastic' o 'dissipated' (ADR 0043 §5).
         self._stored_elements = None
+        # Su plan de lectura por familias (``OutputPlan``; ADR 0046, paso 3).
+        self._stored_plan = None
         # Rama: ``(W, E)`` de su primera fila (la base). Desde ahí la energía
         # almacenada es la del modelo linealizado, ``E = E_b + (W − W_b)``, y
         # la disipada queda en la de la base (Q16 (g2), decisión del usuario
@@ -768,6 +771,7 @@ class OutputWriter:
         self._U_prev = None if parent._U_prev is None else np.array(parent._U_prev, copy=True)
         self._F_prev = None if parent._F_prev is None else np.array(parent._F_prev, copy=True)
         self._stored_elements = parent._stored_elements
+        self._stored_plan = parent._stored_plan
         for name in ("_K0_scale", "_f0_elements"):
             if hasattr(parent, name):
                 setattr(self, name, getattr(parent, name))
@@ -1120,6 +1124,7 @@ class OutputWriter:
                     f"(elásticos y de daño). No se conoce para {unknown[:6]}. El trabajo externo "
                     f"('external_work') sí está disponible.")
             self._stored_elements = known
+            self._stored_plan = OutputPlan(known)
             coords = np.array([list(n.coordinates) + [0.0] * (3 - len(n.coordinates))
                                for n in self.domain.nodes.values()])
             size = float(np.linalg.norm(coords.max(axis=0) - coords.min(axis=0))) if len(coords) else 0.0
@@ -1148,10 +1153,15 @@ class OutputWriter:
             if nonlinear:
                 U0 = np.zeros(self.domain.total_dofs)
                 # Deja el estado de prueba de cada elemento en U = 0 (como la
-                # F_int(0) de arriba); los corrotacionales van por elemento.
+                # F_int(0) de arriba); las familias, por arreglos (ADR 0046,
+                # paso 3), y los sueltos (corrotacionales), por elemento.
                 self.assembler.assemble_non_linear_system(U0)
-                self._f0_elements = max(float(np.max(np.abs(el.nodal_forces(U0, trial=True))))
-                                        for el in nonlinear)
+                groups, loose = OutputPlan(nonlinear).resolve()
+                peaks = [float(np.max(np.abs(g.family.nodal_forces(U0, True, g.members)),
+                                      initial=0.0)) for g in groups]
+                peaks += [float(np.max(np.abs(nonlinear[p].nodal_forces(U0, trial=True))))
+                          for p in loose]
+                self._f0_elements = max(peaks)
         return self._f0_elements
 
     # ------------------------------------------------------------------
@@ -1307,7 +1317,7 @@ class OutputWriter:
                 # energía almacenada (interfaces; ADR 0043 §5).
                 E = 0.5 * float(U @ F_int)
                 if self._stored_elements:
-                    E += _stored_energy_correction(self._stored_elements, U, self._read_trial)
+                    E += _stored_energy_correction(self._stored_plan, U, self._read_trial)
                 if self.branch:
                     # La primera fila de la rama es su estado base.
                     self._branch_energy = (self._W, E)
@@ -1525,43 +1535,70 @@ def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
     las interfaces cuya ley no la define y, en los demás elementos, los que no
     descargan por la secante. Fuera de las interfaces la energía es ``½·u_e·f_e``
     (ADR 0038) o, en los geométricamente no lineales, ``½·q·v`` (enmienda del
-    2026-11-29): las dos son la recuperable sólo con materiales de la secante."""
+    2026-11-29): las dos son la recuperable sólo con materiales de la secante.
+
+    La clasificación sólo depende de la clase del elemento y de sus
+    materiales: se calcula una vez por ``(clase, materiales)`` (revisión del
+    arquitecto del plan del paso 3 del ADR 0046, hallazgo 9), con y sin
+    familias."""
     U0 = np.zeros(n_dofs)
     known, unknown = [], set()
+    verdicts: dict = {}
     for el in elements:
-        try:
-            energy = el.stored_energy(U0)
-        except NotImplementedError:
-            unknown.update(type(m).__name__ for m in el.materials())
-            continue
-        if energy is None or not _is_interface(el):
-            non_secant = _non_secant(el)
-            if non_secant:
-                unknown.update(non_secant)
-                continue
-        if energy is None:
-            continue
-        # Contrato de la pareja (ADR 0043 §5): quien entrega su energía da
-        # también el f_e del mismo estado; y G_e (force_matrix) es fija, de
-        # desplazamientos pequeños. Se comprueba aquí, al crear la columna, y
-        # no en el primer paso.
-        if not defines_nodal_forces(el):
-            raise TypeError(f"{type(el).__name__}(id={el.id}) define compute_stored_energy sin "
-                            f"compute_nodal_forces (ADR 0043 §5).")
-        if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and _is_interface(el):
-            raise ValueError(
-                f"{type(el).__name__}(id={el.id}): las energías de la historia usan la matriz "
-                f"G_e de desplazamientos pequeños de las interfaces; con desplazamientos "
-                f"grandes no están disponibles.")
-        known.append(el)
+        key = (type(el), tuple(id(m) for m in el.materials()))
+        verdict = verdicts.get(key)
+        if verdict is None:
+            verdict = verdicts[key] = _stored_energy_verdict(el, U0)
+        kind, names = verdict
+        unknown.update(names)
+        if kind == "known":
+            known.append(el)
     return known, sorted(unknown)
 
 
-def _stored_energy_correction(elements, U: np.ndarray, trial: bool) -> float:
-    """``Σ_e (E_e − ½·u_e·f_e)`` de los elementos que entregan su energía: lo
-    que hay que sumar a ``½·U·F_int`` para tener ``Σ_e E_e``."""
+def _stored_energy_verdict(el, U0) -> tuple[str, list[str]]:
+    """``("known" | "unknown" | "none", materiales sin energía conocida)`` de
+    un elemento (los de su clase con sus materiales): la regla de
+    :func:`_stored_energy_split`."""
+    try:
+        energy = el.stored_energy(U0)
+    except NotImplementedError:
+        return "unknown", [type(m).__name__ for m in el.materials()]
+    if energy is None or not _is_interface(el):
+        non_secant = _non_secant(el)
+        if non_secant:
+            return "unknown", non_secant
+    if energy is None:
+        return "none", []
+    # Contrato de la pareja (ADR 0043 §5): quien entrega su energía da
+    # también el f_e del mismo estado; y G_e (force_matrix) es fija, de
+    # desplazamientos pequeños. Se comprueba aquí, al crear la columna, y
+    # no en el primer paso.
+    if not defines_nodal_forces(el):
+        raise TypeError(f"{type(el).__name__}(id={el.id}) define compute_stored_energy sin "
+                        f"compute_nodal_forces (ADR 0043 §5).")
+    if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and _is_interface(el):
+        raise ValueError(
+            f"{type(el).__name__}(id={el.id}): las energías de la historia usan la matriz "
+            f"G_e de desplazamientos pequeños de las interfaces; con desplazamientos "
+            f"grandes no están disponibles.")
+    return "known", []
+
+
+def _stored_energy_correction(plan, U: np.ndarray, trial: bool) -> float:
+    """``Σ_e (E_e − ½·u_e·f_e)`` de los elementos que entregan su energía (su
+    ``OutputPlan``): lo que hay que sumar a ``½·U·F_int`` para tener ``Σ_e
+    E_e``. Los miembros de una familia, por arreglos (``energy_and_forces``,
+    una pasada; ADR 0046, paso 3); los sueltos, elemento a elemento."""
+    groups, loose = plan.resolve()
     total = 0.0
-    for el in elements:
+    for g in groups:
+        fam = g.family
+        E_e, f_e = fam.energy_and_forces(U, trial, g.members)
+        u_e = U[fam.dof_indices[g.members]]
+        total += float(np.sum(E_e - 0.5 * np.einsum("ei,ei->e", u_e, f_e)))
+    for p in loose:
+        el = plan.elements[p]
         u_e = U[el.get_global_dof_indices()]
         total += el.stored_energy(U, trial) - 0.5 * float(u_e @ el.nodal_forces(U, trial))
     return total
@@ -1629,7 +1666,10 @@ class _ElementProbe:
         leyendo el hijo (sus cargas y sus fuerzas del instante). No guarda
         estado en marcha; si un día lo guarda (una caché), se copia aquí, no
         se comparte con la línea principal (revisión del diff del paso C-ii,
-        hallazgo 3)."""
+        hallazgo 3). Una caché que se valida sola contra las familias
+        vigentes, como su plan de lectura (``OutputPlan``), sí se comparte: no
+        guarda nada de una corrida (revisión del diff del paso 3 del ADR 0046,
+        hallazgo 10)."""
         other = copy.copy(self)
         other.writer = writer
         return other
@@ -1702,11 +1742,23 @@ class _ElementProbe:
             return np.array(out)
         if self.var in STRAIN_VARS:
             # Cinemática de U. Un elemento que convierte su estado (ADR 0046)
-            # da Almansi y Green-Lagrange; en los demás, las dos son ε.
-            eps = np.vstack([np.atleast_2d(
+            # da Almansi y Green-Lagrange; en los demás, las dos son ε. Las
+            # familias que convierten su estado, por arreglos (paso 3); la
+            # deformación de las de pequeñas deformaciones sigue elemento a
+            # elemento (pasarla a la familia cambiaría el último bit de esas
+            # salidas).
+            groups, loose = self.plan.resolve()
+            parts, per_element = [], list(loose)
+            for g in groups:
+                if g.family.converts_own_state:
+                    parts.append(g.family.point_output(U, g.rows, trial)[self.var])
+                else:
+                    per_element.extend(int(p) for p in g.positions)
+            parts.extend(np.atleast_2d(
                 el.point_output(U, trial=trial)[self.var] if converts_own_state(el)
-                else el.compute_gauss_state(U)["strain"]) for el in self.elements])
-            return _component(eps, self.component, strain=True)
+                else el.compute_gauss_state(U)["strain"])
+                for el in (self.elements[p] for p in sorted(per_element)))
+            return _component(np.vstack(parts), self.component, strain=True)
         if self.var in INTERFACE_VARS:
             # El salto, de U (cinemática, como la deformación); la tracción,
             # del estado con que el análisis equilibró el paso.
@@ -1721,14 +1773,24 @@ class _ElementProbe:
             return np.concatenate([np.asarray(v, dtype=float).reshape(-1) for v in out])
         # Elementos de una familia del ensamblaje por lotes: lectura directa de
         # sus arreglos de estado; el resto, elemento a elemento.
-        parts_sig, parts_out, loose = [], [], []
-        for fam, rows in self._family_rows():
-            if fam is None:
-                loose = rows
-                continue
+        parts_sig, parts_out = [], []
+        groups, loose_positions = self.plan.resolve()
+        loose = [self.elements[p] for p in loose_positions]
+        for g in groups:
+            fam, rows = g.family, g.rows
             st = fam.state
             S = st.S_trial if trial else st.S_committed
-            if self.var in STRESS_VARS:
+            if self.var in STRESS_VARS and fam.converts_own_state:
+                # Cauchy o PK2 completos por arreglos (ADR 0046, paso 3), con
+                # el despacho de la plantilla point_output.
+                full = np.asarray(fam.point_output(U, rows, trial)[self.var], dtype=float)
+                if self.n_sigma == 3:
+                    parts_sig.append(full[:, [0, 1, 3]])
+                    parts_out.append(full[:, 2])
+                else:
+                    parts_sig.append(full)
+                    parts_out.append(np.zeros(full.shape[0]))
+            elif self.var in STRESS_VARS:
                 # Acceso único por familias (ADR 0048, paso C).
                 sig = fam.output_point_stresses(U, rows, trial)
                 parts_sig.append(sig)
@@ -1773,30 +1835,15 @@ class _ElementProbe:
                          *(np.atleast_2d(r) for r in loose_sig)])
         return _component(sig, self.component, szz=out)
 
-    def _family_rows(self):
-        """``[(familia, filas)]`` de los elementos en familia y ``(None,
-        [elementos sueltos])``; se recalcula si alguna familia dejó de estar
-        adoptada."""
-        from solidum.math.batch.postprocess import output_family_of
-        plan = getattr(self, "_plan", None)
-        if plan is not None and all(f is None or f.adopted for f, _ in plan):
-            return plan
-        groups, loose = {}, []
-        for el in self.elements:
-            fam = output_family_of(el)
-            if fam is None:
-                loose.append(el)
-            else:
-                groups.setdefault(fam, []).append(el)
-        plan = []
-        for fam, members in groups.items():
-            index = {id(e): i for i, e in enumerate(fam.elements)}
-            rows = np.concatenate([np.arange(fam.state.rows(index[id(e)]).start,
-                                             fam.state.rows(index[id(e)]).stop)
-                                   for e in members])
-            plan.append((fam, rows))
-        plan.append((None, loose))
-        self._plan = plan
+    @property
+    def plan(self) -> OutputPlan:
+        """Plan de lectura por familias de sus elementos (el auxiliar único,
+        ``OutputPlan``): se rehace solo si una familia se libera o un elemento
+        suelto gana familia. Una copia de rama comparte el de la línea
+        principal (sólo es una caché de la selección)."""
+        plan = getattr(self, "_output_plan", None)
+        if plan is None:
+            plan = self._output_plan = OutputPlan(self.elements)
         return plan
 
 
@@ -1805,24 +1852,31 @@ class _ElementProbe:
 class _ZoneEnergy:
     """Energías de un conjunto de elementos (``energy`` con ``elements``).
 
-    Con la fuerza interna de cada elemento ``f_e = Σ_g w_g·detJ_g·s·B_gᵀσ_g``
-    (``s``: espesor en 2D) evaluada con los esfuerzos del estado con que el
+    Con la fuerza interna de cada elemento ``f_e`` del estado con que el
     análisis equilibró el paso, las mismas fórmulas que las del modelo
     completo restringidas a la zona:
 
     - trabajo ``W_n = W_{n−1} + ½ Σ_e (f_e,n + f_e,n−1)·(u_e,n − u_e,n−1)``:
       el que recibe el material de la zona, ``∫∫σ:dε dV``; para todo el
       modelo es el trabajo externo;
-    - energía elástica ``E_n = ½ Σ_e u_e,n·f_e,n`` (materiales que descargan
-      por la secante);
+    - energía elástica ``E_n = Σ_e E_e``: ``½·u_e·f_e`` (materiales que
+      descargan por la secante), o la que entrega el elemento
+      (``stored_energy``, ADR 0043 §5);
     - energía disipada ``D_n = W_n − E_n``.
 
     La suma sobre una partición del modelo da las energías del modelo
-    completo (hasta el redondeo). Sólo elementos cuya fuerza interna es
-    ``∫Bᵀσ`` con la cinemática compilada (``BATCH_KINEMATICS``), los sólidos
-    isoparamétricos, y los de interfaz, cuya fuerza es ``f_e = G_e·t_e``
-    (``LocalJumpElement.force_matrix``) y cuya energía almacenada la da la
-    ley (``stored_energy``, ADR 0043 §5) en vez de ``½·u_e·f_e``.
+    completo (hasta el redondeo). Sólo sólidos isoparamétricos (cinemática
+    compilada, ``BATCH_KINEMATICS``) y elementos de interfaz. La fuerza
+    interna depende de la cinemática (ADR 0046 punto 7, corregido en el paso
+    3): con cinemática lineal es ``f_e = G_e·σ_e`` con ``G_e = [w_g·detJ_g·
+    s·B_gᵀ]`` fija (``s``: espesor en 2D) y, en una interfaz, ``G_e·t_e``
+    (``force_matrix``; su energía la da la ley); con cinemática no lineal (los
+    sólidos en Lagrangiano total), ``G_e`` no es fija: ``f_e = Σ_g B_L(F)ᵀ·S·
+    dV₀`` y ``E_e = Σ_g ½·S:E·dV₀`` del elemento (``nodal_forces`` y
+    ``stored_energy``; sobre una base capturada, su desarrollo de Taylor). Los
+    marcos y barras corrotacionales no entran (no son sólidos
+    isoparamétricos; su exclusión ya no depende de ``G_e``, anotado en el ADR
+    0046 como mejora posible).
     """
 
     def __init__(self, writer, sel: dict, ctx: str, which: str):
@@ -1833,15 +1887,6 @@ class _ZoneEnergy:
                getattr(type(el), "BATCH_KINEMATICS", None) is None
                or getattr(el, "points", None) is None or _has_own_state(type(el))
                or {"rx", "ry", "rz", "T"} & set(getattr(el, "DOF_NAMES", ())))]
-        large = [el.id for el in elements if getattr(el, "GEOMETRICALLY_NONLINEAR", False)]
-        if large:
-            # ADR 0046 punto 7: hasta que la zona calcule el trabajo con
-            # nodal_forces, f_e = G_e·σ es la de desplazamientos pequeños.
-            raise ValueError(f"{ctx}: las energías por zona usan las fuerzas internas de "
-                             f"desplazamientos pequeños (f_e = G_e·σ); con elementos de "
-                             f"cinemática no lineal darían trabajo y disipación falsos y todavía "
-                             f"no están disponibles (elementos {large[:10]}). Las energías del "
-                             f"modelo completo sí lo están.")
         if bad:
             raise ValueError(f"{ctx}: la energía por zona necesita sólidos isoparamétricos (fuerza "
                              f"interna ∫Bᵀσ) o elementos de interfaz; no lo son los elementos "
@@ -1852,10 +1897,11 @@ class _ZoneEnergy:
             if unknown:
                 raise ValueError(
                     f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento "
-                    f"de la zona. Los de interfaz la toman de su ley; los sólidos usan ½·u·f_int, "
-                    f"que sólo es la energía elástica recuperable si sus materiales descargan por "
-                    f"la secante. No se conoce para {unknown[:6]}. El trabajo ('external_work') "
-                    f"sí está disponible.")
+                    f"de la zona. Los de interfaz la toman de su ley; los sólidos usan ½·u·f_int "
+                    f"(Σ½·S:E·dV₀ los de desplazamientos grandes), que sólo es la energía "
+                    f"elástica recuperable si sus materiales descargan por la secante. No se "
+                    f"conoce para {unknown[:6]}. El trabajo ('external_work') sí está "
+                    f"disponible.")
         groups: dict = {}
         for el in elements:
             if _is_interface(el):
@@ -1892,11 +1938,25 @@ class _ZoneEnergy:
 
     def value(self, U: np.ndarray, trial: bool) -> float:
         E = 0.0
+        # En una rama la energía almacenada sólo se calcula en su primera fila
+        # (la base); después es E_b + (W − W_b) (revisión del arquitecto del
+        # plan del paso 3, hallazgo 11). El trabajo no la necesita.
+        first_branch_row = self._branch_energy is None
+        need_energy = self.which != "external_work" and (
+            first_branch_row or self._branch_energy is False)
         for g in self.groups:
-            f = np.einsum("mij,mj->mi", g.G, g.zone_stresses(trial))
             u = U[g.dofs]
+            if g.G is None:
+                # Cinemática no lineal: f_e y E_e del elemento en una pasada.
+                E_e, f = g.energy_and_forces(U, trial, need_energy)
+            else:
+                f = np.einsum("mij,mj->mi", g.G, g.zone_stresses(trial))
             self.W += 0.5 * float(np.sum((f + g.f_prev) * (u - g.u_prev)))
-            if g.stored.any():
+            if not need_energy:
+                pass
+            elif g.G is None:
+                E += float(np.sum(E_e))
+            elif g.stored.any():
                 # Los que entregan su energía almacenada (ADR 0043 §5).
                 E += 0.5 * float(np.sum(u[~g.stored] * f[~g.stored]))
                 E += sum(el.stored_energy(U, trial)
@@ -1904,7 +1964,7 @@ class _ZoneEnergy:
             else:
                 E += 0.5 * float(np.sum(u * f))
             g.f_prev, g.u_prev = f, u
-        if self._branch_energy is None:
+        if first_branch_row:
             self._branch_energy = (self.W, E)          # la primera fila: la base
         elif self._branch_energy is not False:
             W_b, E_b = self._branch_energy
@@ -1920,21 +1980,29 @@ def _is_interface(el) -> bool:
 
 class _ZoneGroup:
     """Elementos de una zona con la misma clase y regla de integración:
-    ``f_e = G_e·σ_e`` con ``G_e = [w_g·detJ_g·s·B_gᵀ]`` fijo (desplazamientos
-    pequeños) y ``σ_e`` los esfuerzos de sus puntos en fila; en una interfaz,
-    ``G_e = [m_g·(W·R·B)_gᵀ]`` y ``σ_e`` las tracciones. ``stored[m]``: el
-    miembro ``m`` entrega su energía almacenada."""
+    ``f_e = G_e·σ_e`` con ``G_e = [w_g·detJ_g·s·B_gᵀ]`` fijo (cinemática
+    lineal) y ``σ_e`` los esfuerzos de sus puntos en fila; en una interfaz,
+    ``G_e = [m_g·(W·R·B)_gᵀ]`` y ``σ_e`` las tracciones. Con cinemática no
+    lineal (``GEOMETRICALLY_NONLINEAR``) no hay ``G_e`` fija (``G`` es
+    ``None``; tampoco se forma: 0.9 GB con 10⁵ ``Hex8``, *calculado* por el
+    arquitecto): ``f_e`` y ``E_e`` son ``nodal_forces`` y ``stored_energy``
+    del elemento (:meth:`energy_and_forces`). ``stored[m]``: el miembro ``m``
+    entrega su energía almacenada."""
 
     def __init__(self, members: list, stored_ids=frozenset()):
-        from solidum.math.batch.postprocess import output_family_of
         self.members = members
         self.stored = np.array([id(el) in stored_ids for el in members], dtype=bool)
         el0 = members[0]
         cls = type(el0)
         self.dofs = np.array([el.get_global_dof_indices() for el in members], dtype=np.int64)
         n_dof = self.dofs.shape[1]
+        self.plan = OutputPlan(members)
         if _is_interface(el0):
             G = np.array([el.force_matrix() for el in members])
+            self.n_flat = G.shape[2]
+        elif getattr(cls, "GEOMETRICALLY_NONLINEAR", False):
+            G = None
+            self.n_flat = len(el0.batch_quadrature()[0]) * int(el0.STRAIN_DIM)
         else:
             pts, w = el0.batch_quadrature()
             dim = pts.shape[1]
@@ -1951,51 +2019,45 @@ class _ZoneGroup:
                 for g, (pt, wg) in enumerate(zip(pts_e, w_e)):
                     detJ = cls.BATCH_KINEMATICS(np.ascontiguousarray(pt), coords, B)
                     G[m, :, g * n_sig:(g + 1) * n_sig] = (wg * detJ * s) * B.T
+            self.n_flat = G.shape[2]
         self.G = G
-        self.n_flat = G.shape[2]
         self.f_prev = np.zeros((len(members), n_dof))
         self.u_prev = np.zeros((len(members), n_dof))
-        self._family_of = output_family_of
-        self._plan = None
 
-    def _gather_plan(self):
-        """``[(familia, índices en la zona, filas de la familia)]`` y los
-        elementos sueltos; se rehace si una familia dejó de estar adoptada."""
-        plan = self._plan
-        # Las familias se crean con el primer ensamblaje: un elemento suelto
-        # al construir la zona puede pertenecer después a una.
-        if (plan is not None and all(f.adopted for f, _, _ in plan[0])
-                and all(self._family_of(self.members[m]) is None for m in plan[1])):
-            return plan
-        fams: dict = {}
-        loose = []
-        for m, el in enumerate(self.members):
-            fam = self._family_of(el)
-            if fam is None:
-                loose.append(m)
-            else:
-                fams.setdefault(fam, []).append(m)
-        fam_plan = []
-        for fam, idx in fams.items():
-            index = {id(e): i for i, e in enumerate(fam.elements)}
-            rows = np.concatenate([np.arange(fam.state.rows(index[id(self.members[m])]).start,
-                                             fam.state.rows(index[id(self.members[m])]).stop)
-                                   for m in idx])
-            fam_plan.append((fam, np.array(idx, dtype=np.int64), rows))
-        self._plan = (fam_plan, loose)
-        return self._plan
+    def energy_and_forces(self, U: np.ndarray, trial: bool, energy: bool = True):
+        """``(E_e, f_e)`` de los miembros de cinemática no lineal: los de una
+        familia, por arreglos (``Family.energy_and_forces``, una pasada; ADR
+        0046, paso 3); los sueltos, elemento a elemento. ``E_e`` es ``None``
+        sin ``energy``."""
+        groups, loose = self.plan.resolve()
+        n = len(self.members)
+        f = np.zeros((n, self.dofs.shape[1]))
+        E = np.zeros(n) if energy else None
+        for g in groups:
+            E_g, f_g = g.family.energy_and_forces(U, trial, g.members, energy)
+            f[g.positions] = f_g
+            if energy:
+                E[g.positions] = E_g
+        for m in loose:
+            el = self.members[m]
+            f[m] = el.nodal_forces(U, trial)
+            if energy:
+                E[m] = el.stored_energy(U, trial)
+        return E, f
 
     def zone_stresses(self, trial: bool) -> np.ndarray:
         """``σ_e`` en fila de cada miembro de la zona: el registro de prueba (o
         confirmado) que dejó la evaluación del escritor en ``U`` (ADR 0038). No
         pasa por el acceso único de la salida (paso C del ADR 0048): la energía
-        necesita ``f_e = G_e·σ_e`` de esa misma evaluación, y las zonas rechazan
-        los elementos de cinemática no lineal."""
-        fam_plan, loose = self._gather_plan()
+        necesita ``f_e = G_e·σ_e`` de esa misma evaluación (con cinemática no
+        lineal, ``f_e`` es ``nodal_forces``: :meth:`energy_and_forces`). Lo lee
+        también la comprobación de esfuerzos iniciales de la zona."""
+        groups, loose = self.plan.resolve()
         out = np.zeros((len(self.members), self.n_flat))
-        for fam, idx, rows in fam_plan:
+        for g in groups:
+            fam = g.family
             sig = fam.state.sig_trial if trial else fam.state.sig_committed
-            out[idx] = sig[rows].reshape(len(idx), self.n_flat)
+            out[g.positions] = sig[g.rows].reshape(len(g.positions), self.n_flat)
         for m in loose:
             st = self.members[m].state
             s = st.stresses_trial if trial else st.stresses

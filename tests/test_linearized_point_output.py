@@ -902,12 +902,27 @@ EXCEPCIONES_REGISTRO = {
     ("math/batch/family.py", "evaluate"): "la evaluación escribe el registro de prueba",
     ("math/batch/family.py", "install_point_linearization"):
         "deja el registro de prueba igual al confirmado al instalar la base",
+    # El objeto de salida de las familias TL (ADR 0046, paso 3): el gemelo por
+    # arreglos de las plantillas de salida de solid_tl/_shared.py (archivo de
+    # clases de elemento, fuera del alcance), con el mismo despacho del
+    # registro que ellas.
+    ("math/batch/_output_tl.py", "output_point_stresses"): "el acceso único por familias (TL)",
+    ("math/batch/_output_tl.py", "_stored_measures"):
+        "point_output donde vale el registro (compute_point_output)",
+    ("math/batch/_output_tl.py", "_linearized"):
+        "S_b, el PK2 confirmado de la base (_linearized_point_measures)",
+    ("math/batch/_output_tl.py", "energy_and_forces"):
+        "stored_energy y nodal_forces del S guardado (compute_stored_energy)",
+    ("math/batch/_output_tl.py", "_taylor"): "E_b con el S confirmado en u_b (stored_energy)",
+    ("math/batch/_output_tl.py", "small_strain_measures"):
+        "E_33 del material con el S confirmado (small_strain_measures, Q10)",
     # El ensamblador: deja el de prueba igual al confirmado tras la captura.
     ("math/assembly.py", "_reset_trial_states"): "registro de prueba = confirmado (hallazgo 12)",
     # Energías por zona: f_e = G_e·σ_e con el registro de prueba que deja la
-    # evaluación del escritor en U (ADR 0038); las zonas rechazan los
-    # elementos de cinemática no lineal; en una rama, el escritor evalúa en U
-    # antes de leerlo.
+    # evaluación del escritor en U (ADR 0038); con cinemática no lineal, f_e
+    # es nodal_forces (ADR 0046, paso 3) y el registro sólo se lee para la
+    # comprobación de esfuerzos iniciales; en una rama, el escritor evalúa en
+    # U antes de leerlo.
     ("utils/output_writer.py", "zone_stresses"):
         "energías por zona (registro de la evaluación del escritor en U)",
 }

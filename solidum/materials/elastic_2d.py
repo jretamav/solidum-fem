@@ -71,6 +71,11 @@ class Elastic2D(Material):
             return 0.0
         return float(self.nu * (sigma[0] + sigma[1]))
 
+    def batch_out_of_plane_strain(self, sigma, S):
+        if self.hypothesis != 'plane_stress':
+            return np.zeros(sigma.shape[0])
+        return -self.nu / self.E * (sigma[:, 0] + sigma[:, 1])
+
     def batch_out_of_plane_stress(self, sigma, S):
         if self.hypothesis != 'plane_strain':
             return np.zeros(sigma.shape[0])

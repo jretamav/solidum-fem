@@ -16,8 +16,11 @@ Piezas:
 - :mod:`kernels` — los bucles compilados sobre elementos y puntos de Gauss
   (ensamblaje serie y paralelo, post-proceso, reducción COO → CSR).
 - :mod:`family` — construcción de familias, evaluación por trozos y
-  post-proceso por familia (``gauss_state``).
-- :mod:`postprocess` — de dominio a familias: ``gauss_states(domain, U)``.
+  post-proceso por familia (``gauss_state``, ``point_output``, energía,
+  fuerzas nodales y rango); la salida de Lagrangiano total, en el módulo
+  privado ``_output_tl`` (ADR 0046, paso 3).
+- :mod:`postprocess` — de dominio a familias: ``gauss_states(domain, U)`` y
+  ``OutputPlan``, el plan de lectura por familias de una selección.
 """
 from solidum.math.batch.family import (
     Family,
@@ -27,6 +30,7 @@ from solidum.math.batch.family import (
     material_is_batchable,
 )
 from solidum.math.batch.postprocess import (
+    OutputPlan,
     family_of,
     gauss_states,
     group_by_family,
@@ -51,6 +55,7 @@ __all__ = [
     "group_by_family",
     "group_by_output_family",
     "output_family_of",
+    "OutputPlan",
     "KIN_SIG",
     "MAT_SIG",
     "FAMILY_SIG",

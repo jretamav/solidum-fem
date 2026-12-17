@@ -5,8 +5,11 @@ De las derivadas ``dN/dX`` del punto (las del gradiente de la referencia,
 ``J = det F``, la deformación de Green-Lagrange ``E`` en Voigt y ``B_L(F)``
 (:func:`tl2d_kinematics`, :func:`tl3d_kinematics`), y la rigidez geométrica
 ``K_σ`` del punto (:func:`tl2d_geometric_stiffness`,
-:func:`tl3d_geometric_stiffness`). ``H = ∇₀u`` se forma con ``dN/dX`` y ``u``,
-nunca restando posiciones (spec ``Quad4TL`` §2; lección del ADR 0007).
+:func:`tl3d_geometric_stiffness`), y el gradiente ``∇₀u`` de un campo de
+desplazamientos (:func:`tl2d_displacement_gradient`,
+:func:`tl3d_displacement_gradient`; el ``δF`` de la salida del modelo
+linealizado, paso 3). ``H = ∇₀u`` se forma con ``dN/dX`` y ``u``, nunca
+restando posiciones (spec ``Quad4TL`` §2; lección del ADR 0007).
 
 Son **las mismas funciones** en los dos caminos (contrato «misma función que
 ``compute_element_state``», ``core/element.py``): las llama el integrador por
@@ -15,6 +18,8 @@ elemento de ``elements/solid_tl/_shared.py`` y el kernel de familia de
 elementos porque ``math`` no depende de ``elements`` (paso 2 del ADR 0046).
 Sin firma explícita: se compilan al primer uso, así que importarlas no cuesta.
 """
+from typing import Callable, NamedTuple
+
 from numba import njit
 import numpy as np
 
@@ -185,11 +190,67 @@ def tl3d_geometric_stiffness(dN_dx, S, dV, K):
             K[3 * a + 2, 3 * b + 2] += g
 
 
-# Funciones del punto por dimensión espacial (cinemática, rigidez geométrica):
-# las que recibe como argumentos el kernel por lotes de una familia TL.
+# ---------------------------------------------------------------------------
+# Gradiente de un campo de desplazamientos (salida del modelo linealizado)
+# ---------------------------------------------------------------------------
+
+@njit(cache=True)
+def tl2d_displacement_gradient(dN_dx, u_e, H):
+    """``H = ∇₀u`` ``(2, 2)`` de un punto: ``H_kI = Σ_a u_ak·N_a,I``, sin sumar
+    la identidad. Es el incremento ``δF = ∇₀δu`` de la salida del modelo
+    linealizado en una base capturada (ADR 0048, paso C): formar ``F(δu)`` y
+    restarle ``I`` borraría los bits de ``H`` por debajo de 1.1e-16 en la
+    diagonal (revisión del arquitecto del plan del paso 3 del ADR 0046,
+    hallazgo 1). Mismo orden de sumas que :func:`tl2d_kinematics`."""
+    n = dN_dx.shape[1]
+    H00 = 0.0
+    H01 = 0.0
+    H10 = 0.0
+    H11 = 0.0
+    for a in range(n):
+        ux = u_e[2 * a]
+        uy = u_e[2 * a + 1]
+        d0 = dN_dx[0, a]
+        d1 = dN_dx[1, a]
+        H00 += ux * d0
+        H01 += ux * d1
+        H10 += uy * d0
+        H11 += uy * d1
+    H[0, 0] = H00
+    H[0, 1] = H01
+    H[1, 0] = H10
+    H[1, 1] = H11
+
+
+@njit(cache=True)
+def tl3d_displacement_gradient(dN_dx, u_e, H):
+    """``H = ∇₀u`` ``(3, 3)`` de un punto, como :func:`tl2d_displacement_gradient`."""
+    n = dN_dx.shape[1]
+    for k in range(3):
+        for i in range(3):
+            H[k, i] = 0.0
+    for a in range(n):
+        for k in range(3):
+            uk = u_e[3 * a + k]
+            for i in range(3):
+                H[k, i] += uk * dN_dx[i, a]
+
+
+class PointFunctions(NamedTuple):
+    """Funciones del punto de una dimensión espacial: la cinemática TL
+    (``F``, ``E``, ``B_L``, ``det F``), la rigidez geométrica ``K_σ`` y el
+    gradiente de un campo de desplazamientos (``∇₀u``)."""
+    kinematics: Callable
+    geometric_stiffness: Callable
+    displacement_gradient: Callable
+
+
+# Funciones del punto por dimensión espacial: las que recibe como argumentos el
+# kernel por lotes de una familia TL (nunca las importa: caché de Numba) y las
+# que usa el camino por elemento.
 POINT_FUNCTIONS = {
-    2: (tl2d_kinematics, tl2d_geometric_stiffness),
-    3: (tl3d_kinematics, tl3d_geometric_stiffness),
+    2: PointFunctions(tl2d_kinematics, tl2d_geometric_stiffness, tl2d_displacement_gradient),
+    3: PointFunctions(tl3d_kinematics, tl3d_geometric_stiffness, tl3d_displacement_gradient),
 }
 
 
@@ -206,5 +267,5 @@ def point_det_F(grad, pt, X_e, u_e) -> float:
     F = np.zeros((d, d))
     E = np.zeros(n_sig)
     B = np.zeros((n_sig, d * n))
-    kin = POINT_FUNCTIONS[d][0]
+    kin = POINT_FUNCTIONS[d].kinematics
     return float(kin(dN, np.ascontiguousarray(u_e, dtype=np.float64), F, E, B))

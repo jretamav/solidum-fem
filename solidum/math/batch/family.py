@@ -30,7 +30,12 @@ import numpy as np
 from typing import Callable, NamedTuple
 
 from solidum.constants import BATCH_MEMORY_BUDGET_BYTES, BATCH_PARALLEL_DEFAULT
-from solidum.core.element import SMALL_STRAIN, TOTAL_LAGRANGIAN, ElementInversionError
+from solidum.core.element import (
+    SMALL_STRAIN,
+    TOTAL_LAGRANGIAN,
+    ElementInversionError,
+    converts_own_state,
+)
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.logging import get_logger
 from solidum.math.batch.kernels import (
@@ -57,14 +62,17 @@ class FormulationKernels(NamedTuple):
       ``dN/dX`` y ``det J₀``).
     - ``evaluate`` y ``capture``: ``(serie, paralelo)`` con las firmas
       ``FAMILY_SIG`` y ``CAPTURE_SIG`` (``TL_FAMILY_SIG``, ``TL_CAPTURE_SIG``).
-    - ``gauss``: ``(serie, paralelo)`` del kernel de puntos de la salida
-      (``GAUSS_SIG``), o ``None`` si la formulación aún no lo tiene (TL, hasta
-      el paso 3 del ADR 0046): entonces los lectores de la salida leen la
-      familia elemento a elemento (``postprocess.output_family_of``) y sus
-      accesos de salida por arreglos son error. Es la única marca de la
-      salida por arreglos (revisión del diff del paso 2, hallazgo 1): una
-      familia sin kernel de puntos no puede reevaluar sus puntos con el de
-      otra formulación.
+    - ``gauss``: ``(serie, paralelo)`` del kernel de puntos de la salida de
+      pequeñas deformaciones (``GAUSS_SIG``), o ``None`` si la formulación
+      convierte su estado y lee su salida por su objeto de salida (TL).
+    - ``output``: clase del objeto de salida por arreglos de la formulación
+      (``fam → objeto``; TL: ``_output_tl.TotalLagrangianOutput``, paso 3 del
+      ADR 0046), o ``None`` (pequeñas deformaciones: la salida vive en
+      :class:`Family`, con ``gauss``). Una familia lee su salida por arreglos
+      si su formulación tiene una de las dos y su clase no redefine un método
+      de salida (``Family.reads_output_by_arrays``); una familia sin kernel
+      de puntos nunca reevalúa sus puntos con el de otra formulación
+      (revisión del diff del paso 2, hallazgo 1).
     - ``evaluate_args`` y ``capture_args``: ``d → tupla`` de las funciones del
       punto que reciben esos kernels detrás de la cinemática (las de
       Lagrangiano total por dimensión; ninguna en pequeñas deformaciones).
@@ -83,6 +91,7 @@ class FormulationKernels(NamedTuple):
     evaluate_args: Callable
     capture_args: Callable
     gauss: tuple | None
+    output: Callable | None
     linearizes_to_parent: bool
     flag_inverted: int | None
     det_F: Callable | None
@@ -94,7 +103,7 @@ def _small_strain_kernels(kinematics: str) -> FormulationKernels:
         (solid_family_kernel, solid_family_kernel_parallel),
         (solid_family_capture_kernel, solid_family_capture_kernel_parallel),
         evaluate_args=lambda d: (), capture_args=lambda d: (),
-        gauss=(solid_family_gauss_kernel, solid_family_gauss_kernel_parallel),
+        gauss=(solid_family_gauss_kernel, solid_family_gauss_kernel_parallel), output=None,
         linearizes_to_parent=False, flag_inverted=None, det_F=None)
 
 
@@ -103,6 +112,7 @@ def _total_lagrangian_kernels(kinematics: str) -> FormulationKernels:
     # se cargan del caché sólo en los análisis que tienen una familia TL.
     from solidum.math.batch import _kernels_tl as kernels_tl
     from solidum.math.batch import kernels
+    from solidum.math.batch._output_tl import TotalLagrangianOutput
     from solidum.math.tl_kinematics import POINT_FUNCTIONS, point_det_F
     # Las constantes del kernel TL son copias (su caché no vería un cambio de
     # las de kernels.py; revisión del arquitecto del plan del paso 2, hallazgo 1).
@@ -111,16 +121,17 @@ def _total_lagrangian_kernels(kinematics: str) -> FormulationKernels:
             raise RuntimeError(
                 f"_kernels_tl.{name} = {getattr(kernels_tl, name)} y kernels.{name} = "
                 f"{getattr(kernels, name)}: las dos copias deben coincidir.")
-    # La salida de una familia TL por arreglos (Cauchy y Almansi desde el
-    # almacén de PK2; su kernel de puntos) es del paso 3: hasta entonces, sin
-    # kernel de puntos, elemento a elemento.
+    # La salida por arreglos (Cauchy y Almansi desde el almacén de PK2, la
+    # energía, las fuerzas nodales y el rango) es la de su objeto de salida
+    # (paso 3 del ADR 0046).
     return FormulationKernels(
         kinematics,
         (kernels_tl.tl_family_kernel, kernels_tl.tl_family_kernel_parallel),
         (kernels_tl.tl_family_capture_kernel, kernels_tl.tl_family_capture_kernel_parallel),
-        evaluate_args=lambda d: POINT_FUNCTIONS[d],
-        capture_args=lambda d: POINT_FUNCTIONS[d][:1],
-        gauss=None, linearizes_to_parent=True,
+        evaluate_args=lambda d: (POINT_FUNCTIONS[d].kinematics,
+                                 POINT_FUNCTIONS[d].geometric_stiffness),
+        capture_args=lambda d: (POINT_FUNCTIONS[d].kinematics,),
+        gauss=None, output=TotalLagrangianOutput, linearizes_to_parent=True,
         flag_inverted=kernels_tl.FLAG_INVERTED, det_F=point_det_F)
 
 
@@ -165,29 +176,58 @@ def material_is_batchable(material) -> bool:
     return callable(kernel) and kernel() is not None
 
 
-# Los ganchos de paso (``prepare_step``, P5; ``revise_step``, P9 del ADR 0041)
-# también cuentan: un elemento que toma decisiones discretas guarda estado que
-# el núcleo compilado no ve. ``compute_linearized_state`` también: la familia
-# de una formulación de cinemática no lineal la sustituye por el kernel del
-# padre (revisión del arquitecto del plan del paso 2, hallazgo 7).
+# Dos listas de métodos propios (ADR 0020, P8; revisión del arquitecto del plan
+# del paso 3 del ADR 0046, hallazgo 4).
+#
+# Evaluación: una clase que redefine uno de ellos por debajo de la que declaró
+# ``BATCH_KINEMATICS`` no va por lotes. Los ganchos de paso (``prepare_step``,
+# P5; ``revise_step``, P9 del ADR 0041) también cuentan: un elemento que toma
+# decisiones discretas guarda estado que el núcleo compilado no ve.
+# ``compute_linearized_state`` también: la familia de una formulación de
+# cinemática no lineal la sustituye por el kernel del padre (revisión del
+# arquitecto del plan del paso 2, hallazgo 7).
 _OWN_STATE_METHODS = ("compute_element_state", "compute_linearized_state", "commit_state",
                       "prepare_step", "revise_step")
+
+# Salida: una clase que redefine uno de ellos sigue ensamblando por lotes (su
+# evaluación es la de la familia), pero su salida se lee elemento a elemento
+# (``Family.reads_output_by_arrays`` falso): los accesos de la familia la
+# calcularían como la clase base, en silencio. ``compute_gauss_state`` entra
+# aquí por un hueco previo al paso 3 (una subclase de ``Quad4`` que la
+# redefiniera veía su salida calculada como la de ``Quad4``).
+_OWN_OUTPUT_METHODS = ("compute_point_output", "linearized_point_stresses",
+                       "linearized_point_output", "compute_gauss_state",
+                       "compute_stored_energy", "compute_nodal_forces",
+                       "small_strain_measures", "green_lagrange_strains")
+
+
+def _redefines(cls, methods) -> bool:
+    """La clase redefine alguno de ``methods`` por debajo de la clase que
+    declaró ``BATCH_KINEMATICS``."""
+    for klass in cls.__mro__:
+        if klass.__dict__.get("BATCH_KINEMATICS") is not None:
+            return False
+        if any(m in klass.__dict__ for m in methods):
+            return True
+    return False
 
 
 def _has_own_state(cls) -> bool:
     """La clase redefine el cálculo o el commit por debajo de la clase que
-    declaró ``BATCH_KINEMATICS`` (ADR 0020, P8).
+    declaró ``BATCH_KINEMATICS`` (ADR 0020, P8): no va por lotes.
 
     Es el caso de un elemento con **estado propio** fuera de ``ElementState``
     (p. ej. uno de usuario que hereda de ``Tri3`` y añade historia). El camino
     por lotes no llamaría a sus redefiniciones: calcularía como la clase base
     y haría el commit sin ellas, en silencio."""
-    for klass in cls.__mro__:
-        if klass.__dict__.get("BATCH_KINEMATICS") is not None:
-            return False
-        if any(m in klass.__dict__ for m in _OWN_STATE_METHODS):
-            return True
-    return False
+    return _redefines(cls, _OWN_STATE_METHODS)
+
+
+def _has_own_output(cls) -> bool:
+    """La clase redefine un método de salida (``_OWN_OUTPUT_METHODS``) por
+    debajo de la clase que declaró ``BATCH_KINEMATICS`` (ADR 0020, P8): su
+    familia ensambla por lotes y su salida se lee elemento a elemento."""
+    return _redefines(cls, _OWN_OUTPUT_METHODS)
 
 
 def element_is_batchable(elem) -> bool:
@@ -232,6 +272,8 @@ class Family:
         self.elements = elements
         self.positions = np.asarray(positions, dtype=np.int64)
         self.parallel = BATCH_PARALLEL_DEFAULT if parallel is None else bool(parallel)
+        self.memory_budget = (BATCH_MEMORY_BUDGET_BYTES if memory_budget is None
+                              else int(memory_budget))
         elem0 = elements[0]
         self.element_class = type(elem0)
         # Kernels de la formulación de la clase (tabla, ADR 0046 punto 3).
@@ -307,10 +349,16 @@ class Family:
         self.n_entries = N * self.n_dof * self.n_dof
 
         # El único temporal por trozo es F_e (8·n_dof bytes por elemento).
-        budget = BATCH_MEMORY_BUDGET_BYTES if memory_budget is None else int(memory_budget)
         per_elem = 8 * self.n_dof
-        self.chunk = int(max(1, min(N, budget // per_elem)))
+        self.chunk = int(max(1, min(N, self.memory_budget // per_elem)))
         self._F_out = np.zeros((self.chunk, self.n_dof))
+        # Objeto de salida de la formulación (TL; paso 3 del ADR 0046), salvo
+        # si la clase redefine un método de salida: entonces su salida se lee
+        # elemento a elemento.
+        self._own_output = _has_own_output(self.element_class)
+        output = self._kernels.output
+        self._output = None if (output is None or self._own_output) else output(self)
+        self._member_index = None
 
         # Funciones de forma en los puntos de Gauss del elemento de
         # referencia (iguales para toda la familia); se evalúan al primer
@@ -351,25 +399,44 @@ class Family:
     @property
     def reads_output_by_arrays(self) -> bool:
         """Los lectores de la salida leen esta familia por arreglos
-        (``postprocess.output_family_of``): su formulación tiene kernel de
-        puntos. Una familia TL no (hasta el paso 3 del ADR 0046): su almacén
-        guarda PK2 y su salida se convierte elemento a elemento por la
-        plantilla ``point_output``."""
-        return self.gauss_kernel is not None
+        (``postprocess.output_family_of``): su formulación tiene salida por
+        arreglos (el kernel de puntos de pequeñas deformaciones o el objeto de
+        salida de TL, paso 3 del ADR 0046) y su clase no redefine un método de
+        salida (``_OWN_OUTPUT_METHODS``; ADR 0020, P8)."""
+        return not self._own_output and (self._output is not None
+                                         or self.gauss_kernel is not None)
+
+    @property
+    def converts_own_state(self) -> bool:
+        """La clase de la familia convierte su estado para la salida
+        (``converts_own_state`` de ``core.element``, la única fuente; revisión
+        del arquitecto del plan del paso 3, hallazgo 6): sus accesos de salida
+        son :meth:`point_output` (Cauchy y PK2, Almansi y Green-Lagrange)."""
+        return converts_own_state(self.element_class)
+
+    @property
+    def linearized_kinematics(self) -> bool:
+        """La cinemática del estado confirmado es la linealización en ``u = 0``
+        (la base virgen instalada): gemelo de
+        ``Element.linearized_kinematics`` (todos los miembros comparten la
+        vista que ponen las instalaciones). Es la máscara de las lecturas del
+        estado confirmado de una formulación de cinemática no lineal; la de
+        las de prueba es ``FamilyState.linearized_trial``."""
+        return self._base_kind == "virgin"
 
     def _require_array_output(self, what: str) -> None:
-        """Los accesos de salida de la familia (:meth:`gauss_state`,
-        :meth:`output_point_stresses`, :meth:`points_out_of_plane_stress`)
-        leen el registro como esfuerzo de pequeñas deformaciones: en una
-        familia cuya formulación no lee su salida por arreglos sería PK2
-        rotulado como Cauchy, y es error (ADR 0046 punto 8, guarda hasta el
-        paso 3; también la reevaluación fuera del registro, revisión del diff
-        de B-i, hallazgo 6, y de C-ii, hallazgo 9)."""
+        """Los accesos de salida de la familia leen sus arreglos con la
+        salida de su formulación. Si la familia no lee su salida por arreglos
+        (su clase redefine un método de salida, o su formulación no tiene
+        salida por arreglos), calcularían otra cosa que sus elementos: es
+        error (ADR 0046 punto 8; revisión del diff de B-i, hallazgo 6, y de
+        C-ii, hallazgo 9)."""
         if not self.reads_output_by_arrays:
+            why = ("su clase redefine un método de salida (ADR 0020, P8)" if self._own_output
+                   else f"su formulación ({self.formulation}) no tiene salida por arreglos")
             raise NotImplementedError(
-                f"{what} por arreglos de una familia de {self.element_class.__name__} "
-                f"(formulación {self.formulation}): su salida se lee elemento a elemento "
-                f"(point_output) hasta el paso 3 del ADR 0046.")
+                f"{what} por arreglos de una familia de {self.element_class.__name__}: {why}; "
+                f"se lee elemento a elemento.")
 
     def install_linearization(self, sigma0, D0, view) -> None:
         """Sustituye la ley del material por su linealización en la base
@@ -695,6 +762,60 @@ class Family:
         if n_flagged:
             self.material.batch_report(n_flagged)
 
+    def _raise_point_flags(self, flags: np.ndarray, elements: np.ndarray,
+                           u: np.ndarray) -> None:
+        """Las marcas de un kernel evaluado sobre los elementos ``elements``
+        (índices en la familia, en el orden de ``flags``) con sus
+        desplazamientos locales ``u``: el ``ValueError`` de la referencia
+        degenerada y, después, la ``ElementInversionError`` del primer punto
+        invertido, como en :meth:`evaluate`."""
+        if not np.any(flags < 0):
+            return
+        n_gp = self.n_gp
+        bad = np.flatnonzero(flags == FLAG_BAD_JACOBIAN)
+        if bad.size:
+            full = np.zeros(self.n_elements * n_gp, dtype=np.int8)
+            full[elements[bad // n_gp] * n_gp + bad % n_gp] = FLAG_BAD_JACOBIAN
+            self._raise_if_bad_jacobian(full)
+        mark = self._kernels.flag_inverted
+        if mark is None:
+            return
+        inverted = np.flatnonzero(flags == mark)
+        if inverted.size:
+            r = int(inverted[0])
+            k, g = r // n_gp, r % n_gp
+            e = int(elements[k])
+            det_F = self._kernels.det_F(self.kin_fn, self.gp_points[g], self.X[e], u[k])
+            raise ElementInversionError(self.elements[e].id, self.element_class.__name__, g,
+                                        det_F)
+
+    def _base_response(self, elements: np.ndarray, u_b: np.ndarray):
+        """``(K_b, f_b)`` ``(n, n_dof, n_dof)`` y ``(n, n_dof)`` de los elementos
+        ``elements`` (índices en la familia) en sus desplazamientos de la base
+        ``u_b``: el kernel de la formulación con la ley de la familia y sus
+        filas de estado (:meth:`_state_rows`), la de la rama de Taylor de
+        :meth:`evaluate` y la de ``LinearizationBase.base_response`` por
+        elemento. Escribe en zonas de trabajo propias: no toca el estado ni el
+        vector ``data`` de la matriz global (revisión del arquitecto del plan
+        del paso 3, hallazgo 5)."""
+        rows = (elements[:, None] * self.n_gp + np.arange(self.n_gp)[None, :]).reshape(-1)
+        S_in, S_out = self._state_rows()
+        n = elements.size
+        K = np.zeros((n, self.n_dof, self.n_dof))
+        F = np.zeros((n, self.n_dof))
+        sig = np.zeros((rows.size, self.n_sigma))
+        flags = np.zeros(rows.size, dtype=np.int8)
+        u_b = np.ascontiguousarray(u_b, dtype=np.float64)
+        self.kernel(
+            self.kin_fn, *self._evaluate_args, self.mat_fn,
+            np.ascontiguousarray(self.X[elements]), u_b, self.gp_points, self.gp_weights,
+            np.ascontiguousarray(self.scale[elements]),
+            np.ascontiguousarray(S_in[rows]), np.zeros((rows.size, S_out.shape[1])),
+            self.mat_params, self.C, K, F, sig, flags)
+        self._raise_point_flags(flags, elements, u_b)
+        self._report_material_flags(flags)
+        return K, F
+
     # ------------------------------------------------------------------
     # Post-proceso por familia (ADR 0014 §9)
     # ------------------------------------------------------------------
@@ -732,9 +853,12 @@ class Family:
 
         La rodaja ``[i]`` de cada arreglo es exactamente lo que devolvería
         ``self.elements[i].compute_gauss_state(U)`` (salvo el último bit
-        del orden de suma de ``B·u``).
+        del orden de suma de ``B·u``). En una familia con objeto de salida
+        (TL), las claves de su plantilla (``_output_tl``).
         """
         self._require_array_output("compute_gauss_state")
+        if self._output is not None:
+            return self._output.gauss_state(U)
         N = self.n_elements
         n_gp = self.n_gp
         n_sig = self.n_sigma
@@ -758,8 +882,16 @@ class Family:
         ``elements`` (índices en ``self.elements``, ordenados; ``None``: todos)
         en ``U``, desde el estado confirmado (o las filas de la base) y sin
         tocar el de prueba: el núcleo de :meth:`gauss_state`, que evalúa cada
-        elemento por separado (un subconjunto da los mismos bits)."""
+        elemento por separado (un subconjunto da los mismos bits). Sólo con el
+        kernel de puntos de pequeñas deformaciones: sin él (TL), error claro
+        (guarda estructural del paso 2; revisión del arquitecto del plan del
+        paso 3, hallazgo 6)."""
         self._require_array_output("La reevaluación de los puntos")
+        if self.gauss_kernel is None:
+            raise NotImplementedError(
+                f"La reevaluación de los puntos con el kernel de pequeñas deformaciones no "
+                f"existe en una familia de {self.element_class.__name__} (formulación "
+                f"{self.formulation}): su salida es la de su objeto de salida.")
         n_gp = self.n_gp
         n_sig = self.n_sigma
         st = self.state
@@ -796,23 +928,40 @@ class Family:
         self._report_material_flags(flags)
         return eps, sig
 
+    @property
+    def has_output_base(self) -> bool:
+        """Hay una base instalada que la salida debe mirar (capturada, con su
+        campo ``base_U``, o virgen, con su registro): sin ella el registro de
+        esfuerzos vale siempre. Predicado único (revisión del arquitecto del
+        diff del paso 3 del ADR 0046, hallazgo 11)."""
+        return self._base_U is not None or self._registry is not None
+
     def _elements_off_base(self, U: np.ndarray, elements, trial: bool = False) -> np.ndarray:
         """``(len(elements),)``: los elementos ``elements`` (índices en
         ``self.elements``) cuyos desplazamientos en ``U`` se apartan de los del
         punto donde vale su registro de esfuerzos: los de la base capturada o,
         con la virgen, los de ``registry_point(trial)`` (todos, si no se
-        sabe). Gemelo por arreglos de ``Element._reads_registry`` (mismo
-        criterio: algún grado de libertad del elemento distinto; lo comprueba
-        una prueba de equivalencia); sólo lee las filas pedidas (revisión del
-        diff de C-i, hallazgo 4)."""
-        elements = np.asarray(elements, dtype=np.int64)
+        sabe); sin base, ninguno. Gemelo por arreglos de
+        ``Element._reads_registry`` (mismo criterio: algún grado de libertad
+        del elemento distinto; lo comprueba una prueba de equivalencia); sólo
+        lee las filas pedidas (revisión del diff de C-i, hallazgo 4), por
+        trozos dentro del presupuesto de memoria (revisión del arquitecto del
+        diff del paso 3 del ADR 0046, hallazgo 4: 193 MiB transitorios con
+        10⁵ ``Hex27TL`` de una vez, *calculado*)."""
+        elements = np.asarray(elements, dtype=np.int64).reshape(-1)
+        if not self.has_output_base:
+            return np.zeros(elements.size, dtype=bool)
         point = self._base_U
         if self._registry is not None:
             point = self._registry.registry_point(trial)
             if point is None or np.shape(point) != np.shape(U):
                 return np.ones(elements.size, dtype=bool)
-        dofs = self.dof_indices[elements]
-        return np.any(U[dofs] != point[dofs], axis=1)
+        out = np.empty(elements.size, dtype=bool)
+        step = int(max(1, self.memory_budget // (24 * self.n_dof)))
+        for c0 in range(0, elements.size, step):
+            dofs = self.dof_indices[elements[c0:c0 + step]]
+            out[c0:c0 + step] = np.any(U[dofs] != point[dofs], axis=1)
+        return out
 
     def output_point_stresses(self, U: np.ndarray, rows=None, trial: bool = False) -> np.ndarray:
         """El esfuerzo de salida ``(P, n_sigma)`` de los puntos ``rows`` de la
@@ -826,14 +975,17 @@ class Family:
         confirmó por última vez, :meth:`_elements_off_base`). En los demás,
         con una base instalada, el del modelo linealizado en ``U``: su
         reevaluación (la de :meth:`gauss_state`, con la ley afín por punto o
-        la elástica de la familia), sin tocar el estado."""
+        la elástica de la familia), sin tocar el estado. En una familia con
+        objeto de salida (TL), el PK2 de su plantilla."""
         self._require_array_output("El esfuerzo de salida")
+        if self._output is not None:
+            return self._output.output_point_stresses(U, rows, trial)
         st = self.state
         stored = st.sig_trial if trial else st.sig_committed
         rows = (np.arange(stored.shape[0]) if rows is None
                 else np.asarray(rows, dtype=np.int64).reshape(-1))
         out = np.array(stored[rows], dtype=np.float64)
-        if (self._base_U is None and self._registry is None) or self.is_thermal:
+        if not self.has_output_base or self.is_thermal:
             return out
         elem_of_row = rows // self.n_gp
         asked = np.unique(elem_of_row)
@@ -886,27 +1038,131 @@ class Family:
         directamente (prueba sintáctica). Con una base capturada y una fórmula
         que no es afín en ``σ``, su linealización en el esfuerzo de la base de
         cada punto, ``g(σ_b, q_b) + J_b·(σ − σ_b)`` (paso B)."""
+        self._require_array_output("La componente fuera del plano")
+        return self._points_out_of_plane("stress", sigma, rows, trial)
+
+    def points_out_of_plane_strain(self, sigma: np.ndarray, rows=None,
+                                   trial: bool = False) -> np.ndarray | None:
+        """``ε_zz`` ``(P,)`` de los puntos ``rows`` para sus esfuerzos del plano
+        ``sigma``, o ``None`` si el material no la da
+        (``batch_out_of_plane_strain``; ``NaN`` en un punto donde la fórmula
+        no la da): el gemelo de ``Element.point_out_of_plane_strain``, con la
+        misma linealización en una base capturada que
+        :meth:`points_out_of_plane_stress`."""
+        self._require_array_output("La deformación fuera del plano")
+        return self._points_out_of_plane("strain", sigma, rows, trial)
+
+    def _points_out_of_plane(self, which: str, sigma: np.ndarray, rows=None,
+                             trial: bool = False):
+        """``out_of_plane_<which>`` (``"stress"`` o ``"strain"``) de los puntos
+        ``rows``: el único auxiliar de los dos accesos (revisión del arquitecto
+        del plan del paso 3, hallazgo 7), gemelo de
+        ``ElementLinearization.out_of_plane(..., which)``: la fórmula por
+        arreglos del material (``batch_out_of_plane_<which>``) o, con una base
+        capturada y una fórmula que no es afín en ``σ``, su linealización en
+        ``σ_b`` con ``batch_out_of_plane_<which>_tangent``."""
         from solidum.core.linearization import (
             out_of_plane_linearization,
             undeclared_out_of_plane_error,
         )
-        self._require_array_output("La componente fuera del plano")
         S = self.state.S_trial if trial else self.state.S_committed
         if rows is not None:
             S = S[rows]
         material = self.material
+        formula = getattr(material, f"batch_out_of_plane_{which}")
         if self._base_rows is not None:
-            mode = out_of_plane_linearization(material, "stress")
+            mode = out_of_plane_linearization(material, which)
             if mode is None:
-                raise undeclared_out_of_plane_error(material, "stress")
+                raise undeclared_out_of_plane_error(material, which)
             if mode == "tangent":
                 base = self._base_rows if rows is None else self._base_rows[rows]
                 n = self.n_sigma
                 sigma_b = np.ascontiguousarray(base[:, n:2 * n])
-                value_b = material.batch_out_of_plane_stress(sigma_b, S)
-                J = material.batch_out_of_plane_stress_tangent(sigma_b, S)
+                value_b = formula(sigma_b, S)
+                if value_b is None:
+                    return None
+                J = getattr(material, f"batch_out_of_plane_{which}_tangent")(sigma_b, S)
                 return value_b + np.einsum("pa,pa->p", J, np.asarray(sigma) - sigma_b)
-        return material.batch_out_of_plane_stress(sigma, S)
+        return formula(np.asarray(sigma, dtype=np.float64), S)
+
+    # ------------------------------------------------------------------
+    # Salida de una formulación con objeto de salida (TL; ADR 0046, paso 3)
+    # ------------------------------------------------------------------
+
+    @property
+    def output_chunk(self) -> int:
+        """Elementos por trozo con que los lectores recorren la familia entera
+        (celda VTK) dentro del presupuesto de memoria: el del objeto de salida
+        de la formulación; sin él, la familia entera."""
+        return self.n_elements if self._output is None else self._output.chunk
+
+    @property
+    def member_index(self) -> dict:
+        """``{id(elemento): índice en la familia}`` (se forma una vez)."""
+        if self._member_index is None:
+            self._member_index = {id(e): i for i, e in enumerate(self.elements)}
+        return self._member_index
+
+    def point_output(self, U: np.ndarray, rows=None, trial: bool = False) -> dict:
+        """``point_output`` de los puntos ``rows`` (``None``: todos) de una
+        familia que convierte su estado: las claves de
+        ``compute_point_output`` (Cauchy y PK2 ``(P, 6)``, Almansi y
+        Green-Lagrange ``(P, n_sigma)``, ``F`` ``(P, d, d)``), con el despacho
+        de la plantilla ``Element.point_output``."""
+        self._require_array_output("La salida por punto (point_output)")
+        if self._output is None:
+            raise NotImplementedError(
+                f"{self.element_class.__name__} no convierte su estado para la salida: su "
+                f"esfuerzo por punto se lee con output_point_stresses.")
+        return self._output.point_output(U, rows, trial)
+
+    def energy_and_forces(self, U: np.ndarray, trial: bool = False, elements=None,
+                          energy: bool = True):
+        """``(E_e, f_e)``: ``Element.stored_energy`` ``(n,)`` y
+        ``Element.nodal_forces`` ``(n, n_dof)`` de los elementos ``elements``
+        (índices en la familia; ``None``: todos) en una pasada; con ``energy``
+        falso, sólo las fuerzas (``E_e`` es ``None``). Por arreglos con el
+        objeto de salida de la formulación (TL); si no, elemento a elemento.
+        Un elemento que no entrega su energía (``stored_energy`` es ``None``:
+        la historia usa ``½·u_e·f_e``) es error, nunca un ``NaN`` que se sume
+        en silencio (revisión del arquitecto del diff del paso 3, hallazgo 13)."""
+        elements = (np.arange(self.n_elements) if elements is None
+                    else np.asarray(elements, dtype=np.int64).reshape(-1))
+        if self._output is not None:
+            return self._output.energy_and_forces(U, trial, elements, energy)
+        members = [self.elements[i] for i in elements]
+        forces = np.array([np.asarray(el.nodal_forces(U, trial), dtype=np.float64)
+                           for el in members]).reshape(elements.size, self.n_dof)
+        if not energy:
+            return None, forces
+        values = [el.stored_energy(U, trial) for el in members]
+        missing = [el.id for el, v in zip(members, values) if v is None]
+        if missing:
+            raise ValueError(
+                f"{self.element_class.__name__} id={missing[:10]}: no entrega su energía "
+                f"almacenada (compute_stored_energy devuelve None; la de la historia es "
+                f"½·u_e·f_e).")
+        return np.array([float(v) for v in values]), forces
+
+    def stored_energies(self, U: np.ndarray, trial: bool = False, elements=None) -> np.ndarray:
+        """``Element.stored_energy`` de los elementos ``elements``."""
+        return self.energy_and_forces(U, trial, elements)[0]
+
+    def nodal_forces(self, U: np.ndarray, trial: bool = False, elements=None) -> np.ndarray:
+        """``Element.nodal_forces`` de los elementos ``elements``."""
+        return self.energy_and_forces(U, trial, elements, energy=False)[1]
+
+    def small_strain_measures(self, U: np.ndarray, elements=None) -> dict:
+        """``Element.small_strain_measures`` de los elementos ``elements``
+        (índices; ``None``: todos): ``{nombre: (n,)}``. Por arreglos con el
+        objeto de salida de la formulación (TL); si no, elemento a elemento."""
+        elements = (np.arange(self.n_elements) if elements is None
+                    else np.asarray(elements, dtype=np.int64).reshape(-1))
+        if self._output is not None:
+            return self._output.small_strain_measures(U, elements)
+        values = [self.elements[i].small_strain_measures(U) for i in elements]
+        names = list(dict.fromkeys(k for v in values for k in v))
+        return {k: np.array([float(v.get(k, np.nan)) for v in values]) for k in names}
 
 
 def build_families(elements: list, dof_indices: list[list[int]],

@@ -690,22 +690,24 @@ def test_la_prueba_de_plantillas_admite_las_entradas(codigo):
 #
 # Toda lectura de ``σ_zz`` o ``ε_zz`` de la salida pasa por
 # ``Element.point_out_of_plane_stress``/``point_out_of_plane_strain`` o por
-# ``Family.points_out_of_plane_stress``: el paso B da ahí, con una base no
-# virgen, la linealización de la fórmula del material en la base (revisión del
-# plan del paso B, hallazgo 6). Prueba sintáctica sobre todo ``solidum/``,
-# salvo los archivos de los materiales (que se llaman entre sí) y el cuerpo de
-# los tres puntos de acceso.
+# ``Family.points_out_of_plane_stress``/``points_out_of_plane_strain`` (su
+# auxiliar único, ``Family._points_out_of_plane``; ADR 0046, paso 3): el paso
+# B da ahí, con una base no virgen, la linealización de la fórmula del
+# material en la base (revisión del plan del paso B, hallazgo 6). Prueba
+# sintáctica sobre todo ``solidum/``, salvo los archivos de los materiales
+# (que se llaman entre sí) y el cuerpo de los puntos de acceso.
 
 FUERA_DEL_PLANO = frozenset({"out_of_plane_stress", "out_of_plane_strain",
-                             "batch_out_of_plane_stress", "out_of_plane_stress_tangent",
-                             "out_of_plane_strain_tangent",
-                             "batch_out_of_plane_stress_tangent"})
+                             "batch_out_of_plane_stress", "batch_out_of_plane_strain",
+                             "out_of_plane_stress_tangent", "out_of_plane_strain_tangent",
+                             "batch_out_of_plane_stress_tangent",
+                             "batch_out_of_plane_strain_tangent"})
 #: ``(archivo relativo a solidum/, función)`` que pueden llamar al material:
-#: los tres accesos y, en el de un elemento con una base capturada, su
+#: los accesos y, en el de un elemento con una base capturada, su
 #: linealización en la vista (paso B del ADR 0048).
 ACCESOS_FUERA_DEL_PLANO = {("core/element.py", "point_out_of_plane_stress"),
                            ("core/element.py", "point_out_of_plane_strain"),
-                           ("math/batch/family.py", "points_out_of_plane_stress"),
+                           ("math/batch/family.py", "_points_out_of_plane"),
                            ("core/linearization.py", "out_of_plane"),
                            ("core/linearization.py", "out_of_plane_linearization"),
                            ("core/linearization.py", "undeclared_out_of_plane_error")}
@@ -781,9 +783,9 @@ def test_nadie_lee_la_componente_fuera_del_plano_sin_el_acceso_unico():
         malas += lecturas_fuera_del_plano(ast.parse(archivo.read_text(encoding="utf-8")),
                                           rel, permitidas)
     assert not malas, ("Lea σ_zz/ε_zz por Element.point_out_of_plane_stress/strain o "
-                       "Family.points_out_of_plane_stress (ADR 0048 punto 4):\n  "
+                       "Family.points_out_of_plane_stress/strain (ADR 0048 punto 4):\n  "
                        + "\n  ".join(malas))
-    # No vacuidad: los tres accesos existen y llaman al material.
+    # No vacuidad: los accesos existen y llaman al material.
     for rel, funcion in ACCESOS_FUERA_DEL_PLANO:
         arbol = ast.parse((PAQUETE / rel).read_text(encoding="utf-8"))
         assert lecturas_fuera_del_plano(arbol, rel), rel
@@ -863,6 +865,48 @@ def test_el_acceso_fuera_del_plano_da_la_formula_del_material_con_el_estado_pedi
                                       mat.batch_out_of_plane_stress(sigmas[filas], S[filas]))
         np.testing.assert_array_equal(fam.points_out_of_plane_stress(sigmas, None, trial),
                                       mat.batch_out_of_plane_stress(sigmas, S))
+
+
+def test_el_acceso_fuera_del_plano_de_la_deformacion_por_familia_usa_el_estado_pedido():
+    """El gemelo de la prueba anterior para ``ε_zz`` (``points_out_of_plane_strain``,
+    ADR 0046, paso 3; revisión del arquitecto del diff, hallazgo 8), en esfuerzo
+    plano con plasticidad (``ε_zz`` lleva la deformación plástica): los puntos
+    pedidos, en el orden pedido, con sus filas de estado confirmadas o de
+    prueba, igual que la fórmula puntual del material."""
+    from solidum.core.domain import Domain
+    from solidum.math.assembly import Assembler
+    from solidum.math.batch.schema import StateSchema
+    mat = MaterialRegistry.get("VonMises2D")(E=2.0e11, nu=0.3, sigma_y=2.0e8, H=1.0e9,
+                                              hypothesis="plane_stress")
+    dom = Domain()
+    nodos = [dom.add_node(i + 1, c) for i, c in enumerate(
+        ([0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [1.0, 1.0], [2.0, 1.0]))]
+    Quad4 = ElementRegistry.get("Quad4")
+    dom.add_element(Quad4(1, [nodos[0], nodos[1], nodos[4], nodos[3]], mat))
+    dom.add_element(Quad4(2, [nodos[1], nodos[2], nodos[5], nodos[4]], mat))
+    for k in (0, 3):
+        nodos[k].fix_dof("ux", 0.0)
+        nodos[k].fix_dof("uy", 0.0)
+    dom.generate_equation_numbers()
+    asm = Assembler(dom, batch=True)
+    asm.assemble_non_linear_system(np.zeros(dom.total_dofs))
+    (fam,) = asm.families
+    rng = np.random.default_rng(6)
+    P = fam.n_elements * fam.n_gp
+    st = fam.state
+    st.S_committed[:] = rng.standard_normal(st.S_committed.shape) * 1.0e-3
+    st.S_trial[:] = rng.standard_normal(st.S_trial.shape) * 1.0e-3
+    sigmas = 1.0e8 * rng.standard_normal((P, 3))
+    filas = np.array([5, 0, 3], dtype=np.int64)
+    schema = StateSchema(mat.STATE_SCHEMA)
+    for trial, S in ((False, st.S_committed), (True, st.S_trial)):
+        puntual = np.array([mat.out_of_plane_strain(sigmas[r], schema.unpack(S[r]))
+                            for r in filas])
+        assert np.abs(puntual).max() > 0
+        np.testing.assert_allclose(fam.points_out_of_plane_strain(sigmas[filas], filas, trial),
+                                   puntual, rtol=1e-15, atol=0.0)
+        np.testing.assert_array_equal(fam.points_out_of_plane_strain(sigmas, None, trial),
+                                      mat.batch_out_of_plane_strain(sigmas, S))
 
 
 # ---------------------------------------------------------------------------

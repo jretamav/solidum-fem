@@ -14,8 +14,9 @@ tabla del plan del paso 2:
    estado de prueba.
 
 Y las piezas de arquitectura: tabla de formulaciones cerrada e importación
-perezosa de sus kernels, elemento invertido por lotes y la guarda de la salida
-(la de una familia TL se lee elemento a elemento hasta el paso 3).
+perezosa de sus kernels, elemento invertido por lotes y la salida por
+arreglos de una familia TL (paso 3; su detalle, en
+``test_solid_tl_batch_output.py``).
 """
 import logging
 import subprocess
@@ -383,10 +384,10 @@ def test_elemento_invertido_por_lotes_lanza_el_error_del_camino_por_elemento(par
 
 
 # ---------------------------------------------------------------------------
-# Guarda de la salida: una familia TL se lee elemento a elemento (paso 3)
+# Salida de una familia TL por arreglos (paso 3; antes, elemento a elemento)
 # ---------------------------------------------------------------------------
 
-def test_la_salida_de_una_familia_tl_se_lee_elemento_a_elemento():
+def test_la_salida_de_una_familia_tl_se_lee_por_arreglos():
     dom = mesh_of(Quad4TL, material(2, "elastic"))
     U = big_rotation_field(dom, 2)
     asm = Assembler(dom, batch=True)
@@ -394,19 +395,18 @@ def test_la_salida_de_una_familia_tl_se_lee_elemento_a_elemento():
     asm.commit_all_states()
     fam = asm.families[0]
     el = fam.elements[0]
-    # La familia evalúa el elemento, pero su salida se lee elemento a elemento:
-    # su formulación no tiene kernel de puntos (revisión del diff, hallazgo 1).
-    assert family_of(el) is fam and output_family_of(el) is None
-    assert fam.gauss_kernel is None and not fam.reads_output_by_arrays
-    for call in (lambda: fam.gauss_state(U),
-                 lambda: fam.output_point_stresses(U),
-                 lambda: fam.points_out_of_plane_stress(fam.state.sig_committed)):
-        with pytest.raises(NotImplementedError, match="ADR 0046"):
-            call()
+    # Desde el paso 3, su objeto de salida: sin kernel de puntos de pequeñas
+    # deformaciones (su reevaluación sería PK2 rotulado como Cauchy).
+    assert family_of(el) is fam and output_family_of(el) is fam
+    assert fam.gauss_kernel is None and fam.reads_output_by_arrays and fam.converts_own_state
+    with pytest.raises(NotImplementedError, match="objeto de salida"):
+        fam._gauss_points(U, None)
     gs = gauss_states(dom, U)
     ref = el.compute_gauss_state(U)
-    for key in ("stress", "strain", "green_lagrange_strain", "pk2_stress"):
-        np.testing.assert_array_equal(gs[el.id][key], ref[key])
+    assert set(gs[el.id]) == set(ref)
+    for key in ref:
+        if key != "points_natural":
+            assert_close(ref[key], gs[el.id][key], rtol=1e-13)
 
 
 # ---------------------------------------------------------------------------

@@ -93,6 +93,41 @@ class BatchMaterialHooks:
         return np.array([float(self.out_of_plane_stress(sigma[i], schema.unpack(S[i])))
                          for i in range(P)])
 
+    def batch_out_of_plane_strain(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray | None:
+        """``ε_zz`` de ``P`` puntos a la vez, ``(P,)``, para los esfuerzos del
+        plano ``sigma`` ``(P, 3)`` y las filas de estado ``S`` ``(P,
+        n_state)``, o ``None`` si el material no la da (no redefine
+        :meth:`Material.out_of_plane_strain`): la versión por arreglos que usa
+        el aviso de rango de las familias en Lagrangiano total (ADR 0046, paso
+        3). Por omisión, punto a punto desempaquetando cada fila (``NaN`` en un
+        punto donde la fórmula devuelve ``None``); ``Elastic2D`` y
+        ``VonMises2D`` la vectorizan. Un material batchable que redefine
+        ``out_of_plane_strain`` y la vectoriza debe mantener las dos iguales
+        (lo vigila un barrido)."""
+        fn = getattr(type(self), "out_of_plane_strain", None)
+        base = getattr(Material, "out_of_plane_strain", None)
+        if fn is None or fn is base:
+            return None
+        from solidum.math.batch.schema import StateSchema
+        schema = StateSchema(self.STATE_SCHEMA or {})
+        values = [self.out_of_plane_strain(sigma[i], schema.unpack(S[i]))
+                  for i in range(int(sigma.shape[0]))]
+        if values and all(v is None for v in values):
+            return None
+        return np.array([np.nan if v is None else float(v) for v in values], dtype=np.float64)
+
+    def batch_out_of_plane_strain_tangent(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
+        """``∂ε_zz/∂σ`` de ``P`` puntos a la vez, ``(P, n_sigma)``: la versión
+        por arreglos de :meth:`Material.out_of_plane_strain_tangent` (la
+        linealización en una base capturada de una fórmula no afín; revisión
+        del arquitecto del plan del paso 3 del ADR 0046, hallazgo 7). Por
+        omisión, punto a punto desempaquetando cada fila."""
+        from solidum.math.batch.schema import StateSchema
+        schema = StateSchema(self.STATE_SCHEMA or {})
+        return np.array([np.asarray(self.out_of_plane_strain_tangent(sigma[i], schema.unpack(S[i])),
+                                    dtype=np.float64).reshape(-1)
+                         for i in range(int(sigma.shape[0]))]).reshape(sigma.shape)
+
     def batch_out_of_plane_stress_tangent(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
         """``∂σ_zz/∂σ`` de ``P`` puntos a la vez, ``(P, n_sigma)``: la versión
         por arreglos de :meth:`Material.out_of_plane_stress_tangent`, que usa

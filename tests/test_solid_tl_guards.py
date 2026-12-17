@@ -2,8 +2,9 @@
 punto 8) y opción de malla ``kinematics`` (punto 1).
 
 Ningún TL da resultados falsos sin aviso entre commits: lo que todavía no
-existe (presión seguidora, energías por zona, variantes con ejes que giran) o
-lo que el usuario decidió rechazar (Rayleigh β, interfaces) es un error claro.
+existe (presión seguidora, variantes con ejes que giran) o lo que el usuario
+decidió rechazar (Rayleigh β, interfaces) es un error claro. Las energías por
+zona con TL existen desde el paso 3 (``test_solid_tl_batch_output.py``).
 """
 import logging
 import shutil
@@ -292,17 +293,6 @@ def test_tl_con_interfaces_es_error():
     dom.generate_equation_numbers()
     with pytest.raises(ValueError, match="interfaces o adherencia"):
         Assembler(dom).assemble_system()
-
-
-def test_energia_por_zona_con_tl_es_error(tmp_path):
-    text = (PLACA + "boundary_conditions_by_group_extra: {}\n").replace(
-        "boundary_conditions_by_group_extra: {}\n", "")
-    text = (text.replace("xmin: {ux: 0.0, uy: 0.0}", "xmin: {ux: 0.0, uy: 0.0}\n  xmax: {ux: 0.003}")
-            + "solver: {type: NonlinearSolver, num_steps: 1}\n"
-            + "output:\n  file_name: placa\n  history:\n    columns:\n"
-            + "      - {name: W, energy: external_work, elements: {id: 1}}\n")
-    with pytest.raises(ValueError, match="cinemática no lineal"):
-        solidum.run_yaml(_write(tmp_path, text), write_output=True)
 
 
 def test_soluciones_manufacturadas_rechazan_tl():

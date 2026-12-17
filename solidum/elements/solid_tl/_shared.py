@@ -29,41 +29,15 @@ import numpy as np
 from solidum.core.element import ElementInversionError
 from solidum.elements.solid_2d._shared import compute_integrands
 from solidum.elements.solid_3d._shared import _compute_integrands_3d
-from solidum.math.finite_strain import almansi_strain, stress_measures
+from solidum.math.finite_strain import almansi_strain, principal_strains, stress_measures
 from solidum.math.tl_kinematics import POINT_FUNCTIONS
-
-
-def _voigt_to_tensor(v: np.ndarray, engineering: bool) -> np.ndarray:
-    """Tensores ``(n, d, d)`` de vectores de Voigt ``(n, 3)`` o ``(n, 6)`` del
-    proyecto; ``engineering`` divide las componentes de cortante entre 2
-    (deformaciones)."""
-    v = np.atleast_2d(np.asarray(v, dtype=np.float64))
-    f = 0.5 if engineering else 1.0
-    if v.shape[1] == 3:
-        T = np.empty((v.shape[0], 2, 2))
-        T[:, 0, 0] = v[:, 0]
-        T[:, 1, 1] = v[:, 1]
-        T[:, 0, 1] = T[:, 1, 0] = f * v[:, 2]
-        return T
-    T = np.empty((v.shape[0], 3, 3))
-    T[:, 0, 0] = v[:, 0]
-    T[:, 1, 1] = v[:, 1]
-    T[:, 2, 2] = v[:, 2]
-    T[:, 0, 1] = T[:, 1, 0] = f * v[:, 3]
-    T[:, 1, 2] = T[:, 2, 1] = f * v[:, 4]
-    T[:, 0, 2] = T[:, 2, 0] = f * v[:, 5]
-    return T
-
-
-def _principal_values(E_voigt: np.ndarray) -> np.ndarray:
-    """Valores principales ``(n, d)`` de deformaciones en Voigt *engineering*."""
-    return np.linalg.eigvalsh(_voigt_to_tensor(E_voigt, engineering=True))
 
 
 # Núcleos por dimensión espacial: (cinemática, rigidez geométrica, componentes
 # de Voigt). Las funciones son las de ``POINT_FUNCTIONS``, la misma tabla que
 # recibe el kernel por lotes (revisión del diff del paso 2, hallazgo 8).
-_KERNELS = {d: (*POINT_FUNCTIONS[d], nv) for d, nv in ((2, 3), (3, 6))}
+_KERNELS = {d: (POINT_FUNCTIONS[d].kinematics, POINT_FUNCTIONS[d].geometric_stiffness, nv)
+            for d, nv in ((2, 3), (3, 6))}
 
 
 class TotalLagrangianSolid:
@@ -159,7 +133,10 @@ class TotalLagrangianSolid:
         """``(F, E, B_L, dV₀)`` en cada punto: ``F`` ``(n_g, d, d)``, ``E``
         ``(n_g, n_v)``, ``B_L`` ``(n_g, n_v, n_dof)`` y ``dV₀`` ``(n_g,)``. Con
         ``linearized``, la cinemática del padre: ``F = I``, ``E = B·u``,
-        ``B_L = B``. Sólo cinemática."""
+        ``B_L = B``. Sólo cinemática. Con ``U_global`` que invierte el elemento
+        (``det F ≤ 0``), :class:`~solidum.core.element.ElementInversionError`,
+        como por lotes (revisión del arquitecto del plan del paso 3, hallazgo
+        8): un estado convergido nunca la tiene."""
         d, coords, pts, wts, scale = self._tl_setup()
         kin, _, nv = _KERNELS[d]
         n = len(self.nodes)
@@ -174,9 +151,11 @@ class TotalLagrangianSolid:
         zero = np.zeros(ndof)
         for g in range(n_g):
             detJ0 = self._tl_gradient(pts[g], coords, dN_dx)
-            kin(dN_dx, zero if linearized else u_e, F[g], E[g], B[g])
+            J = kin(dN_dx, zero if linearized else u_e, F[g], E[g], B[g])
             if linearized:
                 E[g] = B[g] @ u_e
+            elif not J > 0.0:
+                raise ElementInversionError(self.id, type(self).__name__, g, J)
             dV[g] = detJ0 * wts[g] * scale
         return F, E, B, dV
 
@@ -271,9 +250,10 @@ class TotalLagrangianSolid:
         from solidum.math.finite_strain import linearized_almansi, linearized_stress_measures
         d, coords, pts, wts, scale = self._tl_setup()
         kin, _, nv = _KERNELS[d]
+        grad_u = POINT_FUNCTIONS[d].displacement_gradient
         n = len(self.nodes)
         u_b = np.ascontiguousarray(self._base_displacements(), dtype=np.float64)
-        du = np.asarray(du, dtype=np.float64)
+        du = np.ascontiguousarray(du, dtype=np.float64)
         n_g = pts.shape[0]
         F_b = np.empty((n_g, d, d))
         E_b = np.empty((n_g, nv))
@@ -281,12 +261,14 @@ class TotalLagrangianSolid:
         dE = np.empty((n_g, nv))
         dN_dx = np.empty((d, n))
         B = np.empty((nv, d * n))
-        du_nodes = du.reshape(n, d)
         for g in range(n_g):
             self._tl_gradient(pts[g], coords, dN_dx)
-            kin(dN_dx, u_b, F_b[g], E_b[g], B)
-            # δH_kI = Σ_a δu_ak·N_a,I
-            dF[g] = du_nodes.T @ dN_dx.T
+            J = kin(dN_dx, u_b, F_b[g], E_b[g], B)
+            if not J > 0.0:
+                raise ElementInversionError(self.id, type(self).__name__, g, J)
+            # δF = ∇₀δu (δH_kI = Σ_a δu_ak·N_a,I), la misma función que el
+            # kernel por lotes; δE = B_L(u_b)·δu.
+            grad_u(dN_dx, du, dF[g])
             dE[g] = B @ du
         S_b, _, _ = self._stored(trial=False)
         S_lin = np.array([np.asarray(self.material_probe(g, E_b[g] + dE[g])[0],
@@ -398,7 +380,7 @@ class TotalLagrangianSolid:
         estado confirmado; decisión del usuario del 2026-11-30, Q10). No toca
         el estado."""
         E = self.green_lagrange_strains(U_global)
-        worst = float(np.max(np.abs(_principal_values(E))))
+        worst = float(np.max(np.abs(principal_strains(E))))
         if E.shape[1] == 3:
             S, _, _ = self._stored(trial=False)
             for g in range(S.shape[0]):
@@ -410,7 +392,7 @@ class TotalLagrangianSolid:
     def green_lagrange_strains(self, U_global: np.ndarray) -> np.ndarray:
         """``E`` en Voigt en cada punto de integración ``(n_g, n_voigt)`` en
         ``U_global``: sólo cinemática, sin evaluar el material ni tocar el
-        estado."""
+        estado. ``ElementInversionError`` si ``det F ≤ 0``."""
         d, coords, pts, wts, scale = self._tl_setup()
         kin, _, nv = _KERNELS[d]
         n = len(self.nodes)
@@ -421,5 +403,7 @@ class TotalLagrangianSolid:
         out = np.empty((pts.shape[0], nv))
         for idx in range(pts.shape[0]):
             self._tl_gradient(pts[idx], coords, dN_dx)
-            kin(dN_dx, u_e, F, out[idx], B)
+            J = kin(dN_dx, u_e, F, out[idx], B)
+            if not J > 0.0:
+                raise ElementInversionError(self.id, type(self).__name__, idx, J)
         return out

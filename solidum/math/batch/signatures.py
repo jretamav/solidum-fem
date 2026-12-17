@@ -51,6 +51,7 @@ F64_1 = types.float64[::1]
 F64_2 = types.float64[:, ::1]
 F64_3 = types.float64[:, :, ::1]
 I8_1 = types.int8[::1]
+B1_1 = types.boolean[::1]
 I32_1 = types.int32[::1]
 I64_1 = types.int64[::1]
 
@@ -177,4 +178,54 @@ TL_CAPTURE_SIG = types.void(
     F64_2,   # C        (n_sigma, n_sigma)
     F64_2,   # rows_out (N·n_gp, 2·n_sigma + n_sigma²)
     I8_1,    # flags    (N·n_gp,)
+)
+
+# ---------------------------------------------------------------------------
+# Salida por arreglos de Lagrangiano total (ADR 0046, paso 3)
+# ---------------------------------------------------------------------------
+#
+# ``tl_grad_u(dN_dX, u_e, H)`` escribe ``H = ∇₀u`` ``(d, d)`` (sin la
+# identidad): el ``δF`` del modelo linealizado en una base capturada.
+TL_GRAD_U_SIG = types.void(F64_2, F64_1, F64_2)
+
+# points(grad, tl_kin, tl_grad_u, X, u, pts, w, scale, linear, S, du,
+#        F_out, E_out, dV_out, f_out, dE_out, dF_out, flags): cinemática de
+# cada punto (``F``, ``E``, ``dV₀``), con la del padre en los elementos con
+# ``linear`` (``F = I``, ``E = B·u``); si ``f_out`` no está vacío, las fuerzas
+# ``Σ_g B_Lᵀ·S·dV₀`` con las filas ``S``; si ``du`` no está vacío, los
+# incrementos ``δE = B_L·δu`` y ``δF = ∇₀δu``. Sin estado ni material.
+TL_POINTS_SIG = types.void(
+    types.FunctionType(KIN_SIG),
+    types.FunctionType(TL_KIN_SIG),
+    types.FunctionType(TL_GRAD_U_SIG),
+    F64_3,   # X       (N, n_nodos, d)
+    F64_2,   # u       (N, n_dof)
+    F64_2,   # pts     (n_gp, d)
+    F64_1,   # w       (n_gp,)
+    F64_1,   # scale   (N,)
+    B1_1,    # linear  (N,)
+    F64_2,   # S       (N·n_gp, n_sigma) o (0, n_sigma)
+    F64_2,   # du      (N, n_dof) o (0, n_dof)
+    F64_3,   # F_out   (N·n_gp, d, d)
+    F64_2,   # E_out   (N·n_gp, n_sigma)
+    F64_1,   # dV_out  (N·n_gp,)
+    F64_2,   # f_out   (N, n_dof) o (0, n_dof)
+    F64_2,   # dE_out  (N·n_gp, n_sigma) o (0, n_sigma)
+    F64_3,   # dF_out  (N·n_gp, d, d) o (0, d, d)
+    I8_1,    # flags   (N·n_gp,)
+)
+
+# material_points(mat, E, S_in, S_scratch, params, C, sig_out, flags): la ley
+# de la familia en deformaciones dadas, punto a punto, desde las filas
+# ``S_in`` (estado confirmado o filas de una base capturada) y sin tocar el
+# estado (``S_scratch`` se descarta).
+MATERIAL_POINTS_SIG = types.void(
+    types.FunctionType(MAT_SIG),
+    F64_2,   # E         (P, n_sigma)
+    F64_2,   # S_in      (P, n_state)
+    F64_2,   # S_scratch (P, n_state)
+    F64_1,   # params    (n_par,)
+    F64_2,   # C         (n_sigma, n_sigma)
+    F64_2,   # sig_out   (P, n_sigma)
+    I8_1,    # flags     (P,)
 )

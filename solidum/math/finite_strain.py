@@ -10,6 +10,8 @@ gradiente de deformación ``F``, sin volver a evaluar el material.
 - :func:`almansi_strain` — deformación de Almansi ``e = F⁻ᵀ·E·F⁻¹``.
 - :func:`current_angle` — ángulo de una dirección guardada en la referencia,
   llevado a la configuración deformada.
+- :func:`principal_strains` — valores principales de una deformación en Voigt
+  (el aviso de rango).
 - :func:`linearized_stress_measures` y :func:`linearized_almansi` — las mismas
   medidas en el modelo linealizado en un estado base (spec ``NewmarkSolver``
   §3; ADR 0048, paso C): la base más su derivada direccional en el incremento.
@@ -198,6 +200,14 @@ def almansi_strain(F: np.ndarray, E: np.ndarray) -> np.ndarray:
     Finv = np.linalg.inv(F)
     e = np.einsum("nji,njk,nkl->nil", Finv, Et, Finv)
     return _voigt_from_tensor(e, engineering=True)
+
+
+def principal_strains(E: np.ndarray) -> np.ndarray:
+    """Valores principales ``(n, d)`` de deformaciones en Voigt *engineering*
+    (``(n, 3)`` en el plano u ``(n, 6)``), en orden creciente: la medida del
+    aviso de rango de los sólidos en Lagrangiano total (spec ``Quad4TL`` §14,
+    ADR 0045), la misma por elemento y por familias."""
+    return np.linalg.eigvalsh(_tensor_from_voigt(np.atleast_2d(E), engineering=True))
 
 
 def current_angle(F: np.ndarray, theta: np.ndarray, kind: str = "normal") -> np.ndarray:

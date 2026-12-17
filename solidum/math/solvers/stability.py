@@ -56,6 +56,7 @@ import numpy as np
 
 from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT, STABILITY_RESIDUAL_FACTOR
 from solidum.logging import get_logger
+from solidum.math.batch.postprocess import OutputPlan
 from solidum.math.linalg.ldlt import LDLTSolver, nearest_zero_scaled_eigenvalue
 from solidum.math.solvers._shared import asymmetric_component
 from solidum.results import StabilityHistory
@@ -330,6 +331,11 @@ class StabilityMonitor:
                     f"son medidas conocidas ({sorted(MEASURES)}; ADR 0045).")
             measured.append((eid, elem))
         self._measured = measured
+        # Plan de lectura por familias de los vigilados (ADR 0046, paso 3): se
+        # rehace solo si el ensamblador rehace sus familias sin cambiar la
+        # topología (``batch``, ``parallel``; revisión del arquitecto del plan
+        # del paso 3, hallazgo 3).
+        self._measured_plan = OutputPlan([elem for _, elem in measured])
         self._cache_key = self._cache_value = None
         if reason is not None and reason != self._logged_reason:
             self._logged_reason = reason
@@ -413,11 +419,28 @@ class StabilityMonitor:
         _log.warning(f"La estabilidad del equilibrio deja de evaluarse: {reason}. "
                      f"El análisis sigue.")
 
+    def _measures(self, U) -> list[dict]:
+        """``small_strain_measures`` de cada vigilado, en el orden de
+        ``_measured``: los de una familia que lee su salida por arreglos, por
+        la familia (ADR 0046, paso 3; 0.23 s por paso con 10 000 ``Hex8TL``
+        elemento a elemento, *medido*); los demás, elemento a elemento."""
+        values: list = [None] * len(self._measured)
+        groups, loose = self._measured_plan.resolve()
+        for g in groups:
+            measures = g.family.small_strain_measures(U, g.members)
+            for k, p in enumerate(g.positions):
+                values[p] = {name: v[k] for name, v in measures.items()}
+        for p in loose:
+            values[p] = self._measured[p][1].small_strain_measures(U)
+        return values
+
     def _strains(self, U, step: _Step, prefix: str) -> None:
         worst = (0.0, None, None, 0.0)
         out_range, out_mesh, worst_mesh = [], [], 0.0
-        for eid, elem in self._measured:
-            for name, value in elem.small_strain_measures(U).items():
+        # El mismo bucle en el orden del dominio con y sin familias: el peor
+        # elemento con empates no depende de ``batch`` (hallazgo 3).
+        for (eid, elem), measures in zip(self._measured, self._measures(U)):
+            for name, value in measures.items():
                 value = float(value)
                 if MEASURES[name][0] == "mesh":
                     worst_mesh = max(worst_mesh, value)

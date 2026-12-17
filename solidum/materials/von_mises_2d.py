@@ -604,6 +604,13 @@ class VonMises2D(Material):
         )
         return sigma_zz_plane_strain(sigma[0], sigma[1], eps_p_zz, self.K, self.G)
 
+    def batch_out_of_plane_strain(self, sigma, S):
+        """Versión por arreglos de :meth:`out_of_plane_strain`: ``ε^p_zz`` es
+        la columna 2 de la fila de estado."""
+        if self.hypothesis != 'plane_stress':
+            return np.zeros(sigma.shape[0])
+        return -self.nu / self.E * (sigma[:, 0] + sigma[:, 1]) + S[:, 2]
+
     def batch_out_of_plane_stress(self, sigma, S):
         """Versión por arreglos: ``ε^p_zz`` es la columna 2 de la fila de
         estado (``eps_p`` ocupa las columnas 0–3 del ``STATE_SCHEMA``)."""

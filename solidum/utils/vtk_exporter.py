@@ -587,22 +587,40 @@ def _interface_cell_fields(elements, slot, conn_by_type: dict, U: np.ndarray) ->
 
 def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False):
     """Campos por celda de toda una familia, por arreglos: esfuerzo medio
-    ``(N, 6)``, flujo medio ``(N, 3)`` y ``Internal_State`` ``(N,)`` (del
-    estado confirmado o del de prueba), en el orden de ``fam.elements``. Con
-    ``U = None`` los dos primeros son ceros (como en el camino por
-    elemento)."""
+    ``(N, 6)``, flujo medio ``(N, 3)``, ``Internal_State`` ``(N,)`` (del
+    estado confirmado o del de prueba) y PK2 medio ``(N, 6)`` (``None`` si la
+    familia no convierte su estado), en el orden de ``fam.elements``. Con
+    ``U = None`` los esfuerzos y el flujo son ceros (como en el camino por
+    elemento).
+
+    Una familia que convierte su estado (TL; ADR 0046, paso 3) da Cauchy y
+    PK2 de :meth:`Family.point_output`, del estado guardado (o del modelo
+    linealizado fuera de su registro), por trozos dentro del presupuesto de
+    memoria."""
     N = fam.n_elements
     stress = np.zeros((N, 6))
     flux = np.zeros((N, 3))
     primary = getattr(fam.material, "PRIMARY_STATE_VAR", None)
     state = np.zeros(N) if fam.is_thermal else fam.state_average(primary, trial)
+    if fam.converts_own_state:
+        pk2 = np.zeros((N, 6))
+        if U is None:
+            return stress, flux, state, pk2
+        n_gp = fam.n_gp
+        step = fam.output_chunk
+        for e0 in range(0, N, step):
+            e1 = min(N, e0 + step)
+            out = fam.point_output(U, np.arange(e0 * n_gp, e1 * n_gp), trial)
+            stress[e0:e1] = out["stress"].reshape(e1 - e0, n_gp, 6).mean(axis=1)
+            pk2[e0:e1] = out["pk2_stress"].reshape(e1 - e0, n_gp, 6).mean(axis=1)
+        return stress, flux, state, pk2
     if U is None:
-        return stress, flux, state
+        return stress, flux, state, None
     gs = fam.gauss_state(U)
     if fam.is_thermal:
         avg = gs["flux"].mean(axis=1)
         flux[:, : avg.shape[1]] = avg
-        return stress, flux, state
+        return stress, flux, state, None
     sig = gs["stress"]                       # (N, n_gp, n_sig)
     avg = sig.mean(axis=1)
     szz = None
@@ -611,7 +629,7 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False):
         rows = fam.points_out_of_plane_stress(sig.reshape(P, 3))
         szz = np.asarray(rows, dtype=float).reshape(N, fam.n_gp).mean(axis=1)
     stress[:] = _six_components(avg, szz)
-    return stress, flux, state
+    return stress, flux, state, None
 
 
 # ---------------------------------------------------------------------------
@@ -764,18 +782,22 @@ class VtkExporter:
 
         # --- Campos por celda: familias por arreglos, el resto por elemento ---
         groups, loose = group_by_output_family(elements)
+        # PK2 medio de las familias que convierten su estado: (tipo, índices, valores).
+        family_pk2 = []
         for fam, positions in groups.items():
             positions = [p for p in positions if slot[p] is not None]
             if not positions:
                 continue
-            stress_f, flux_f, state_f = _family_cell_fields(fam, U_eval, trial)
-            rows = {id(e): r for r, e in enumerate(fam.elements)}
+            stress_f, flux_f, state_f, pk2_f = _family_cell_fields(fam, U_eval, trial)
+            rows = fam.member_index
             fam_rows = np.array([rows[id(elements[p])] for p in positions], dtype=np.int64)
             cell_type = slot[positions[0]][0]
             idx = np.array([slot[p][1] for p in positions], dtype=np.int64)
             stress_by_type[cell_type][idx] = stress_f[fam_rows]
             flux_by_type[cell_type][idx] = flux_f[fam_rows]
             state_by_type[cell_type][idx] = state_f[fam_rows]
+            if pk2_f is not None:
+                family_pk2.append((cell_type, idx, pk2_f[fam_rows]))
         # Salida convertida de los elementos que convierten su estado (una
         # llamada por elemento para Cauchy y PK2).
         converted: dict[int, dict] = {}
@@ -811,6 +833,11 @@ class VtkExporter:
                 pk2_by_type[cell_type][idx] = (
                     np.asarray(converted[p]["pk2_stress"]).mean(axis=0) if p in converted
                     else 0.0)
+            # Los miembros de las familias, después (el bucle de arriba sólo
+            # conoce los sueltos; revisión del arquitecto del plan del paso 3,
+            # hallazgo 13).
+            for cell_type, idx, values in family_pk2:
+                pk2_by_type[cell_type][idx] = values
 
         cells = []
         state_arrays, flux_arrays = [], []
@@ -953,7 +980,7 @@ class VtkExporter:
                 continue
             blk = _family_points(fam, [elements[p] for p in positions], U, trial, names)
             if blk is not None:
-                blocks.append((*blk, {}))
+                blocks.append(blk)
         for p in loose:
             elem = elements[p]
             blk = _element_points(elem, U, trial, names)
@@ -1049,11 +1076,14 @@ def _gauss_displacements(Nf: np.ndarray, u_nodes: np.ndarray) -> np.ndarray:
 
 def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[str]):
     """Bloque de la nube de puntos con los elementos ``members`` de una
-    familia, por arreglos."""
+    familia, por arreglos, con sus campos adicionales: en una familia que
+    convierte su estado (TL; ADR 0046, paso 3), Cauchy en lugar del esfuerzo
+    guardado, PK2 y los ángulos de la deformada, como
+    :func:`_converted_points` por elemento."""
     Nf = fam.gauss_shape_functions()
     if Nf is None:
         return None
-    index = {id(e): i for i, e in enumerate(fam.elements)}
+    index = fam.member_index
     rows_e = np.array([index[id(e)] for e in members], dtype=np.int64)
     n_gp = fam.n_gp
     X = fam.gauss_points_global()[rows_e].reshape(-1, fam.spatial_dim)
@@ -1066,12 +1096,17 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
     st = fam.state
     rows = (rows_e[:, None] * n_gp + np.arange(n_gp)[None, :]).reshape(-1)
     S = (st.S_trial if trial else st.S_committed)[rows]
-    # Acceso único por familias (ADR 0048, paso C).
-    sig_v = fam.output_point_stresses(U, rows, trial)
-    szz = None
-    if sig_v.shape[1] == 3:
-        szz = np.asarray(fam.points_out_of_plane_stress(sig_v, rows, trial), dtype=float)
-    sig = _six_components(sig_v, szz)
+    converted = None
+    if fam.converts_own_state:
+        converted = fam.point_output(U, rows, trial)
+        sig = np.asarray(converted["stress"], dtype=float)
+    else:
+        # Acceso único por familias (ADR 0048, paso C).
+        sig_v = fam.output_point_stresses(U, rows, trial)
+        szz = None
+        if sig_v.shape[1] == 3:
+            szz = np.asarray(fam.points_out_of_plane_stress(sig_v, rows, trial), dtype=float)
+        sig = _six_components(sig_v, szz)
     ids = np.repeat([e.id for e in members], n_gp)
     point = np.tile(np.arange(1, n_gp + 1), len(members))
     schema = fam.schema
@@ -1083,7 +1118,9 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
             if schema.shapes[k] == ():
                 col = S[:, schema.offsets[k]].astype(float)
         values[name] = col
-    return X, disp, sig, ids, point, values
+    fields = {} if converted is None else _converted_fields(converted, values,
+                                                            members[0].materials())
+    return X, disp, sig, ids, point, values, fields
 
 
 def _converted_points(elem, blk, U: np.ndarray, trial: bool):
@@ -1091,20 +1128,28 @@ def _converted_points(elem, blk, U: np.ndarray, trial: bool):
     en lugar del esfuerzo guardado, y los campos ``S_*`` y ``Von_Mises_S``
     (PK2) y ``<ángulo>_current`` (el ángulo de cada ``STATE_ANGLES`` en la
     configuración deformada, decisión del usuario del 2026-11-30, Q11)."""
-    from solidum.math.finite_strain import current_angle
     out = elem.point_output(U, trial=trial)
     blk = (blk[0], blk[1], np.asarray(out["stress"], dtype=float), *blk[3:])
+    return blk, _converted_fields(out, blk[5], elem.materials())
+
+
+def _converted_fields(out: dict, values: dict, materials) -> dict:
+    """Campos de la nube de puntos de un elemento (o de los miembros de una
+    familia) que convierte su estado, desde su ``point_output`` ``out``: PK2
+    (``S_*``, ``Von_Mises_S``) y el ángulo de cada ``STATE_ANGLES`` de sus
+    materiales en la configuración deformada (``<ángulo>_current``; decisión
+    del usuario del 2026-11-30, Q11)."""
+    from solidum.math.finite_strain import current_angle
     pk2 = np.asarray(out["pk2_stress"], dtype=float)
     fields = {comp: pk2[:, k] for k, comp in enumerate(PK2_COMPONENT_NAMES)}
     fields["Von_Mises_S"] = von_mises_rows(pk2)
-    values = blk[5]
-    for material in elem.materials():
+    for material in materials:
         kinds = getattr(material, "STATE_ANGLE_KINDS", {}) or {}
         for name in getattr(material, "STATE_ANGLES", ()):
             if name in values:
                 # Cada ángulo declara su tipo (lo exige el barrido de materiales).
                 fields[f"{name}_current"] = current_angle(out["F"], values[name], kinds[name])
-    return blk, fields
+    return fields
 
 
 def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
