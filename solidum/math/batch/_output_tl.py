@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from solidum.core.element import POINT_OUTPUT_OUT_OF_PLANE_KEYS
 from solidum.math.finite_strain import (
+    almansi_out_of_plane,
     almansi_strain,
     linearized_almansi,
     linearized_stress_measures,
@@ -55,6 +57,8 @@ from solidum.math.finite_strain import (
 _NUMBERS_PER_POINT = 128
 
 _KEYS = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")
+#: En 2D, las componentes 33 de las deformaciones (``_out_of_plane_strains``).
+_KEYS_2D = POINT_OUTPUT_OUT_OF_PLANE_KEYS
 
 
 class TotalLagrangianOutput:
@@ -147,6 +151,19 @@ class TotalLagrangianOutput:
             return None
         return self.fam._points_out_of_plane("stress", S, rows, trial)
 
+    def _out_of_plane_strains(self, S, rows, trial: bool = False) -> dict:
+        """En 2D, ``green_lagrange_strain_zz`` (``E_33`` del material con su
+        fórmula de fuera del plano aplicada a ``S``, por el acceso único de la
+        familia, con la misma ``trial`` que ``S_33``; ``NaN`` donde no la da) y
+        ``strain_zz`` (Almansi, :func:`almansi_out_of_plane`); en 3D, nada.
+        Gemelo de ``_out_of_plane_strain_keys`` de la plantilla por elemento."""
+        if self.fam.n_sigma != 3:
+            return {}
+        e33 = self.fam._points_out_of_plane("strain", S, rows, trial)
+        e33 = (np.full(rows.size, np.nan) if e33 is None
+               else np.asarray(e33, dtype=np.float64).reshape(rows.size))
+        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS, (almansi_out_of_plane(e33), e33)))
+
     def _chunks(self, elements: np.ndarray, size: int | None = None):
         size = self.chunk if size is None else size
         for c0 in range(0, elements.size, size):
@@ -168,7 +185,8 @@ class TotalLagrangianOutput:
         F, E, _, _, _, _ = self._points(self._local(U, elements), elements, linear)
         cauchy, pk2 = stress_measures(F, S, self._out_of_plane(S, rows, trial))
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
-                "green_lagrange_strain": E, "F": F}
+                "green_lagrange_strain": E, "F": F,
+                **self._out_of_plane_strains(S, rows, trial)}
 
     def _reevaluated(self, U, elements, linear: bool) -> dict:
         """``_point_measures``: la cinemática de ``U`` (la del padre con
@@ -182,7 +200,8 @@ class TotalLagrangianOutput:
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
                 "green_lagrange_strain": E, "F": F, "S": S,
-                "S33": np.zeros(rows.size) if S33 is None else S33}
+                "S33": np.zeros(rows.size) if S33 is None else S33,
+                **self._out_of_plane_strains(S, rows)}
 
     def _base_increments(self, U, elements):
         """``(F_b, E_b, δE, δF, filas)`` en la base capturada para ``δu = u −
@@ -207,7 +226,8 @@ class TotalLagrangianOutput:
         return {"stress": cauchy, "pk2_stress": pk2,
                 "strain": linearized_almansi(F_b, E_b, dF, dE),
                 "green_lagrange_strain": E_b + dE, "F": F_b, "S": S_lin,
-                "S33": np.zeros(rows.size) if S33 is None else S33}
+                "S33": np.zeros(rows.size) if S33 is None else S33,
+                **self._out_of_plane_strains(S_lin, rows)}
 
     def _model_measures(self, U, elements) -> dict:
         """``linearized_point_output`` de los elementos fuera del registro:
@@ -242,6 +262,10 @@ class TotalLagrangianOutput:
         out = {"stress": np.zeros((P, 6)), "pk2_stress": np.zeros((P, 6)),
                "strain": np.zeros((P, nv)), "green_lagrange_strain": np.zeros((P, nv)),
                "F": np.zeros((P, d, d))}
+        keys = _KEYS
+        if nv == 3:
+            keys = _KEYS + _KEYS_2D
+            out.update({k: np.zeros(P) for k in _KEYS_2D})
         if P == 0:
             return out
         elems = rows // n_gp
@@ -264,7 +288,7 @@ class TotalLagrangianOutput:
                 local[group] = np.arange(group.size)
                 sel = wanted[local[elems[wanted]] >= 0]
                 src = local[elems[sel]] * n_gp + rows[sel] % n_gp
-                for key in _KEYS:
+                for key in keys:
                     out[key][sel] = m[key][src]
                 local[group] = -1
         return out

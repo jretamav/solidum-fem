@@ -143,6 +143,14 @@ def defines_element_forces(elem) -> bool:
     return _implements(elem, "compute_element_forces")
 
 
+#: Claves de ``point_output`` que da además, en 2D, todo elemento que convierte
+#: su estado (H3, 2026-12-17): las componentes 33 de Almansi y de Green-Lagrange
+#: ``(n_g,)``, ``NaN`` donde el material no la da. Las piden la plantilla por
+#: elemento, la de las familias y los lectores; lo exige un barrido (revisión
+#: del arquitecto de H3, hallazgo 3).
+POINT_OUTPUT_OUT_OF_PLANE_KEYS = ("strain_zz", "green_lagrange_strain_zz")
+
+
 def converts_own_state(elem) -> bool:
     """El elemento convierte su propio estado para la salida: implementa
     :meth:`Element.compute_point_output` (contrato de la docstring de
@@ -472,7 +480,10 @@ class Element(ABC):
         ``(n_g, 6)`` en ``[xx, yy, zz, xy, yz, xz]`` (Cauchy y PK2),
         ``{"strain", "green_lagrange_strain"}`` ``(n_g, n_v)`` (Almansi y
         Green-Lagrange, Voigt *engineering*) y ``"F"`` ``(n_g, d, d)``, desde
-        el estado guardado y sin evaluar el material. Lo define todo sólido
+        el estado guardado y sin evaluar el material; en 2D, también
+        ``{"strain_zz", "green_lagrange_strain_zz"}`` ``(n_g,)``: la
+        componente 33 que da el material sobre ``S`` (``NaN`` si no la da), con
+        el mismo estado que la de los esfuerzos. Lo define todo sólido
         (deformación con 3 ó 6 componentes) de cinemática no lineal (lo exige
         un barrido); sin él, la salida escribiría el esfuerzo guardado (PK2)
         rotulado como Cauchy. Su linealización sobre una base capturada va en

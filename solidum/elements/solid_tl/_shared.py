@@ -26,10 +26,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from solidum.core.element import ElementInversionError
+from solidum.core.element import POINT_OUTPUT_OUT_OF_PLANE_KEYS, ElementInversionError
 from solidum.elements.solid_2d._shared import compute_integrands
 from solidum.elements.solid_3d._shared import _compute_integrands_3d
-from solidum.math.finite_strain import almansi_strain, principal_strains, stress_measures
+from solidum.math.finite_strain import (
+    almansi_out_of_plane,
+    almansi_strain,
+    principal_strains,
+    stress_measures,
+)
 from solidum.math.tl_kinematics import POINT_FUNCTIONS
 
 
@@ -177,10 +182,13 @@ class TotalLagrangianSolid:
         - ``pk2_stress``: PK2 ``(n_g, 6)``, en ejes de la referencia;
         - ``strain``: Almansi ``(n_g, n_v)`` (Voigt *engineering*);
         - ``green_lagrange_strain``: ``E`` ``(n_g, n_v)``;
-        - ``F``: ``(n_g, d, d)``.
+        - ``F``: ``(n_g, d, d)``;
+        - en 2D, ``green_lagrange_strain_zz`` y ``strain_zz`` ``(n_g,)``: ``E_33``
+          y ``e_33`` (:meth:`_out_of_plane_strain_keys`).
 
-        En 2D la componente ``zz`` sale de ``S_33``, que da el material con su
-        fórmula de fuera del plano aplicada a ``S``. Si el estado viene de un
+        En 2D la componente ``zz`` de los esfuerzos sale de ``S_33``, que da el
+        material con su fórmula de fuera del plano aplicada a ``S``, y la de
+        las deformaciones, de ``E_33``, igual. Si el estado viene de un
         análisis lineal (linealización en ``u = 0``), ``F = I``: las cuatro
         medidas son las del padre. Con una base capturada sobre una etapa no
         lineal y ``U`` fuera de ella, la plantilla pide en su lugar
@@ -193,7 +201,22 @@ class TotalLagrangianSolid:
                             for g in range(S.shape[0])])
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
-                "green_lagrange_strain": E, "F": F}
+                "green_lagrange_strain": E, "F": F,
+                **self._out_of_plane_strain_keys(S, trial)}
+
+    def _out_of_plane_strain_keys(self, S: np.ndarray, trial: bool = False) -> dict:
+        """En 2D, ``green_lagrange_strain_zz``: ``E_33`` de cada punto, la que
+        da el material con su fórmula de fuera del plano aplicada al PK2 del
+        plano ``S`` y las variables confirmadas (o de prueba), por el acceso
+        único (con una base capturada, su linealización; ``NaN`` donde el
+        material no la da); y ``strain_zz``: Almansi
+        (:func:`almansi_out_of_plane`), ``(n_g,)``. En 3D, ninguna: las dos
+        van en el Voigt de seis componentes."""
+        if S.shape[1] != 3:
+            return {}
+        values = (self.point_out_of_plane_strain(g, S[g], trial) for g in range(S.shape[0]))
+        e33 = np.array([np.nan if v is None else float(v) for v in values], dtype=np.float64)
+        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS, (almansi_out_of_plane(e33), e33)))
 
     def compute_gauss_state(self, U_global: np.ndarray) -> dict:
         """Estado en cada punto de Gauss, como el del padre: el material se
@@ -282,7 +305,8 @@ class TotalLagrangianSolid:
         return {"stress": cauchy, "pk2_stress": pk2,
                 "strain": linearized_almansi(F_b, E_b, dF, dE),
                 "green_lagrange_strain": E_b + dE, "F": F_b,
-                "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33}
+                "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33,
+                **self._out_of_plane_strain_keys(S_lin)}
 
     def _point_state(self, U_global: np.ndarray, linearized: bool):
         """``(F, E, S, S_33)`` de cada punto desde ``U_global``: la cinemática
@@ -308,7 +332,8 @@ class TotalLagrangianSolid:
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
                 "green_lagrange_strain": E, "F": F, "S": S,
-                "S33": np.zeros(E.shape[0]) if S33 is None else S33}
+                "S33": np.zeros(E.shape[0]) if S33 is None else S33,
+                **self._out_of_plane_strain_keys(S)}
 
     def _virgin_point_measures(self, U_global: np.ndarray) -> dict:
         """Medidas de cada punto en el modelo linealizado en la base virgen
@@ -341,15 +366,16 @@ class TotalLagrangianSolid:
         funciones linealizadas, ``S_lin`` y ``E_b + δE``, y ``F = F_b``, con
         las variables internas de la base (Diálogo de ``Quad4TL``, Q16 (d));
         con la virgen, las medidas del padre (Q4)."""
-        keys = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")
+        keys = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F",
+                *POINT_OUTPUT_OUT_OF_PLANE_KEYS)
         if self.linearized_kinematics:
             m = self._virgin_point_measures(U_global)
-            return {k: m[k] for k in keys}
+            return {k: m[k] for k in keys if k in m}
         du = self._base_increment(U_global)
         if du is None:
             return self.compute_point_output(U_global, False)
         m = self._linearized_point_measures(du)
-        return {k: m[k] for k in keys}
+        return {k: m[k] for k in keys if k in m}
 
     # ------------------------------------------------------------------
     # Energía almacenada (ADR 0038, enmienda del 2026-11-29; spec §14)

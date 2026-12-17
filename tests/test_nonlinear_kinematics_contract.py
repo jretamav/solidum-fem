@@ -64,6 +64,40 @@ def test_todo_solido_de_cinematica_no_lineal_convierte_su_estado():
     assert vistos >= 10
 
 
+def test_todo_solido_2d_que_convierte_su_estado_da_las_componentes_33_de_la_deformacion():
+    """Contrato de ``compute_point_output`` (H3, revisión del arquitecto,
+    hallazgo 3): en 2D, ``point_output`` da ``POINT_OUTPUT_OUT_OF_PLANE_KEYS``
+    ``(n_g,)``. Sin ellas el VTK escribiría ``NaN`` como si el material no la
+    diera. Barrido del registro, también con los módulos de usuario: un
+    elemento de un módulo sin fábrica en el arnés falla aquí, para que se le
+    añada."""
+    from solidum.core.element import POINT_OUTPUT_OUT_OF_PLANE_KEYS
+    _con_modulos_de_usuario()
+    arnes = ARNES_PROGRAMA_PRINCIPAL()
+    rng = np.random.default_rng(17)
+    vistos = 0
+    for nombre in ElementRegistry.names():
+        cls = ElementRegistry.get(nombre)
+        q = point_quantity(cls)
+        if not (converts_own_state(cls) and q.kind == STRAIN and q.dim == 3):
+            continue
+        assert nombre in arnes.fabricas_barrido(), (
+            f"{nombre}: sin fábrica en el arnés del barrido; añádala para cubrir su contrato")
+        el = arnes.construir(nombre)
+        k = 0
+        for node in el.nodes:
+            for dof in node.dofs:
+                node.dofs[dof] = k
+                k += 1
+        out = el.point_output(1e-3 * rng.standard_normal(k))
+        n_g = np.asarray(out["strain"]).shape[0]
+        for key in POINT_OUTPUT_OUT_OF_PLANE_KEYS:
+            assert key in out, (nombre, key)
+            assert np.asarray(out[key]).shape == (n_g,), (nombre, key)
+        vistos += 1
+    assert vistos >= 5
+
+
 @pytest.mark.parametrize("nombre", NO_LINEALES)
 @pytest.mark.parametrize("theta", [35.0, 160.0])
 def test_giro_rigido_finito_no_produce_fuerzas_internas(nombre, theta):

@@ -985,24 +985,22 @@ class OutputWriter:
         """Un nombre de ``nodal_results`` o ``element_results`` que no es un
         campo del VTK de este modelo es un error con la lista de los que hay
         (antes se ignoraba en silencio)."""
-        from solidum.utils.vtk_exporter import (NODAL_FIELD_NAMES, STRESS_COMPONENT_NAMES,
-                                                state_variable_names)
+        from solidum.utils.vtk_exporter import (
+            NODAL_FIELD_NAMES,
+            cell_field_names,
+            state_variable_names,
+        )
         if self.n_vars is not None:
             unknown = [v for v in self.n_vars if v not in NODAL_FIELD_NAMES]
             if unknown:
                 raise ValueError(f"output.results.nodal_results: campos inexistentes {unknown}; "
                                  f"se admiten {list(NODAL_FIELD_NAMES)}.")
         if self.e_vars is not None:
-            elements = list(self.domain.elements.values())
-            states, angles = state_variable_names(elements)
-            # Salto y tracción de las interfaces con celda (ADR 0043 §7).
-            local = dict.fromkeys(
-                f"{p}_{c}" for el in elements
-                if point_quantity(el).kind == JUMP and getattr(el, "VTK_EXPORT", True) is not False
-                for p in ("Jump", "Traction") for c in el.jump_components())
-            known = ["Internal_State", *STRESS_COMPONENT_NAMES, "Von_Mises", "Flux",
-                     *(f"{c}_{e}" for c in FORCE_COMPONENTS for e in ("i", "j")),
-                     *local, *(s for s in states if s not in angles)]
+            # La lista única de lo que el VTK escribe en este modelo (revisión
+            # del arquitecto de H3, hallazgo 1): antes, una copia de sus reglas
+            # que rechazaba el PK2 y admitía Flux sin temperaturas.
+            known = cell_field_names(self.domain)
+            _, angles = state_variable_names(list(self.domain.elements.values()))
             unknown = [v for v in self.e_vars if v not in known]
             if unknown:
                 hint = (f" {sorted(angles & set(unknown))} son ángulos o códigos: no se promedian "

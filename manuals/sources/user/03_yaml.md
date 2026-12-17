@@ -828,7 +828,7 @@ output:
 
 Con al menos un instante escrito se genera además un archivo maestro `.pvd` (el índice de factores e instantes, que ParaView interpreta como animación y que usan las figuras); `<file_name>_final.vtu` se escribe siempre.
 
-`nodal_results` y `element_results` filtran los campos del VTK (sin ellos, se escriben todos). Los campos por celda incluyen, además de los esfuerzos y `Internal_State`, **todas las variables internas escalares** de los materiales con su nombre (`damage_c`, `w_max_n`, `cracked`...; capítulo «Post-Procesamiento»). Un nombre que no es un campo del modelo es un error que lista los disponibles.
+`nodal_results` y `element_results` filtran los campos del VTK (sin ellos, se escriben todos). Los campos por celda incluyen, además de los esfuerzos, las deformaciones (`Epsilon_*`, `Gamma_*`) e `Internal_State`, **todas las variables internas escalares** de los materiales con su nombre (`damage_c`, `w_max_n`, `cracked`...; capítulo «Post-Procesamiento»). Un nombre que no es un campo del modelo es un error que lista los disponibles.
 
 `integration_points: true` escribe también, en los mismos instantes, `<file_name>_puntos_NNNN.vtu`, `<file_name>_puntos_final.vtu` y `<file_name>_puntos.pvd`: los valores en cada punto de integración, sin promediar (incluido el ángulo de una grieta fija).
 

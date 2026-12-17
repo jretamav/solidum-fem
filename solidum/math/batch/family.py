@@ -1107,8 +1107,9 @@ class Family:
         """``point_output`` de los puntos ``rows`` (``None``: todos) de una
         familia que convierte su estado: las claves de
         ``compute_point_output`` (Cauchy y PK2 ``(P, 6)``, Almansi y
-        Green-Lagrange ``(P, n_sigma)``, ``F`` ``(P, d, d)``), con el despacho
-        de la plantilla ``Element.point_output``."""
+        Green-Lagrange ``(P, n_sigma)``, ``F`` ``(P, d, d)``; en 2D, sus
+        componentes 33 ``strain_zz`` y ``green_lagrange_strain_zz`` ``(P,)``),
+        con el despacho de la plantilla ``Element.point_output``."""
         self._require_array_output("La salida por punto (point_output)")
         if self._output is None:
             raise NotImplementedError(

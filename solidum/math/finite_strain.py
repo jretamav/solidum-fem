@@ -7,7 +7,9 @@ gradiente de deformación ``F``, sin volver a evaluar el material.
 
 - :func:`stress_measures` — Cauchy ``σ = J⁻¹·F·S·Fᵀ`` y PK2 completos, con su
   componente fuera del plano en 2D.
-- :func:`almansi_strain` — deformación de Almansi ``e = F⁻ᵀ·E·F⁻¹``.
+- :func:`almansi_strain` — deformación de Almansi ``e = F⁻ᵀ·E·F⁻¹``; en 2D,
+  :func:`almansi_out_of_plane` da su componente 33 desde la ``E_33`` del
+  material.
 - :func:`current_angle` — ángulo de una dirección guardada en la referencia,
   llevado a la configuración deformada.
 - :func:`principal_strains` — valores principales de una deformación en Voigt
@@ -177,8 +179,10 @@ def linearized_almansi(F_b: np.ndarray, E_b: np.ndarray, dF: np.ndarray,
     paso C), con ``l = δF·F_b⁻¹``:
     ``δe = F_b⁻ᵀ·δE·F_b⁻¹ − lᵀ·e_b − e_b·l``, la derivada direccional de
     ``e = F⁻ᵀ·E·F⁻¹``. ``e_b`` es el de :func:`almansi_strain`: con ``δF = 0`` y
-    ``δE = 0``, el de la base bit a bit. En 2D, del plano (``δe_33 = 0`` y sin
-    acoplamiento con el plano: ``E_33 = 0`` en la cinemática con ``F_33 = 1``)."""
+    ``δE = 0``, el de la base bit a bit. En 2D, sólo las componentes del plano:
+    con ``F_33 = 1`` la 33 no se acopla con ellas y va aparte, por
+    :func:`almansi_out_of_plane` (``δe_33 = δE_33``, con la ``E_33`` del
+    material)."""
     F_b = np.asarray(F_b, dtype=np.float64)
     dF = np.asarray(dF, dtype=np.float64)
     e_b = almansi_strain(F_b, E_b)
@@ -200,6 +204,19 @@ def almansi_strain(F: np.ndarray, E: np.ndarray) -> np.ndarray:
     Finv = np.linalg.inv(F)
     e = np.einsum("nji,njk,nkl->nil", Finv, Et, Finv)
     return _voigt_from_tensor(e, engineering=True)
+
+
+def almansi_out_of_plane(E33) -> np.ndarray:
+    """``e_33`` de Almansi en 2D desde ``E_33`` ``(n,)``: ``e_33 = F_33⁻²·E_33``
+    con ``F_33 = 1``, la de todas las conversiones del plano (decisión del
+    usuario del 2026-11-30, spec ``Quad4TL`` Q9 (a): espesor constante en
+    esfuerzo plano; en deformación plana ``E_33 = 0``). ``E_33`` es la que da
+    el material con su fórmula de fuera del plano aplicada a ``S``
+    (``out_of_plane_strain``; ``NaN`` donde no la da). Con ``F_33 = 1`` la
+    linealización en una base es la misma fórmula (``δe_33 = δE_33``, como
+    en :func:`linearized_almansi`). Un solo punto de conversión, por elemento
+    y por familias."""
+    return np.array(E33, dtype=np.float64, copy=True)
 
 
 def principal_strains(E: np.ndarray) -> np.ndarray:
