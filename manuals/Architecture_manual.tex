@@ -1725,6 +1725,8 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 \textbf{Decisión implementada (paso C-ii).} (1) La base dice dónde vale cada registro de esfuerzos (\texttt{LinearizationBase.\allowbreak{}registry\_\allowbreak{}point}: con la capturada, $\mathbf u_b$; con la virgen, el de prueba donde se evaluó el modelo por última vez y el confirmado donde lo dejó el último commit de salida), la base virgen llega a todo elemento mecánico y familia, y el acceso recalcula fuera de ese punto (\texttt{\_reads\_registry}), con las variantes en $\mathbf u = \mathbf 0$ de los TL y los corrotacionales. (2) Una etapa estática de rigidez fija que cambia el estado da su fila a la línea principal. (3) La perturbación estática escribe en archivos propios por un escritor hijo que nace del estado del padre (columnas ya resueltas, acumuladores y veredictos de las comprobaciones de energía), con la energía almacenada del modelo linealizado, $E = E_b + (W - W_b)$. (4) Un evaluador único de los diagramas, \texttt{forces\_\allowbreak{}along\_\allowbreak{}elements}, y un interruptor único, \texttt{LinearizationBase.\allowbreak{}rotates\_\allowbreak{}axes}, del giro de ejes y de los términos geométricos (sólo con base capturada). (5) Una regla única de la perturbación estática, \texttt{static\_\allowbreak{}perturbation}.
 
+\textbf{Enmienda (2026-12-17).} Las figuras \texttt{deformed}, \texttt{curve} y \texttt{diagram} nombran una rama con \texttt{stage} y leen sus archivos (\texttt{ResultFiles.\allowbreak{}branch}, con los nombres del escritor de la rama, \texttt{branch\_file\_name} y \texttt{branch\_\allowbreak{}history\_\allowbreak{}file}); las dibuja la línea principal al terminar y la etapa se comprueba al leer el YAML y en \texttt{solidum-post} (plan de las etapas sin construir el modelo, \texttt{stage\_plan\_of}). Una figura de la rama le pide los instantes de su \texttt{at}, en los factores o tiempos de la rama. La rama estática escribe sus dos instantes (base y perturbada) con su \texttt{.pvd} siempre que la línea principal escriba instantes.
+
 \textbf{Consecuencia (paso B-ii).} Sin carga nueva el integrador se queda en reposo sobre la etapa (antes de la base, una barra que fluyó a 8 mm se iba 120 mm); su frecuencia es la del modal sobre la misma etapa; un escalón con amortiguamiento supercrítico llega a la perturbación estática. Donde no hay rama, los resultados no cambian (bit a bit). Coste: una factorización $LDL^	op$ más por base para el aviso (en la diferencia central lineal, la única).
 
 \section{Evolución de esta lista}
@@ -2603,8 +2605,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Arquitectura}\\[0.5em]
 Sigla del manual: \texttt{FF-MA}\\[0.5em]
-Compilado el 16 de diciembre de 2026, 20:59\\[0.5em]
-Commit Git: \texttt{6d4d358}\\[1em]
+Compilado el 17 de diciembre de 2026, 07:22\\[0.5em]
+Commit Git: \texttt{03055f9}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/architecture/} mediante \texttt{python manuals/build\_architecture\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
