@@ -1350,7 +1350,7 @@ history:
 
 \end{lstlisting}
 
-Con la fuerza interna de cada elemento $\mathbf f_e = \int_{\Omega_e}\mathbf B^\top\boldsymbol\sigma\,d\Omega$, $W$ suma $\tfrac12(\mathbf f_{e,n} + \mathbf f_{e,n-1})\cdot(\mathbf u_{e,n} - \mathbf u_{e,n-1})$ sobre los elementos de la zona (el trabajo que recibe su material, $\int\!\!\int\boldsymbol\sigma : d\boldsymbol\varepsilon\,dV$), $E = \tfrac12\sum_e \mathbf u_e\cdot\mathbf f_e$ y $D = W - E$. Las zonas de una partición del modelo suman sus energías. Sirve para comprobar la energía de la banda ($G_f$ por el área) por separado de la disipada bajo la carga. Sólo sólidos isoparamétricos y elementos de interfaz (con \texttt{elements: \{interface: \textless{}nombre\textgreater{}\}}, la energía de una interfaz: la disipada por fricción en un contacto, la de fractura en una grieta cohesiva); con \texttt{elastic} y \texttt{dissipated}, materiales que descargan por la secante o interfaces. Separa por zona, no por mecanismo dentro de un mismo punto (agrietamiento frente a aplastamiento).
+Con la fuerza interna de cada elemento $\mathbf f_e = \int_{\Omega_e}\mathbf B^\top\boldsymbol\sigma\,d\Omega$, $W$ suma $\tfrac12(\mathbf f_{e,n} + \mathbf f_{e,n-1})\cdot(\mathbf u_{e,n} - \mathbf u_{e,n-1})$ sobre los elementos de la zona (el trabajo que recibe su material, $\int\!\!\int\boldsymbol\sigma : d\boldsymbol\varepsilon\,dV$), $E = \tfrac12\sum_e \mathbf u_e\cdot\mathbf f_e$ y $D = W - E$. Las zonas de una partición del modelo suman sus energías. Sirve para comprobar la energía de la banda ($G_f$ por el área) por separado de la disipada bajo la carga. Con sólidos de desplazamientos grandes (los \texttt{\textless{}Padre\textgreater{}TL}, Lagrangiano total), la fuerza interna es $\mathbf f_e = \int_{\Omega_0}\mathbf B_L(\mathbf F)^\top\mathbf S\,d\Omega_0$ y la energía almacenada de cada elemento $E_e = \sum_g \tfrac12\,\mathbf S:\mathbf E\,dV_0$ (segundo esfuerzo de Piola-Kirchhoff y deformación de Green-Lagrange): un giro rígido no le da trabajo ni energía a la zona. Sólo sólidos isoparamétricos y elementos de interfaz (con \texttt{elements: \{interface: \textless{}nombre\textgreater{}\}}, la energía de una interfaz: la disipada por fricción en un contacto, la de fractura en una grieta cohesiva); con \texttt{elastic} y \texttt{dissipated}, materiales que descargan por la secante o interfaces. Separa por zona, no por mecanismo dentro de un mismo punto (agrietamiento frente a aplastamiento).
 
 \textbf{Magnitudes de elemento.} \texttt{element} declara la magnitud en \texttt{var} y, opcionalmente, un selector:
 
@@ -1799,8 +1799,8 @@ elements:
   \item \textbf{Elemento invertido} ($\det\mathbf F \le 0$ en un punto): el intento del paso no se acepta y el paso se repite más corto.
   \item \textbf{Rango de validez}: el aviso de rango (capítulo de solvers, \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}, 1 \% por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (\texttt{Elastic2D} y \texttt{VonMises2D}; con los demás materiales, sólo las del plano).
   \item \textbf{Salida}: \texttt{Sigma\_*} y \texttt{Von\_Mises} son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; \texttt{S\_*} y \texttt{Von\_Mises\_S}, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\sigma}). En la historia, \texttt{var: stress} (Cauchy) con \texttt{var: strain} (Almansi), y \texttt{var: pk2\_stress} con \texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}. El ángulo de la grieta fija se escribe en los dos ejes: \texttt{theta} (el del material, en la configuración inicial) y \texttt{theta\_current} (el de la deformada). La deformada se dibuja a escala real con \texttt{scale: auto}.
-  \item \textbf{Rendimiento}: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 \texttt{Quad4TL}: 1,3 ms por ensamblaje frente a 1,0 ms del \texttt{Quad4}). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango se calculan todavía elemento a elemento.
-  \item \textbf{Todavía no disponible}: la presión seguidora (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, la combinación con interfaces o adherencia y las energías por zona. Cada caso da un error con su explicación.
+  \item \textbf{Rendimiento}: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 \texttt{Quad4TL}: 1,3 ms por ensamblaje frente a 1,0 ms del \texttt{Quad4}). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango también se calculan por familias (10 000 \texttt{Hex8TL}: la energía de una fila de la historia, 9 ms; el VTK por celda, 0,26 s).
+  \item \textbf{Todavía no disponible}: la presión seguidora (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, y la combinación con interfaces o adherencia. Cada caso da un error con su explicación. Las energías por zona sí admiten los TL (capítulo de la salida YAML).
 \end{itemize}
 
 \begin{lstlisting}[language=yaml]
@@ -4336,8 +4336,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 17 de diciembre de 2026, 09:09\\[0.5em]
-Commit Git: \texttt{5d9335e}\\[1em]
+Compilado el 17 de diciembre de 2026, 13:25\\[0.5em]
+Commit Git: \texttt{25d8377}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
