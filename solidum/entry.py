@@ -739,7 +739,8 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
             # salida va a los archivos de la rama, con el estado base como
             # primera fila; la línea principal no la ve. Su VTK final y su
             # .pvd se cierran al terminar el tramo, con la base instalada.
-            cb, branch = open_branch(stage['name'], i + 1, _start_of(previous))
+            cb, branch = open_branch(stage['name'], i + 1, _start_of(previous),
+                                     load_at=solver.load_at)
             try:
                 r = run_transient(domain, assembler=assembler, solver=solver,
                                   previous=previous, step_callback=cb)
@@ -751,12 +752,14 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
         if on_stage is not None:
             # Integrador lineal: sus pasos no evalúan los elementos, y la
             # salida los evalúa con su linealización (spec Quad4TL Q13).
-            on_stage(i + 1, None, None, linearized=fixed_stiffness(solver))
+            # La carga de cada instante la da el solver (defecto M8 del ADR 0047).
+            on_stage(i + 1, None, None, linearized=fixed_stiffness(solver),
+                     load_at=solver.load_at)
         return run_transient(domain, assembler=assembler, solver=solver, previous=previous,
                              step_callback=step_callback)
     if kind == "thermal_transient":
         if on_stage is not None:
-            on_stage(i + 1, None, None)
+            on_stage(i + 1, None, None, load_at=solver.load_at)
         return run_thermal_transient(domain, assembler=assembler, solver=solver,
                                      previous=previous, step_callback=step_callback)
     if kind in ("modal", "harmonic", "spectrum"):
@@ -990,11 +993,15 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     if make_writer is not None and pipeline_kind != "static":
         # Sólo las cargas nodales: el escritor sabe aparte si hay carga
         # distribuida, para rechazar las fuerzas de marco que no la descuentan
-        # (ADR 0036, 0044 §5).
+        # (ADR 0036, 0044 §5). En el tiempo, la carga de cada instante la da el
+        # solver (el callback recibe t, no un factor de carga; defecto M8 del
+        # ADR 0047).
+        in_time = pipeline_kind in ("transient", "thermal_transient")
         step_callback, _ = make_writer(
             parser.get_external_forces(), False,
             distributed_loads=parser.has_distributed_loads(),
-            linearized=pipeline_kind == "transient" and fixed_stiffness(solver))
+            linearized=pipeline_kind == "transient" and fixed_stiffness(solver),
+            load_at=solver.load_at if in_time else None)
 
     if pipeline_kind == "modal":
         return run_modal(domain, assembler=assembler, solver=solver)

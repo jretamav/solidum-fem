@@ -225,6 +225,14 @@ class TransientTerminationMixin:
         total = self.constant_load if raw is None else self.constant_load + raw
         return total, np.asarray(total, dtype=float).reshape(ndof)
 
+    def load_at(self, t: float) -> np.ndarray:
+        """Carga global ``(ndof,)`` que el análisis aplica en el instante
+        ``t`` (absoluto): la constante del análisis que continúa (ADR 0029)
+        más ``F_func(t)``, la misma cuenta que sus pasos. La lee la salida del
+        YAML (``External_Forces``), cuyo callback de paso recibe ``t`` y no un
+        factor de carga."""
+        return self._external_load(float(t), self.assembler.domain.total_dofs)[1]
+
     def _number_of_steps(self, dt: float) -> int:
         """Pasos de ``t_start`` a ``t_end`` (instante final absoluto)."""
         if not self.t_end > self.t_start:

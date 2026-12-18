@@ -8,7 +8,7 @@ Mediante `meshio`, Solidum FEM exporta los resultados en archivos `.vtu` compati
 
 - `Displacements`: campo vectorial $(u_x, u_y, u_z)$ por nodo.
 - `Rotations`: giros $(r_x, r_y, r_z)$, sólo si algún nodo tiene grados de libertad de giro (marcos).
-- `External_Forces`: distribución nodal del vector de cargas aplicado en el paso actual.
+- `External_Forces`: distribución nodal del vector de cargas aplicado en el paso actual. En un análisis en el tiempo, la carga de ese instante: la que se mantiene de la etapa anterior más la de la etapa, en escalón.
 - `Supports` (y `Supports_Rot` con giros): indicador de DOFs restringidos, 1.0 en cada componente con Dirichlet.
 - `Temperature`: temperatura nodal, sólo si algún nodo tiene el DOF `T`.
 - `Nodal_Mass`, `Nodal_Inertia`: masas de nudo $(m_x, m_y, m_z)$ e inercias rotacionales $(J_x, J_y, J_z)$ declaradas (`nodal_masses`, ADR 0024), sólo si el modelo tiene alguna; `Nodal_Inertia`, si tiene giros. Sirven para revisar la entrada de masas en ParaView.

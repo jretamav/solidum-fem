@@ -121,7 +121,7 @@ Es la regla de Q4, Q6 y Q16 (ADR 0048) aplicada a la carga, verificada por el te
 
 ## Orden de implementación
 
-0. **Defecto M8** (`External_Forces` por t en los transitorios del YAML): su commit, con su prueba.
+0. **Defecto M8** (`External_Forces` por t en los transitorios del YAML): su commit, con su prueba. **Hecho** (2026-12-18): el escritor toma la carga del instante del solver (`load_at(t)` de los solvers en el tiempo: la constante del análisis que continúa más `F_func(t)`); ahí añadirá el paso 3 la evaluación de la seguidora en el estado del instante. Daba además cero en las etapas en el tiempo y en sus ramas (*medido*). Prueba: `tests/test_output_external_forces_in_time.py`.
 1. **Física y datos**: `math/follower_pressure.py`, `follower_surface_data`, `supports_follower_pressure`, `FollowerPressure`/`FollowerLoad` con su álgebra y su fallo en voz alta, el criterio de simetría; aceptación de la spec a nivel de elemento. Verificación del teórico antes del commit.
 2. **Estático**: `assemble_loaded_system`, Newton, arco, control indirecto, simetría en el corrector y en el monitor, etapas, `F_applied`/`applied_forces`, `run`, reacciones, salida, YAML (la guarda pasa a seguidora por omisión) y API. `LinearSolver` con base virgen ($\mathbf f(\mathbf 0)$). Las guardas de las cinco vías desde este paso: los solvers que aún no la admiten declaran `False`, y una base con presión se rechaza. Verificación del teórico; después, N1.1 y el anillo de N1.3 con `validador-solidum`.
 3. **Transitorios**: Newton-Newmark, Newton-HHT, diferencias centrales (los dos modos), Newmark y HHT lineales con base virgen, y el transitorio que continúa un estático.

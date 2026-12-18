@@ -288,6 +288,22 @@ class TestContratoDeSolve(unittest.TestCase):
                     f"{nombre}.solve devuelve {texto!r}, que no es una "
                     f"dataclass de resultado de `solidum.results`")
 
+    def test_los_solvers_en_el_tiempo_dan_la_carga_de_cada_instante(self):
+        """La salida del YAML lee `load_at(t)` del solver en el tiempo: su
+        callback de paso recibe `t`, no un factor de carga, y sin ella
+        `External_Forces` sería `t·F` (defecto M8 del ADR 0047). Un solver en
+        el tiempo nuevo sin `load_at` fallaría al escribir resultados, no al
+        registrarse."""
+        for nombre in nombres_programa_principal(SolverRegistry):
+            clase = SolverRegistry.get(nombre)
+            if clase.PIPELINE_KIND not in ('transient', 'thermal_transient'):
+                continue
+            with self.subTest(solver=nombre):
+                self.assertTrue(
+                    callable(getattr(clase, 'load_at', None)),
+                    f"{nombre} no expone `load_at(t)`, la carga del instante que "
+                    f"lee la salida del YAML")
+
     def test_step_callback_es_opcional_donde_existe(self):
         """`_invoke_solve` en `entry.py` detecta por firma si pasar el callback.
 

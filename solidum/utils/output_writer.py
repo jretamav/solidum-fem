@@ -500,6 +500,13 @@ class OutputWriter:
         los evalúa con su linealización en cada instante que lee su estado
         (decisión del usuario del 2026-11-30, spec ``Quad4TL`` Q13). Con
         etapas, lo da :meth:`begin_stage` para cada una.
+    load_at : callable, optional
+        En un análisis en el tiempo, ``load_at(t)``: la carga que aplica el
+        solver en el instante ``t`` (``load_at`` de los solvers en el tiempo),
+        la de ``External_Forces`` y la salida de texto. El callback de paso
+        recibe ``t`` donde un estático recibe el factor de carga: sin ella, la
+        carga sería ``t·F_ext`` (defecto M8 del ADR 0047). Con etapas, lo da
+        :meth:`begin_stage` para cada una.
     branch : str, optional
         Nombre de la etapa de una perturbación (ADR 0048 punto 10): un
         integrador lineal sobre una etapa no lineal o un ``LinearSolver`` sobre
@@ -526,7 +533,7 @@ class OutputWriter:
     def __init__(self, domain, assembler, output_config: dict, yaml_path, F_ext, *,
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
                  stage_distributed_loads: bool = False, distributed_loads: bool = False,
-                 linearized: bool = False, branch: str | None = None,
+                 linearized: bool = False, load_at=None, branch: str | None = None,
                  parent: "OutputWriter | None" = None):
         self.domain, self.assembler = domain, assembler
         cfg = output_config or {}
@@ -550,6 +557,8 @@ class OutputWriter:
         # etapas, F_const = 0. Cargas equivalentes por elemento de cada parte
         # (ADR 0027), para las fuerzas internas de la historia.
         self.F_const = np.zeros(domain.total_dofs)
+        # En el tiempo, la carga del instante la da el solver (ver load_at).
+        self._load_at = load_at
         self._eq_const = None
         self._eq_ref = self.equivalent_loads
         # Cargas nominales del archivo de cargas (ADR 0039 §8): las de la
@@ -673,21 +682,23 @@ class OutputWriter:
         self._history_header_pending = False
 
     def begin_stage(self, number: int, F_constant=None, F_reference=None, *,
-                    linearized: bool = False) -> None:
+                    linearized: bool = False, load_at=None) -> None:
         """Empieza la etapa ``number`` (desde 1) de un análisis por etapas.
 
         En una etapa estática la carga aplicada de un paso es ``F_constant +
         λ·F_reference`` (ADR 0026): la de las etapas anteriores, constante, y
         la de ésta, que crece con λ; con ella se calculan las reacciones y las
         fuerzas internas con carga distribuida. En una etapa en el tiempo,
-        ``None, None``. El trabajo externo y las energías siguen acumulándose
-        de una etapa a otra: la regla del trapecio usa ``F_int``, que no
-        depende de cómo se reparta la carga. ``linearized``: la etapa es un
-        integrador lineal en el tiempo (ver la clase)."""
+        ``None, None`` y ``load_at``, la carga del instante que aplica su
+        solver (ver la clase). El trabajo externo y las energías siguen
+        acumulándose de una etapa a otra: la regla del trapecio usa ``F_int``,
+        que no depende de cómo se reparta la carga. ``linearized``: la etapa
+        es un integrador lineal en el tiempo (ver la clase)."""
         from solidum.core.load_vector import equivalent_loads_of
         n = self.domain.total_dofs
         self.stage = int(number)
         self._linearized = self._read_trial = bool(linearized)
+        self._load_at = load_at
         self._linearized_step = None
         self.F_const = np.zeros(n) if F_constant is None else np.asarray(F_constant, dtype=float)
         self.F_ext = np.zeros(n) if F_reference is None else np.asarray(F_reference, dtype=float)
@@ -701,7 +712,7 @@ class OutputWriter:
         self._stage_static = F_reference is not None
 
     def open_branch(self, stage_name: str, number: int, start, *, static: bool = False,
-                    F_constant=None, F_reference=None) -> "OutputWriter":
+                    F_constant=None, F_reference=None, load_at=None) -> "OutputWriter":
         """Escritor hijo de la perturbación de la etapa ``number``
         (``stage_name``), que no cambia el estado (Q16 (b) y (g), ADR 0048
         punto 10; revisión del plan del paso B, hallazgo 4): un tramo de un
@@ -751,7 +762,7 @@ class OutputWriter:
             child.diagram_at = at
             child._diagram_pending = sorted({float(v) for v in at if v != "final"})
         else:
-            child.begin_stage(number, None, None, linearized=True)
+            child.begin_stage(number, None, None, linearized=True, load_at=load_at)
             child._at_pending = sorted(set(child._at_pending) | instants)
         U0, t0 = start
         child._pending_start = (np.array(U0, dtype=float, copy=True), float(t0))
@@ -972,7 +983,10 @@ class OutputWriter:
         return out
 
     def _applied(self, factor: float) -> np.ndarray:
-        """Carga aplicada del paso: ``F_const + factor·F_ext``."""
+        """Carga aplicada del paso: ``F_const + factor·F_ext``; en el tiempo
+        (``factor`` es el instante), la que aplica el solver en ese instante."""
+        if self._load_at is not None:
+            return np.asarray(self._load_at(factor), dtype=float).reshape(self.domain.total_dofs)
         return self.F_const + factor * self.F_ext
 
     def element_equivalent_load(self, element_id: int, factor: float):
