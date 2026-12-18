@@ -117,7 +117,8 @@ Justificación: sale directamente de la forma débil, donde el término de front
 **Convención de signo de la presión** (decisión del usuario, 2026-10-27, ADR 0023)
 
 - **Presión** $p > 0$ ⇔ **compresión**: empuja hacia el interior del cuerpo, $\mathbf t = -p\,\mathbf n$ con $\mathbf n$ la normal exterior. Una succión se declara con $p < 0$. Es el convenio de Abaqus y ANSYS.
-- En el API de Python, una presión es la tracción `t(x, n) = -p * n`; en el YAML, `pressure: p` en `tractions` o `tractions_by_group`. En cinemática lineal es carga muerta: actúa sobre la geometría de referencia. En la no linealidad geométrica de sólidos (N1, en desarrollo; decisión del usuario, 2026-11-29) es **seguidora por omisión**: actúa sobre la cara deformada, con su normal y su área actuales, y con `follower: false` vuelve a ser carga muerta. Una carga de dirección fija se declara con `t`.
+- En el YAML, `pressure: p` en `tractions` o `tractions_by_group`. En cinemática lineal la presión es carga muerta: actúa sobre la geometría de referencia. En la no linealidad geométrica de sólidos (N1, en desarrollo; decisión del usuario, 2026-11-29) es **seguidora por omisión**: actúa sobre la cara deformada, con su normal y su área actuales, y con `follower: false` vuelve a ser carga muerta. Una carga de dirección fija se declara con `t`.
+- En el API de Python, la presión seguidora se declara con `follower_pressure(...)` (ADR 0047, en implementación); `compute_edge_traction` y `compute_face_traction` reciben una tracción de dirección fija y son **siempre carga muerta**, también en los elementos TL: una presión muerta es la tracción `t(x, n) = -p * n` (decisión del usuario del 2026-12-18, U2).
 
 **Convención de la carga de línea en barras y marcos** (plan aprobado por el usuario, 2026-11-27, ADR 0044)
 
