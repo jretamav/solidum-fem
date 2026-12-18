@@ -93,11 +93,11 @@ Las reacciones y las fuerzas de restricción cumplen `F_int − applied_forces =
 En los sólidos de desplazamientos grandes (los TL, ADR 0046) una presión puede **seguir** a la cara deformada, con su normal y su área actuales (ADR 0047; `p > 0` comprime). Se construye con el ensamblador, junto a las demás cargas distribuidas:
 
 ```python
-F = asm.follower_pressure([(el, "edge", 2, 6.0) for el in elementos_de_arriba])   # 2D: bordes
-F = asm.follower_pressure([(el, "face", k, p_de_X) for el, k in caras])            # 3D: caras
-F_total = F + asm.assemble_self_weight(...)                                       # se combina con +
+F = asm.follower_pressure([(el, "edge", 2, 6.0) for el in arriba])  # 2D
+F = asm.follower_pressure([(el, "face", k, p) for el, k in caras])  # 3D
+F_total = F + asm.assemble_self_weight(...)
 r = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm), F_applied=F_total)
-r.applied_forces        # la carga sobre la cara deformada del estado final
+r.applied_forces  # sobre la cara deformada del estado final
 ```
 
 `p` es un número o un campo `p(X)` de la posición **inicial** del punto. La carga es una `FollowerLoad`: no es un arreglo, y usarla como tal (`F[i]`, `np.asarray(F)`) da un error que pide evaluarla en un estado (`F.evaluate(U, domain)`) o tomar su parte fija (`F.fixed`); la carga que aplicó un análisis está en `resultado.applied_forces`. La siguen a la cara `NonlinearSolver`, `ArcLengthSolver` e `IndirectDisplacementSolver`, con su rigidez de carga en la tangente (no simétrica en general: Solidum lo decide por la geometría de las caras cargadas y los apoyos, y elige el resolvedor); `LinearSolver` la aplica sobre la geometría inicial, como presión muerta. Los análisis en el tiempo, el modal, el armónico y el espectral todavía no la admiten y lo dicen con un error. Una presión **muerta** sobre un TL es la tracción `t = −p·n` de `compute_edge_traction`/`compute_face_traction`.
