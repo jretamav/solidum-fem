@@ -1800,7 +1800,7 @@ elements:
   \item \textbf{Rango de validez}: el aviso de rango (capítulo de solvers, \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}, 1 \% por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (\texttt{Elastic2D} y \texttt{VonMises2D}; con los demás materiales, sólo las del plano).
   \item \textbf{Salida}: \texttt{Sigma\_*} y \texttt{Von\_Mises} son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; \texttt{S\_*} y \texttt{Von\_Mises\_S}, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\sigma}). En la historia, \texttt{var: stress} (Cauchy) con \texttt{var: strain} (Almansi), y \texttt{var: pk2\_stress} con \texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}; en el VTK y en la nube de puntos, \texttt{Epsilon\_*} y \texttt{Gamma\_*} (Almansi, en ejes globales de la deformada) y \texttt{E\_*} y \texttt{E\_Gamma\_*} (Green-Lagrange, en ejes de la configuración inicial; en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\varepsilon}), cada una con su principal mayor. En esfuerzo plano, \texttt{E\_ZZ} es la $E_{33}$ que da el material y \texttt{Epsilon\_ZZ} vale lo mismo (espesor constante). El ángulo de la grieta fija se escribe en los dos ejes: \texttt{theta} (el del material, en la configuración inicial) y \texttt{theta\_current} (el de la deformada). La deformada se dibuja a escala real con \texttt{scale: auto}.
   \item \textbf{Rendimiento}: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 \texttt{Quad4TL}: 1,3 ms por ensamblaje frente a 1,0 ms del \texttt{Quad4}). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango también se calculan por familias (10 000 \texttt{Hex8TL}: la energía de una fila de la historia, 9 ms; el VTK por celda, con las deformaciones, 0,33 s).
-  \item \textbf{Todavía no disponible}: la presión seguidora (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, y la combinación con interfaces o adherencia. Cada caso da un error con su explicación. Las energías por zona sí admiten los TL (capítulo de la salida YAML).
+  \item \textbf{Todavía no disponible}: la presión seguidora desde el YAML (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta; desde Python ya existe, \texttt{Assembler.\allowbreak{}follower\_\allowbreak{}pressure}, con los análisis estáticos: capítulo de la API), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, y la combinación con interfaces o adherencia. Cada caso da un error con su explicación. Las energías por zona sí admiten los TL (capítulo de la salida YAML).
 \end{itemize}
 
 \begin{lstlisting}[language=yaml]
@@ -3959,7 +3959,8 @@ M = modelo.assembler.assemble_mass_matrix()
 \textbf{Campo} & \textbf{Contenido} \\
 \hline
 \texttt{U} & Solución global (desplazamientos y giros, o temperaturas), shape \texttt{(n\_dof,)}. \\
-\texttt{F\_applied} & Cargas que ve el sistema (nodales más equivalentes de elemento), escaladas por el factor de carga final. \\
+\texttt{F\_applied} & Definición de la carga aplicada (nodales más equivalentes de elemento), escalada por el factor de carga final: un \texttt{LoadVector} o, con presión seguidora, una \texttt{FollowerLoad}, que no es un arreglo (ver «Presión seguidora»). Una etapa siguiente la recibe así y la mantiene seguidora. \\
+\texttt{applied\_forces} & La carga que aplicó el análisis, evaluada: con presión seguidora, sobre la cara deformada del estado final en un análisis no lineal y sobre la geometría inicial en uno lineal; sin ella, la misma \texttt{F\_applied}. Con ella se calculan las reacciones. \\
 \texttt{R} & Reacciones de los \textbf{apoyos}, shape \texttt{(n\_dof,)}: los grados de libertad con valor prescrito y las restricciones multipunto que actúan como apoyo (un rodillo oblicuo). Ceros en el resto. \\
 \texttt{reactions\_\allowbreak{}by\_\allowbreak{}node} & \texttt{\{nodo: \{dof: valor\}\}} de \texttt{R}: los nodos con algún valor prescrito y los grados de libertad de las restricciones multipunto de apoyo. \\
 \texttt{constraint\_\allowbreak{}forces} & Fuerzas de restricción de las restricciones multipunto de \textbf{unión} (atado de mallas, periodicidad, unión rígida), shape \texttt{(n\_dof,)}; ceros si no hay. \\
@@ -3975,7 +3976,22 @@ M = modelo.assembler.assemble_mass_matrix()
 \hline
 \end{tabularx}
 \end{center}
-Las reacciones y las fuerzas de restricción cumplen \texttt{F\_\allowbreak{}int − F\_\allowbreak{}applied = R + constraint\_\allowbreak{}forces}: el equilibrio global es \texttt{\ensuremath{\Sigma}R + \ensuremath{\Sigma}F\_\allowbreak{}applied = 0} por dirección, y las fuerzas de restricción suman cero porque sólo transmiten fuerza entre partes de la estructura. El criterio que separa una restricción multipunto de apoyo de una de unión se explica en la sección \texttt{linear\_\allowbreak{}constraints} del capítulo «Archivo de Entrada YAML». En el problema térmico \texttt{R} es el flujo de calor nodal en los nodos con temperatura impuesta.
+Las reacciones y las fuerzas de restricción cumplen \texttt{F\_\allowbreak{}int − applied\_\allowbreak{}forces = R + constraint\_\allowbreak{}forces}: el equilibrio global es \texttt{\ensuremath{\Sigma}R + \ensuremath{\Sigma}applied\_\allowbreak{}forces = 0} por dirección (sin presión seguidora, \texttt{applied\_forces} es \texttt{F\_applied}), y las fuerzas de restricción suman cero porque sólo transmiten fuerza entre partes de la estructura. El criterio que separa una restricción multipunto de apoyo de una de unión se explica en la sección \texttt{linear\_\allowbreak{}constraints} del capítulo «Archivo de Entrada YAML». En el problema térmico \texttt{R} es el flujo de calor nodal en los nodos con temperatura impuesta.
+
+\section{Presión seguidora}
+
+En los sólidos de desplazamientos grandes (los TL, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0046-lagrangiano-total-de-los-solidos.md}{ADR 0046}) una presión puede \textbf{seguir} a la cara deformada, con su normal y su área actuales (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0047-presion-seguidora.md}{ADR 0047}; \texttt{p \textgreater{} 0} comprime). Se construye con el ensamblador, junto a las demás cargas distribuidas:
+
+\begin{lstlisting}[language=Python]
+F = asm.follower_pressure([(el, "edge", 2, 6.0) for el in arriba])  # 2D
+F = asm.follower_pressure([(el, "face", k, p) for el, k in caras])  # 3D
+F_total = F + asm.assemble_self_weight(...)
+r = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm), F_applied=F_total)
+r.applied_forces  # sobre la cara deformada del estado final
+
+\end{lstlisting}
+
+\texttt{p} es un número o un campo \texttt{p(X)} de la posición \textbf{inicial} del punto. La carga es una \texttt{FollowerLoad}: no es un arreglo, y usarla como tal (\texttt{F[i]}, \texttt{np.asarray(F)}) da un error que pide evaluarla en un estado (\texttt{F.\allowbreak{}evaluate(U, domain)}) o tomar su parte fija (\texttt{F.fixed}); la carga que aplicó un análisis está en \texttt{resultado.\allowbreak{}applied\_\allowbreak{}forces}. La siguen a la cara \texttt{NonlinearSolver}, \texttt{ArcLengthSolver} e \texttt{IndirectDisplacementSolver}, con su rigidez de carga en la tangente (no simétrica en general: Solidum lo decide por la geometría de las caras cargadas y los apoyos, y elige el resolvedor); \texttt{LinearSolver} la aplica sobre la geometría inicial, como presión muerta. Los análisis en el tiempo, el modal, el armónico y el espectral todavía no la admiten y lo dicen con un error. Una presión \textbf{muerta} sobre un TL es la tracción \texttt{t = −p\ensuremath{\cdot}n} de \texttt{compute\_\allowbreak{}edge\_\allowbreak{}traction}/\texttt{compute\_\allowbreak{}face\_\allowbreak{}traction}.
 
 \section{Cargas distribuidas y sus cargas equivalentes}
 
@@ -4338,8 +4354,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 18 de diciembre de 2026, 12:49\\[0.5em]
-Commit Git: \texttt{0efdc34}\\[1em]
+Compilado el 18 de diciembre de 2026, 16:50\\[0.5em]
+Commit Git: \texttt{20523d5}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
