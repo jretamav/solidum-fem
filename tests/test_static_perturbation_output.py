@@ -729,16 +729,27 @@ def test_el_integrador_lineal_desde_el_estado_virgen_no_recalcula_la_salida(tmp_
                                                                             monkeypatch):
     """En un integrador lineal sin etapa, la salida evalúa el modelo en cada
     instante y lee el registro de prueba, que vale allí: la nube y las sondas
-    no recalculan (mismo coste y mismos bits que antes del paso C-ii). El
-    acceso por familias reevalúa con ``_gauss_points`` sobre un subconjunto
-    de elementos (las celdas lo llaman con todos, ``None``)."""
+    no recalculan (mismo coste y mismos bits que antes del paso C-ii). Por
+    familias, cuenta toda reevaluación con ``_gauss_points`` salvo las de sus
+    llamadores legítimos, que evalúan la cinemática de U o la celda (función
+    pura de U): ``gauss_state`` y ``output_point_strains`` (serie H3). Decide
+    el método conocido más interno de la pila: una reevaluación pedida por
+    ``output_point_stresses`` (también dentro del acceso a la deformación) o
+    por un camino nuevo cuenta (revisión del arquitecto del diff del acceso a
+    la deformación, hallazgo 8)."""
+    import sys as _sys
     from solidum.core.element import Element
     from solidum.math.batch.family import Family
     llamadas = []
     real_el, real_fam = Element.linearized_point_stresses, Family._gauss_points
+    legitimos = {"gauss_state", "output_point_strains"}
+    conocidos = legitimos | {"output_point_stresses"}
 
     def familia(self, U, els):
-        if els is not None:
+        f = _sys._getframe(1)
+        while f is not None and f.f_code.co_name not in conocidos:
+            f = f.f_back
+        if f is None or f.f_code.co_name not in legitimos:
             llamadas.append("fam")
         return real_fam(self, U, els)
     monkeypatch.setattr(Element, "linearized_point_stresses",

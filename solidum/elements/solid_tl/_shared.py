@@ -305,8 +305,7 @@ class TotalLagrangianSolid:
         return {"stress": cauchy, "pk2_stress": pk2,
                 "strain": linearized_almansi(F_b, E_b, dF, dE),
                 "green_lagrange_strain": E_b + dE, "F": F_b,
-                "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33,
-                **self._out_of_plane_strain_keys(S_lin)}
+                "S": S_lin, "S33": np.zeros(n_g) if S33 is None else S33}
 
     def _point_state(self, U_global: np.ndarray, linearized: bool):
         """``(F, E, S, S_33)`` de cada punto desde ``U_global``: la cinemática
@@ -332,8 +331,7 @@ class TotalLagrangianSolid:
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
                 "green_lagrange_strain": E, "F": F, "S": S,
-                "S33": np.zeros(E.shape[0]) if S33 is None else S33,
-                **self._out_of_plane_strain_keys(S)}
+                "S33": np.zeros(E.shape[0]) if S33 is None else S33}
 
     def _virgin_point_measures(self, U_global: np.ndarray) -> dict:
         """Medidas de cada punto en el modelo linealizado en la base virgen
@@ -366,16 +364,18 @@ class TotalLagrangianSolid:
         funciones linealizadas, ``S_lin`` y ``E_b + δE``, y ``F = F_b``, con
         las variables internas de la base (Diálogo de ``Quad4TL``, Q16 (d));
         con la virgen, las medidas del padre (Q4)."""
-        keys = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F",
-                *POINT_OUTPUT_OUT_OF_PLANE_KEYS)
+        keys = ("stress", "pk2_stress", "strain", "green_lagrange_strain", "F")
         if self.linearized_kinematics:
             m = self._virgin_point_measures(U_global)
-            return {k: m[k] for k in keys if k in m}
-        du = self._base_increment(U_global)
-        if du is None:
-            return self.compute_point_output(U_global, False)
-        m = self._linearized_point_measures(du)
-        return {k: m[k] for k in keys if k in m}
+        else:
+            du = self._base_increment(U_global)
+            if du is None:
+                return self.compute_point_output(U_global, False)
+            m = self._linearized_point_measures(du)
+        # En 2D, las componentes 33 de las deformaciones con el mismo S que
+        # S_33: sólo en los caminos de point_output (revisión del arquitecto
+        # del diff de H3, hallazgo 7).
+        return {**{k: m[k] for k in keys}, **self._out_of_plane_strain_keys(m["S"])}
 
     # ------------------------------------------------------------------
     # Energía almacenada (ADR 0038, enmienda del 2026-11-29; spec §14)
@@ -408,11 +408,11 @@ class TotalLagrangianSolid:
         E = self.green_lagrange_strains(U_global)
         worst = float(np.max(np.abs(principal_strains(E))))
         if E.shape[1] == 3:
+            # E₃₃ con la regla de la salida (la misma función que point_output).
             S, _, _ = self._stored(trial=False)
-            for g in range(S.shape[0]):
-                e33 = self.point_out_of_plane_strain(g, S[g])
-                if e33 is not None:
-                    worst = max(worst, abs(float(e33)))
+            e33 = np.abs(self._out_of_plane_strain_keys(S)[POINT_OUTPUT_OUT_OF_PLANE_KEYS[1]])
+            if not np.all(np.isnan(e33)):
+                worst = max(worst, float(np.nanmax(e33)))
         return {"green_lagrange": worst}
 
     def green_lagrange_strains(self, U_global: np.ndarray) -> np.ndarray:

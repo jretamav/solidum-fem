@@ -80,6 +80,8 @@ _FINAL_METHODS = {
                                  "(out_of_plane_strain)",
     "output_point_stresses": "el esfuerzo de cada punto en el modelo linealizado sobre una "
                              "base capturada va en linearized_point_stresses",
+    "output_point_strains": "la deformación de cada punto sale de compute_gauss_state (o, si "
+                            "el elemento convierte su estado, de compute_point_output)",
     "point_output": "la salida de un elemento que convierte su estado va en "
                     "compute_point_output; su linealización sobre una base capturada, en "
                     "linearized_point_output",
@@ -143,12 +145,10 @@ def defines_element_forces(elem) -> bool:
     return _implements(elem, "compute_element_forces")
 
 
-#: Claves de ``point_output`` que da además, en 2D, todo elemento que convierte
-#: su estado (H3, 2026-12-17): las componentes 33 de Almansi y de Green-Lagrange
-#: ``(n_g,)``, ``NaN`` donde el material no la da. Las piden la plantilla por
-#: elemento, la de las familias y los lectores; lo exige un barrido (revisión
-#: del arquitecto de H3, hallazgo 3).
-POINT_OUTPUT_OUT_OF_PLANE_KEYS = ("strain_zz", "green_lagrange_strain_zz")
+# Claves 33 de ``point_output`` en 2D: se definen con la regla de la deformación
+# por punto (``core/point_strains.py``, que no importa este módulo) y se
+# reexportan aquí para las plantillas de los elementos.
+from solidum.core.point_strains import POINT_OUTPUT_OUT_OF_PLANE_KEYS  # noqa: E402,F401
 
 
 def converts_own_state(elem) -> bool:
@@ -1065,6 +1065,35 @@ class Element(ABC):
         from solidum.core.linearization import linearized_output_unavailable
         raise linearized_output_unavailable(self, "el esfuerzo por punto de la salida",
                                             "linearized_point_stresses")
+
+    def output_point_strains(self, U_global: np.ndarray, trial: bool = False):
+        """La deformación de cada punto que describe la salida en ``U_global``
+        (``PointStrains`` de ``core/point_strains.py``: ε o Almansi y
+        Green-Lagrange en seis componentes, y si es la del plano).
+
+        Método plantilla que ninguna subclase redefine: acceso único de los
+        lectores de la salida que leen el estado con que el análisis equilibró
+        el paso (nube de puntos, sondas de la historia) a la deformación de un
+        sólido suelto (``has_point_strain_output``); el de las familias es
+        ``Family.output_point_strains``. En un elemento que convierte su estado,
+        Almansi y Green-Lagrange de :meth:`point_output`. En los demás, ε de
+        :meth:`compute_gauss_state` en ``U`` (con una base instalada, la del
+        modelo linealizado) y, en 2D, ``ε_zz`` del material para el esfuerzo de
+        :meth:`output_point_stresses` con las variables de ``trial``. El VTK por
+        celda, función pura de ``U``, forma la suya con la misma regla desde su
+        reevaluación (``element_point_strains``)."""
+        from solidum.core.point_quantity import has_point_strain_output
+        from solidum.core.point_strains import element_point_strains, point_strains_from_output
+        if not has_point_strain_output(self):
+            raise NotImplementedError(
+                f"{type(self).__name__} no tiene deformación de sólido por punto (sólo los "
+                f"sólidos: magnitud STRAIN de 3 o 6 componentes con compute_gauss_state; "
+                f"has_point_strain_output).")
+        if converts_own_state(self):
+            return point_strains_from_output(self.point_output(U_global, trial))
+        eps = self.compute_gauss_state(U_global)["strain"]
+        return element_point_strains(self, eps, self.output_point_stresses(U_global, trial),
+                                     trial)
 
     def point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
         """Medidas de salida en cada punto de un elemento que convierte su

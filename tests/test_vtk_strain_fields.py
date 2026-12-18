@@ -285,7 +285,7 @@ def test_la_celda_es_la_media_de_la_nube_y_la_nube_coincide_con_la_historia(tmp_
     historia, con el mismo nombre (``xy`` = ``Gamma_XY``). Por familias (la
     corrida) y elemento a elemento (la misma ``U`` exportada sin familias), que
     coinciden punto a punto (revisión del arquitecto de H3, hallazgo 4)."""
-    from solidum.utils.vtk_exporter import max_principal_strain_rows
+    from solidum.math.finite_strain import max_principal_strains
     model = _load(tmp_path, CANTILEVER.format(
         hyp=hyp, kin="mesh_kinematics: total_lagrangian\n" if tl else ""))
     result = model.solve(write_output=True)
@@ -314,7 +314,7 @@ def test_la_celda_es_la_media_de_la_nube_y_la_nube_coincide_con_la_historia(tmp_
                     assert c[name][k] == pytest.approx(p[name][mine].mean(), rel=1e-12,
                                                        abs=1e-14 * scale), (name, eid)
                 e6 = np.array([[c[n][k] for n in names]])
-                assert c[principal][k] == pytest.approx(max_principal_strain_rows(e6, True)[0],
+                assert c[principal][k] == pytest.approx(max_principal_strains(e6, True)[0],
                                                         rel=1e-12, abs=1e-14 * scale)
     with open(tmp_path / "m_historia.csv", encoding="utf-8") as f:
         row = list(csv.DictReader(f))[-1]

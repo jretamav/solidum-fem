@@ -227,6 +227,29 @@ def principal_strains(E: np.ndarray) -> np.ndarray:
     return np.linalg.eigvalsh(_tensor_from_voigt(np.atleast_2d(E), engineering=True))
 
 
+def max_principal_strains(e6, planar) -> np.ndarray:
+    """La mayor deformación principal de cada fila ``(n, 6)`` (Voigt 3D del
+    proyecto ``[xx, yy, zz, xy, yz, xz]``, cortante *engineering*); en las filas
+    ``planar`` (2D; un booleano o uno por fila), la del tensor del plano, sin
+    ``ε_zz``. ``NaN`` en una fila con alguna componente usada que no es finita
+    (las celdas que no son de sólido). La función única de la salida (VTK por
+    celda, nube de puntos e historia; revisión del arquitecto del plan del
+    acceso a la deformación, hallazgo 9), con :func:`principal_strains`."""
+    e6 = np.asarray(e6, dtype=float).reshape(-1, 6)
+    n = e6.shape[0]
+    planar = np.broadcast_to(np.asarray(planar, dtype=bool), (n,))
+    out = np.full(n, np.nan)
+    for flag, cols in ((True, [0, 1, 3]), (False, [0, 1, 2, 3, 4, 5])):
+        rows = np.flatnonzero(planar == flag)
+        if rows.size == 0:
+            continue
+        v = e6[np.ix_(rows, cols)]
+        ok = np.all(np.isfinite(v), axis=1)
+        if ok.any():
+            out[rows[ok]] = principal_strains(v[ok])[:, -1]
+    return out
+
+
 def current_angle(F: np.ndarray, theta: np.ndarray, kind: str = "normal") -> np.ndarray:
     """Ángulo en la configuración deformada de una dirección guardada en la
     referencia con ángulo ``theta`` (radianes, plano xy).

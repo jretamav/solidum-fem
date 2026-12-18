@@ -109,6 +109,8 @@ def compare(fam, U, trial, rtol=1e-12, energy=True):
     E_e, f_e = fam.energy_and_forces(U, trial)
     sm = fam.small_strain_measures(U)["green_lagrange"]
     gs = fam.gauss_state(U) if not trial else None
+    # Acceso único a la deformación por punto (serie H3).
+    pstr = fam.output_point_strains(U, None, trial)
     for i, el in enumerate(fam.elements):
         r = slice(i * n_gp, (i + 1) * n_gp)
         ref = el.point_output(U, trial=trial)
@@ -116,6 +118,10 @@ def compare(fam, U, trial, rtol=1e-12, energy=True):
         for k in ref:
             assert_close(ref[k], po[k][r], rtol)
         assert_close(np.array(el.output_point_stresses(U, trial)), ops[r], rtol)
+        ref_s = el.output_point_strains(U, trial)
+        assert ref_s.planar == pstr.planar == (fam.n_sigma == 3)
+        assert_close(ref_s.strain, pstr.strain[r], rtol)
+        assert_close(ref_s.green_lagrange, pstr.green_lagrange[r], rtol)
         if energy:
             e = el.stored_energy(U, trial)
             assert abs(E_e[i] - e) <= rtol * max(abs(e), 1e-30) * 10, (i, E_e[i], e)

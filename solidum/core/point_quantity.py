@@ -73,3 +73,19 @@ def has_point_stress_output(element) -> bool:
     if kind == JUMP:
         return True
     return kind == STRAIN and bool(getattr(element, "POINT_STRESS_OUTPUT", True))
+
+
+def has_point_strain_output(element) -> bool:
+    """``element`` (instancia o clase) tiene una deformación de sólido por
+    punto que lee la salida (``Element.output_point_strains``): un elemento
+    con esfuerzo por punto de magnitud ``STRAIN`` que reevalúa sus puntos
+    (``compute_gauss_state``): los sólidos. No las barras ni los cables (su
+    deformación es escalar y no se reevalúa por punto), ni las interfaces
+    (salto), ni los térmicos. Su deformación es un Voigt de 3 (plano) o 6
+    componentes, lo que sabe representar ``PointStrains``. Predicado único del
+    acceso (por elemento y por familia), del VTK por celda y de la nube, y de
+    la historia (revisión del arquitecto del plan del acceso a la deformación,
+    hallazgo 6, y de su diff, hallazgo 6)."""
+    q = point_quantity(element)
+    return (q.kind == STRAIN and q.dim in (3, 6) and has_point_stress_output(element)
+            and callable(getattr(element, "compute_gauss_state", None)))

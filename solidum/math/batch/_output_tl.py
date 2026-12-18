@@ -78,8 +78,8 @@ class TotalLagrangianOutput:
         functions = POINT_FUNCTIONS[fam.spatial_dim]
         self._tl_kin = functions.kinematics
         self._grad_u = functions.displacement_gradient
-        per_elem = 8 * fam.n_gp * _NUMBERS_PER_POINT
-        self.chunk = int(max(1, min(fam.n_elements, fam.memory_budget // per_elem)))
+        # Trozo de la salida por la regla única de la familia (``Family.chunk_for``).
+        self.chunk = fam.chunk_for(8 * fam.n_gp * _NUMBERS_PER_POINT)
         # Taylor: K_b de un trozo de elementos fuera de la base (hallazgo 5:
         # trozo propio, nunca en ``data``).
         self.taylor_chunk = int(max(1, min(fam.n_elements,
@@ -200,8 +200,7 @@ class TotalLagrangianOutput:
         cauchy, pk2 = stress_measures(F, S, S33)
         return {"stress": cauchy, "pk2_stress": pk2, "strain": almansi_strain(F, E),
                 "green_lagrange_strain": E, "F": F, "S": S,
-                "S33": np.zeros(rows.size) if S33 is None else S33,
-                **self._out_of_plane_strains(S, rows)}
+                "S33": np.zeros(rows.size) if S33 is None else S33}
 
     def _base_increments(self, U, elements):
         """``(F_b, E_b, δE, δF, filas)`` en la base capturada para ``δu = u −
@@ -226,16 +225,20 @@ class TotalLagrangianOutput:
         return {"stress": cauchy, "pk2_stress": pk2,
                 "strain": linearized_almansi(F_b, E_b, dF, dE),
                 "green_lagrange_strain": E_b + dE, "F": F_b, "S": S_lin,
-                "S33": np.zeros(rows.size) if S33 is None else S33,
-                **self._out_of_plane_strains(S_lin, rows)}
+                "S33": np.zeros(rows.size) if S33 is None else S33}
 
     def _model_measures(self, U, elements) -> dict:
         """``linearized_point_output`` de los elementos fuera del registro:
         con la base virgen, las del padre; con una capturada, las
-        linealizadas."""
+        linealizadas; en 2D, con las componentes 33 de las deformaciones
+        (sólo en los caminos de ``point_output``: revisión del arquitecto del
+        diff de H3, hallazgo 7)."""
         if self.fam.linearized_kinematics:
-            return self._reevaluated(U, elements, True)
-        return self._linearized(U, elements)
+            m = self._reevaluated(U, elements, True)
+        else:
+            m = self._linearized(U, elements)
+        m.update(self._out_of_plane_strains(m["S"], self._rows(elements)))
+        return m
 
     def _model_stresses(self, U, elements) -> np.ndarray:
         """``linearized_point_stresses``: el ``S`` del modelo linealizado."""
@@ -268,29 +271,14 @@ class TotalLagrangianOutput:
             out.update({k: np.zeros(P) for k in _KEYS_2D})
         if P == 0:
             return out
-        elems = rows // n_gp
-        asked = np.unique(elems)
+        asked = np.unique(rows // n_gp)
         off = fam._elements_off_base(U, asked, trial)
-        order = np.argsort(elems, kind="stable")
-        sorted_elems = elems[order]
-        local = np.full(fam.n_elements, -1, dtype=np.int64)
-        for c0, chunk in self._chunks(asked):
-            lo = np.searchsorted(sorted_elems, chunk[0], "left")
-            hi = np.searchsorted(sorted_elems, chunk[-1], "right")
-            wanted = order[lo:hi]
-            off_c = off[c0:c0 + chunk.size]
-            for group, measures in ((chunk[~off_c], self._stored_measures),
-                                    (chunk[off_c], None)):
-                if group.size == 0:
-                    continue
-                m = (measures(U, group, trial) if measures is not None
-                     else self._model_measures(U, group))
-                local[group] = np.arange(group.size)
-                sel = wanted[local[elems[wanted]] >= 0]
-                src = local[elems[sel]] * n_gp + rows[sel] % n_gp
-                for key in keys:
-                    out[key][sel] = m[key][src]
-                local[group] = -1
+        # Los que leen el registro y los del modelo linealizado, cada grupo por
+        # trozos con el reparto único de la familia (``Family.scatter_chunks``).
+        outs = {key: out[key] for key in keys}
+        fam.scatter_chunks(rows, asked[~off],
+                           lambda chunk: self._stored_measures(U, chunk, trial), outs)
+        fam.scatter_chunks(rows, asked[off], lambda chunk: self._model_measures(U, chunk), outs)
         return out
 
     def output_point_stresses(self, U, rows=None, trial: bool = False) -> np.ndarray:
@@ -305,45 +293,41 @@ class TotalLagrangianOutput:
         out = np.array(stored[rows], dtype=np.float64)
         if not fam.has_output_base:
             return out
-        elems = rows // n_gp
-        asked = np.unique(elems)
+        asked = np.unique(rows // n_gp)
         moved = asked[fam._elements_off_base(U, asked, trial)]
-        if moved.size == 0:
-            return out
-        position = np.full(fam.n_elements, -1, dtype=np.int64)
-        for _, chunk in self._chunks(moved):
-            S = self._model_stresses(U, chunk)
-            position[chunk] = np.arange(chunk.size)
-            sel = np.flatnonzero(position[elems] >= 0)
-            out[sel] = S[position[elems[sel]] * n_gp + rows[sel] % n_gp]
-            position[chunk] = -1
+        fam.scatter_chunks(rows, moved, lambda chunk: {"S": self._model_stresses(U, chunk)},
+                           {"S": out})
         return out
 
-    def gauss_state(self, U) -> dict:
-        """``compute_gauss_state`` de toda la familia: arreglos ``(N, n_gp, …)``
-        con las claves de la plantilla TL (Cauchy y Almansi, PK2 y
-        Green-Lagrange; en 2D, ``stress_zz`` y ``pk2_stress_zz``)."""
+    def gauss_state(self, U, elements=None) -> dict:
+        """``compute_gauss_state`` de la familia (o de sus elementos
+        ``elements``, en ese orden): arreglos ``(N, n_gp, …)`` con las claves
+        de la plantilla TL (Cauchy y Almansi, PK2 y Green-Lagrange; en 2D,
+        ``stress_zz`` y ``pk2_stress_zz``)."""
         fam = self.fam
-        N, n_gp, nv = fam.n_elements, fam.n_gp, fam.n_sigma
+        everything = (np.arange(fam.n_elements) if elements is None
+                      else np.asarray(elements, dtype=np.int64).reshape(-1))
+        N, n_gp, nv = everything.size, fam.n_gp, fam.n_sigma
         P = N * n_gp
         acc = {"stress": np.zeros((P, 6)), "pk2_stress": np.zeros((P, 6)),
                "strain": np.zeros((P, nv)), "green_lagrange_strain": np.zeros((P, nv)),
                "S": np.zeros((P, nv)), "S33": np.zeros(P)}
         captured = fam._base_kind == "captured"
-        everything = np.arange(N)
-        for _, chunk in self._chunks(everything):
+        for c0, chunk in self._chunks(everything):
             off = (fam._elements_off_base(U, chunk) if captured
                    else np.zeros(chunk.size, dtype=bool))
-            for group, linearized in ((chunk[~off], False), (chunk[off], True)):
+            for mask, linearized in ((~off, False), (off, True)):
+                group = chunk[mask]
                 if group.size == 0:
                     continue
                 m = (self._linearized(U, group) if linearized
                      else self._reevaluated(U, group, fam.linearized_kinematics))
-                r = self._rows(group)
+                r = ((c0 + np.flatnonzero(mask))[:, None] * n_gp
+                     + np.arange(n_gp)[None, :]).reshape(-1)
                 for key in acc:
                     acc[key][r] = m[key]
         out = {"points_natural": fam.gp_points.copy(),
-               "points_global": fam.gauss_points_global(),
+               "points_global": fam.gauss_points_global(elements),
                "strain": acc["strain"].reshape(N, n_gp, nv),
                "green_lagrange_strain": acc["green_lagrange_strain"].reshape(N, n_gp, nv)}
         if nv == 3:
@@ -437,11 +421,10 @@ class TotalLagrangianOutput:
                                             np.zeros(chunk.size, bool))
             value = np.max(np.abs(principal_strains(E)), axis=1)
             if fam.n_sigma == 3:
+                # E₃₃ con la regla de la salida (misma función que point_output).
                 rows = self._rows(chunk)
-                e33 = fam._points_out_of_plane("strain", fam.state.sig_committed[rows], rows,
-                                               False)
-                if e33 is not None:
-                    e33 = np.abs(np.asarray(e33, dtype=np.float64))
-                    value = np.maximum(value, np.where(np.isnan(e33), 0.0, e33))
+                e33 = np.abs(self._out_of_plane_strains(fam.state.sig_committed[rows],
+                                                        rows)[_KEYS_2D[1]])
+                value = np.maximum(value, np.where(np.isnan(e33), 0.0, e33))
             worst[c0:c0 + chunk.size] = value.reshape(chunk.size, n_gp).max(axis=1)
         return {"green_lagrange": worst}

@@ -80,7 +80,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import solidum  # noqa: F401  — dispara el autodiscover que puebla el registro
 from solidum.core.element import SUPPORTED_LUMPING, TOTAL_LAGRANGIAN, Element
 from solidum.core.node import Node
-from solidum.core.point_quantity import FLUX, JUMP, point_quantity
+from solidum.core.point_quantity import FLUX, JUMP, has_point_strain_output, point_quantity
 from solidum.materials.cable_1d import CableMaterial1D
 from solidum.materials.elastic import Elastic1D
 from solidum.materials.elastic_2d import Elastic2D
@@ -616,6 +616,102 @@ class TestRigidezElemental(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                 self.assertGreater(
                     autovalores.min(), -1e-9 * escala,
                     f"{nombre}: K tiene un autovalor negativo")
+
+
+class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
+    """Acceso único a la deformación por punto de la salida,
+    ``Element.output_point_strains`` (serie H3; revisión del arquitecto del
+    plan del acceso, hallazgo 4): el guardián del sólido N+1, también en los
+    módulos de usuario (que heredan esta batería con su arnés)."""
+
+    def test_deformacion_de_salida_de_un_movimiento_rigido(self):
+        """En todo sólido (``has_point_strain_output``): ``PointStrains`` de
+        forma ``(n_gp, 6)``, ``planar`` si y sólo si ``STRAIN_DIM == 3``, nula
+        en una traslación rígida (con cinemática no lineal, también con un giro
+        rígido finito: Almansi = Green-Lagrange = 0) y, con cinemática lineal,
+        Green-Lagrange = ε (el mismo arreglo). En los demás elementos,
+        ``NotImplementedError``. En 2D la ``zz`` puede ser ``NaN`` (el material
+        no la da), nunca otra cosa que 0."""
+        from solidum.core.element import converts_own_state
+        vistos = 0
+        for nombre in self.nombres_barrido():
+            with self.subTest(elemento=nombre):
+                el = self.construir(nombre)
+                k = 0
+                for node in el.nodes:
+                    for dof in node.dofs:
+                        node.dofs[dof] = k
+                        k += 1
+                if not has_point_strain_output(el):
+                    with self.assertRaises(NotImplementedError):
+                        el.output_point_strains(np.zeros(k))
+                    continue
+                vistos += 1
+                X = el.get_coordinate_matrix(ndim=3)
+                t = np.radians(35.0) if el.GEOMETRICALLY_NONLINEAR else 0.0
+                R = np.array([[np.cos(t), -np.sin(t), 0.0], [np.sin(t), np.cos(t), 0.0],
+                              [0.0, 0.0, 1.0]])
+                u = np.zeros(k)
+                for a, node in enumerate(el.nodes):
+                    disp = (R - np.eye(3)) @ (X[a] - X[0]) + np.array([0.3, -0.2, 0.1])
+                    for j, dof in enumerate(("ux", "uy", "uz")):
+                        if dof in node.dofs:
+                            u[node.dofs[dof]] = disp[j]
+                ps = el.output_point_strains(u)
+                n_g = el.state.num_ip
+                self.assertEqual(ps.strain.shape, (n_g, 6))
+                self.assertEqual(ps.green_lagrange.shape, (n_g, 6))
+                self.assertEqual(ps.planar, el.STRAIN_DIM == 3)
+                for valores in (ps.strain, ps.green_lagrange):
+                    zz_nan = np.isnan(valores[:, 2])
+                    self.assertTrue(ps.planar or not zz_nan.any())
+                    resto = np.delete(valores, 2, axis=1)
+                    self.assertTrue(np.all(np.isfinite(resto)))
+                    np.testing.assert_allclose(resto, 0.0, atol=1e-12)
+                    np.testing.assert_allclose(valores[~zz_nan, 2], 0.0, atol=1e-12)
+                if not converts_own_state(el):
+                    self.assertIs(ps.green_lagrange, ps.strain)
+                self._campo_afin(el, k)
+        self.assertGreaterEqual(vistos, 1)
+
+    def _campo_afin(self, el, k):
+        """Un campo afín ``u = H·(X − X₀)`` con los cortantes distintos (revisión
+        del arquitecto del diff del acceso, hallazgo 3: un movimiento rígido no
+        distingue el orden de las columnas). Cinemática lineal: ε = Voigt(sym H)
+        en el orden del proyecto ``[xx, yy, zz, xy, yz, xz]``, cortante
+        *engineering*; no lineal: Green-Lagrange ``E = ½(FᵀF − I)`` y Almansi
+        ``F⁻ᵀ·E·F⁻¹`` con ``F = I + H``, exactos en un campo afín. En 2D, ``H``
+        del plano y sin mirar la ``zz`` (la da el material)."""
+        from solidum.core.element import converts_own_state
+        d = 2 if el.STRAIN_DIM == 3 else 3
+        H = 1.0e-3 * np.array([[1.0, 0.3, -0.2], [0.8, -0.4, 0.7], [0.1, 0.9, 0.6]])[:d, :d]
+        X = el.get_coordinate_matrix(ndim=3)[:, :d]
+        u = np.zeros(k)
+        for a, node in enumerate(el.nodes):
+            disp = H @ (X[a] - X[0])
+            for j, dof in enumerate(("ux", "uy", "uz")[:d]):
+                u[node.dofs[dof]] = disp[j]
+
+        def voigt(T):
+            T3 = np.zeros((3, 3))
+            T3[:d, :d] = T
+            return np.array([T3[0, 0], T3[1, 1], T3[2, 2], 2 * T3[0, 1], 2 * T3[1, 2],
+                             2 * T3[0, 2]])
+
+        if converts_own_state(el):
+            F = np.eye(d) + H
+            E = 0.5 * (F.T @ F - np.eye(d))
+            Finv = np.linalg.inv(F)
+            esperado = {"strain": voigt(Finv.T @ E @ Finv), "green_lagrange": voigt(E)}
+        else:
+            esperado = {"strain": voigt(0.5 * (H + H.T))}
+        ps = el.output_point_strains(u)
+        columnas = [0, 1, 3, 4, 5] if d == 2 else list(range(6))
+        for campo, valor in esperado.items():
+            obtenido = getattr(ps, campo)[:, columnas]
+            np.testing.assert_allclose(
+                obtenido, np.broadcast_to(valor[columnas], obtenido.shape), rtol=0.0,
+                atol=1e-12, err_msg=f"{type(el).__name__}: {campo} (orden de Voigt)")
 
 
 class TestMasa(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):

@@ -71,7 +71,13 @@ import numpy as np
 
 from solidum.core.element_forces import ElementForces
 from solidum.core.interface_material import all_component_names
-from solidum.core.point_quantity import JUMP, STRAIN, has_point_stress_output, point_quantity
+from solidum.core.point_quantity import (
+    JUMP,
+    STRAIN,
+    has_point_strain_output,
+    has_point_stress_output,
+    point_quantity,
+)
 from solidum.utils.element_selection import pad3, select_elements
 from solidum.core.element import converts_own_state, defines_nodal_forces
 from solidum.logging import get_logger
@@ -1718,7 +1724,8 @@ class _ElementProbe:
         if self.var in STRESS_VARS:
             return True
         if self.var in STRAIN_VARS:
-            return hasattr(el, "compute_gauss_state")
+            # Predicado único de la deformación por punto (serie H3).
+            return has_point_strain_output(el)
         schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
         return tuple(schema.get(self.var, (None,))) == ()
 
@@ -1739,24 +1746,15 @@ class _ElementProbe:
                     out.append(float(along.components[self.var][0]))
             return np.array(out)
         if self.var in STRAIN_VARS:
-            # Cinemática de U. Un elemento que convierte su estado (ADR 0046)
-            # da Almansi y Green-Lagrange; en los demás, las dos son ε. Las
-            # familias que convierten su estado, por arreglos (paso 3); la
-            # deformación de las de pequeñas deformaciones sigue elemento a
-            # elemento (pasarla a la familia cambiaría el último bit de esas
-            # salidas).
+            # Acceso único (serie H3): ε de U (Almansi y Green-Lagrange en los
+            # elementos que convierten su estado; en los demás, las dos son ε),
+            # todas las familias por arreglos y después los sueltos, como los
+            # esfuerzos.
             groups, loose = self.plan.resolve()
-            parts, per_element = [], list(loose)
-            for g in groups:
-                if g.family.converts_own_state:
-                    parts.append(g.family.point_output(U, g.rows, trial)[self.var])
-                else:
-                    per_element.extend(int(p) for p in g.positions)
-            parts.extend(np.atleast_2d(
-                el.point_output(U, trial=trial)[self.var] if converts_own_state(el)
-                else el.compute_gauss_state(U)["strain"])
-                for el in (self.elements[p] for p in sorted(per_element)))
-            return _component(np.vstack(parts), self.component, strain=True)
+            parts = [g.family.output_point_strains(U, g.rows, trial) for g in groups]
+            parts += [self.elements[p].output_point_strains(U, trial) for p in loose]
+            return _strain_component(parts, self.var == "green_lagrange_strain",
+                                     self.component)
         if self.var in INTERFACE_VARS:
             # El salto, de U (cinemática, como la deformación); la tracción,
             # del estado con que el análisis equilibró el paso.
@@ -1781,7 +1779,7 @@ class _ElementProbe:
             if self.var in STRESS_VARS and fam.converts_own_state:
                 # Cauchy o PK2 completos por arreglos (ADR 0046, paso 3), con
                 # el despacho de la plantilla point_output.
-                full = np.asarray(fam.point_output(U, rows, trial)[self.var], dtype=float)
+                full = _converted_stress(fam.point_output(U, rows, trial), self.var)
                 if self.n_sigma == 3:
                     parts_sig.append(full[:, [0, 1, 3]])
                     parts_out.append(full[:, 2])
@@ -1803,7 +1801,7 @@ class _ElementProbe:
             if self.var in STRESS_VARS and converts_own_state(el):
                 # Cauchy o PK2 completos (ADR 0046), por la plantilla: fuera de
                 # una base capturada, los del modelo linealizado en U (paso C).
-                full = np.asarray(el.point_output(U, trial=trial)[self.var], dtype=float)
+                full = _converted_stress(el.point_output(U, trial=trial), self.var)
                 if self.n_sigma == 3:
                     loose_sig.extend(full[:, [0, 1, 3]])
                     loose_out.extend(full[:, 2])
@@ -2065,32 +2063,61 @@ class _ZoneGroup:
 
 
 
-def _component(v: np.ndarray, component: str, *, strain: bool = False,
+def _converted_stress(po: dict, var: str) -> np.ndarray:
+    """Cauchy (``stress``) o PK2 (``pk2_stress``) completos ``(P, 6)`` de la
+    salida ``point_output`` de un elemento que convierte su estado (claves
+    constantes: las vigila la prueba sintáctica del acceso a la deformación). Una
+    medida que no conoce es error, nunca Cauchy en su lugar."""
+    if var == "stress":
+        return np.asarray(po["stress"], dtype=float)
+    if var == "pk2_stress":
+        return np.asarray(po["pk2_stress"], dtype=float)
+    raise ValueError(f"Esfuerzo por punto {var!r} desconocido: se esperaba 'stress' o "
+                     f"'pk2_stress' (STRESS_VARS).")
+
+
+#: Columna de cada componente en las seis de ``PointStrains``.
+_STRAIN_COLUMNS = {"xx": 0, "yy": 1, "zz": 2, "xy": 3, "yz": 4, "xz": 5}
+
+
+def _strain_component(parts, green_lagrange: bool, component: str) -> np.ndarray:
+    """Componente o mayor principal de la deformación de los puntos de
+    ``parts`` (``PointStrains``; ``green_lagrange``: la de Green-Lagrange), en
+    el Voigt del proyecto (cortante *engineering*). La principal, con la
+    función única de la salida (``max_principal_strains``): en 2D, la del
+    plano, por la bandera ``planar`` del acceso (revisión del arquitecto del
+    plan del acceso a la deformación, hallazgo 9)."""
+    from solidum.math.finite_strain import max_principal_strains
+    e6 = np.vstack([p.green_lagrange if green_lagrange else p.strain for p in parts])
+    if component == "max_principal":
+        planar = np.concatenate([np.full(p.strain.shape[0], p.planar) for p in parts])
+        return max_principal_strains(e6, planar)
+    return e6[:, _STRAIN_COLUMNS[component]]
+
+
+def _component(v: np.ndarray, component: str, *,
                szz: np.ndarray | None = None) -> np.ndarray:
-    """Componente o invariante de ``v`` ``(P, n)`` en Voigt del proyecto."""
+    """Componente o invariante del esfuerzo ``v`` ``(P, n)`` en Voigt del
+    proyecto (la deformación: :func:`_strain_component`)."""
     n = v.shape[1]
     if component in _VOIGT[n]:
         return v[:, _VOIGT[n].index(component)]
     if component == "zz":
         return szz
-    # Tensor completo 3×3 por punto (en 2D, σzz fuera del plano o εzz = 0).
+    # Tensor completo 3×3 por punto (en 2D, σzz fuera del plano).
     T = np.zeros((v.shape[0], 3, 3))
-    shear = 0.5 if strain else 1.0              # γ = 2ε en la deformación
     if n == 1:
         T[:, 0, 0] = v[:, 0]
     elif n == 3:
         T[:, 0, 0], T[:, 1, 1] = v[:, 0], v[:, 1]
         T[:, 2, 2] = 0.0 if szz is None else szz
-        T[:, 0, 1] = T[:, 1, 0] = shear * v[:, 2]
+        T[:, 0, 1] = T[:, 1, 0] = v[:, 2]
     else:
         T[:, 0, 0], T[:, 1, 1], T[:, 2, 2] = v[:, 0], v[:, 1], v[:, 2]
-        T[:, 0, 1] = T[:, 1, 0] = shear * v[:, 3]
-        T[:, 1, 2] = T[:, 2, 1] = shear * v[:, 4]
-        T[:, 0, 2] = T[:, 2, 0] = shear * v[:, 5]
+        T[:, 0, 1] = T[:, 1, 0] = v[:, 3]
+        T[:, 1, 2] = T[:, 2, 1] = v[:, 4]
+        T[:, 0, 2] = T[:, 2, 0] = v[:, 5]
     if component == "max_principal":
-        if strain and n == 3:
-            # En 2D la deformación fuera del plano no se conoce: principal en el plano.
-            return np.linalg.eigvalsh(T[:, :2, :2])[:, -1]
         return np.linalg.eigvalsh(T)[:, -1]
     dev = T - np.trace(T, axis1=1, axis2=2)[:, None, None] * np.eye(3) / 3.0
     return np.sqrt(1.5 * np.einsum("pij,pij->p", dev, dev))

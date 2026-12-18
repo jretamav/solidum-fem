@@ -829,22 +829,26 @@ class Family:
             self._N_gp_ready = True
         return self._N_gp
 
-    def gauss_points_global(self):
+    def gauss_points_global(self, elements=None):
         """Coordenadas globales de los puntos de Gauss, ``(N, n_gp, d)``:
-        ``x_g = N(ξ_g)·X_e`` sobre la geometría de referencia. ``None`` si
-        el elemento no declara funciones de forma."""
+        ``x_g = N(ξ_g)·X_e`` sobre la geometría de referencia, de los elementos
+        ``elements`` (índices en ``self.elements``; ``None``: todos, en orden).
+        ``None`` si el elemento no declara funciones de forma."""
         N = self.gauss_shape_functions()
         if N is None:
             return None
-        return np.einsum("gn,end->egd", N, self.X)
+        X = self.X if elements is None else self.X[np.asarray(elements, dtype=np.int64)]
+        return np.einsum("gn,end->egd", N, X)
 
-    def gauss_state(self, U: np.ndarray) -> dict:
-        """``compute_gauss_state`` de toda la familia en una llamada.
+    def gauss_state(self, U: np.ndarray, elements=None) -> dict:
+        """``compute_gauss_state`` de la familia (o de sus elementos
+        ``elements``, índices en ``self.elements``) en una llamada.
 
         Evalúa la cinemática y la constitutiva en cada punto de Gauss desde
         el estado **committed** (como hace ``compute_gauss_state`` en el
         camino por elemento) sin tocar el trial. Devuelve arreglos con el
-        eje de elemento delante, en el orden de ``self.elements``:
+        eje de elemento delante, en el orden de ``self.elements`` (o de
+        ``elements``):
 
         - mecánica: ``strain`` y ``stress`` ``(N, n_gp, n_sigma)``;
         - térmica: ``grad_T`` y ``flux`` ``(N, n_gp, d)`` con ``q = −k·∇T``;
@@ -853,21 +857,25 @@ class Family:
 
         La rodaja ``[i]`` de cada arreglo es exactamente lo que devolvería
         ``self.elements[i].compute_gauss_state(U)`` (salvo el último bit
-        del orden de suma de ``B·u``). En una familia con objeto de salida
+        del orden de suma de ``B·u``); un subconjunto da los mismos bits que
+        la familia entera, así que los lectores la recorren por trozos de
+        :attr:`output_chunk` elementos. En una familia con objeto de salida
         (TL), las claves de su plantilla (``_output_tl``).
         """
         self._require_array_output("compute_gauss_state")
         if self._output is not None:
-            return self._output.gauss_state(U)
-        N = self.n_elements
+            return self._output.gauss_state(U, elements)
+        if elements is not None:
+            elements = np.asarray(elements, dtype=np.int64).reshape(-1)
+        N = self.n_elements if elements is None else elements.size
         n_gp = self.n_gp
         n_sig = self.n_sigma
-        eps, sig = self._gauss_points(U, None)
+        eps, sig = self._gauss_points(U, elements)
         eps = eps.reshape(N, n_gp, n_sig)
         sig = sig.reshape(N, n_gp, n_sig)
         out = {
             "points_natural": self.gp_points.copy(),
-            "points_global": self.gauss_points_global(),
+            "points_global": self.gauss_points_global(elements),
         }
         if self.is_thermal:
             out["grad_T"] = eps
@@ -895,21 +903,25 @@ class Family:
         n_gp = self.n_gp
         n_sig = self.n_sigma
         st = self.state
-        u = U[self.dof_indices]
-        X = self.X
         if self._base_rows is not None:
-            S_in, scratch = self._base_rows, self._no_state
+            S_in, width = self._base_rows, self._no_state.shape[1]
         else:
-            S_in, scratch = st.S_committed, st.S_trial
-        if elements is not None:
+            S_in, width = st.S_committed, st.S_trial.shape[1]
+        if elements is None:
+            u, X = U[self.dof_indices], self.X
+        else:
+            # Sólo los grados de libertad, la geometría y las filas del
+            # subconjunto: la memoria de un trozo no crece con la familia
+            # (revisión del arquitecto del diff del acceso a la deformación,
+            # hallazgo 1).
             elements = np.asarray(elements, dtype=np.int64)
             rows = (elements[:, None] * n_gp + np.arange(n_gp)[None, :]).reshape(-1)
-            u, X = u[elements], X[elements]
-            S_in, scratch = S_in[rows], scratch[rows]
+            u, X = U[self.dof_indices[elements]], self.X[elements]
+            S_in = S_in[rows]
         u = np.ascontiguousarray(u, dtype=np.float64)
         X = np.ascontiguousarray(X)
         S_in = np.ascontiguousarray(S_in)
-        scratch = np.empty_like(scratch)
+        scratch = np.empty((u.shape[0] * n_gp, width))
         P = u.shape[0] * n_gp
         eps = np.zeros((P, n_sig))
         sig = np.zeros((P, n_sig))
@@ -994,13 +1006,47 @@ class Family:
         sel = moved[elem_of_row]
         if not sel.any():
             return out
-        elements = np.unique(elem_of_row[sel])
-        _, sig = self._gauss_points(U, elements)
-        position = np.full(self.n_elements, -1, dtype=np.int64)
-        position[elements] = np.arange(elements.size)
-        r = rows[sel]
-        out[sel] = sig[position[r // self.n_gp] * self.n_gp + r % self.n_gp]
+        # Por trozos, como los demás accesos (revisión del arquitecto del diff
+        # del acceso a la deformación, hallazgo 2).
+        self.scatter_chunks(rows, np.unique(elem_of_row[sel]),
+                            lambda chunk: {"stress": self._gauss_points(U, chunk)[1]},
+                            {"stress": out})
         return out
+
+    def scatter_chunks(self, rows, elements, evaluate, outs: dict) -> None:
+        """Recorre los elementos ``elements`` (índices en la familia, únicos y
+        ordenados) por trozos de :attr:`output_chunk` y copia lo que devuelve
+        ``evaluate(trozo)`` (``{clave: arreglo por punto del trozo,
+        (trozo.size·n_gp, …)}``) en las filas ``rows`` de ``outs[clave]``
+        (índices de fila de la familia, en cualquier orden y con repeticiones)
+        cuyos elementos están en el trozo; un trozo sin filas pedidas no se
+        evalúa. El reparto único de los accesos por trozos de la salida
+        (revisión del arquitecto del diff del acceso a la deformación,
+        hallazgo 2): las filas se ordenan una vez por elemento y cada trozo
+        localiza las suyas por búsqueda binaria."""
+        n_gp = self.n_gp
+        rows = np.asarray(rows, dtype=np.int64).reshape(-1)
+        elements = np.asarray(elements, dtype=np.int64).reshape(-1)
+        if rows.size == 0 or elements.size == 0:
+            return
+        elems = rows // n_gp
+        order = np.argsort(elems, kind="stable")
+        sorted_elems = elems[order]
+        step = self.output_chunk
+        for c0 in range(0, elements.size, step):
+            chunk = elements[c0:c0 + step]
+            lo = np.searchsorted(sorted_elems, chunk[0], "left")
+            hi = np.searchsorted(sorted_elems, chunk[-1], "right")
+            wanted = order[lo:hi]
+            pos = np.minimum(np.searchsorted(chunk, elems[wanted]), chunk.size - 1)
+            hit = chunk[pos] == elems[wanted]
+            if not hit.any():
+                continue
+            sel = wanted[hit]
+            src = pos[hit] * n_gp + rows[sel] % n_gp
+            values = evaluate(chunk)
+            for key, out in outs.items():
+                out[sel] = values[key][src]
 
     def state_average(self, name: str | None, trial: bool = False):
         """Promedio sobre los puntos de Gauss de la variable interna escalar
@@ -1089,12 +1135,64 @@ class Family:
     # Salida de una formulación con objeto de salida (TL; ADR 0046, paso 3)
     # ------------------------------------------------------------------
 
+    def chunk_for(self, bytes_per_element: int) -> int:
+        """Elementos por trozo dentro del presupuesto de memoria
+        (``memory_budget``) para un recorrido que ocupa ``bytes_per_element``
+        a la vez por elemento: la regla única de los trozos de la salida."""
+        return int(max(1, min(self.n_elements, self.memory_budget // max(1, bytes_per_element))))
+
     @property
     def output_chunk(self) -> int:
-        """Elementos por trozo con que los lectores recorren la familia entera
-        (celda VTK) dentro del presupuesto de memoria: el del objeto de salida
-        de la formulación; sin él, la familia entera."""
-        return self.n_elements if self._output is None else self._output.chunk
+        """Elementos por trozo con que los lectores recorren la familia (celda
+        VTK, nube, historia) dentro del presupuesto de memoria, por
+        :meth:`chunk_for` con los bytes por elemento de la evaluación de la
+        formulación: los del objeto de salida (TL) o los de la reevaluación de
+        pequeñas deformaciones (:meth:`_gauss_points`: desplazamientos y
+        coordenadas, filas de estado y su zona de trabajo, ε y σ, y las seis
+        componentes de esfuerzo y deformación de los lectores). Revisión del
+        arquitecto del plan del acceso a la deformación, hallazgo 2."""
+        if self._output is not None:
+            return self._output.chunk
+        width = max(self.state.S_committed.shape[1],
+                    0 if self._base_rows is None else self._base_rows.shape[1])
+        per_point = 2 * width + 2 * self.n_sigma + 2 * 6 + 8
+        numbers = self.n_dof + self.X.shape[1] * self.X.shape[2] + self.n_gp * per_point
+        return self.chunk_for(8 * numbers)
+
+    def output_point_strains(self, U: np.ndarray, rows=None, trial: bool = False):
+        """La deformación de salida (``PointStrains``) de los puntos ``rows`` de
+        la familia (índices de fila de sus arreglos de estado; ``None``: todos,
+        en orden) en ``U``: el gemelo por familias de
+        ``Element.output_point_strains``, acceso único de la nube de puntos y de
+        la historia. En una familia con objeto de salida (TL), la conversión de
+        su ``point_output``; en las de pequeñas deformaciones, ε de
+        :meth:`_gauss_points` por trozos de :attr:`output_chunk` elementos, sólo
+        los de las filas pedidas, y en 2D ``ε_zz`` del material para el esfuerzo
+        de :meth:`output_point_stresses` con las variables de ``trial``."""
+        from solidum.core.point_strains import (
+            empty_point_strains,
+            family_point_strains,
+            point_strains_from_output,
+        )
+        from solidum.core.point_quantity import has_point_strain_output
+        self._require_array_output("La deformación de salida")
+        if not has_point_strain_output(self.element_class):
+            raise NotImplementedError(
+                f"{self.element_class.__name__} no tiene deformación de sólido por punto "
+                f"(has_point_strain_output).")
+        if self._output is not None:
+            return point_strains_from_output(self._output.point_output(U, rows, trial))
+        n_gp = self.n_gp
+        rows = (np.arange(self.n_elements * n_gp) if rows is None
+                else np.asarray(rows, dtype=np.int64).reshape(-1))
+        if rows.size == 0:
+            return empty_point_strains(self.n_sigma == 3)
+        eps = np.empty((rows.size, self.n_sigma))
+        self.scatter_chunks(rows, np.unique(rows // n_gp),
+                            lambda chunk: {"strain": self._gauss_points(U, chunk)[0]},
+                            {"strain": eps})
+        sigma = self.output_point_stresses(U, rows, trial) if self.n_sigma == 3 else None
+        return family_point_strains(self, eps, sigma, rows, trial)
 
     @property
     def member_index(self) -> dict:

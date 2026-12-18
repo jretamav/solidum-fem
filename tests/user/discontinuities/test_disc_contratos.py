@@ -75,6 +75,10 @@ class TestDiscRigidezElemental(ArnesDisc, barrido.TestRigidezElemental):
     pass
 
 
+class TestDiscDeformacionDeSalida(ArnesDisc, barrido.TestDeformacionDeSalida):
+    pass
+
+
 class TestDiscMasa(ArnesDisc, barrido.TestMasa):
     pass
 
