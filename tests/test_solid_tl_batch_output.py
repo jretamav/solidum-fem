@@ -109,8 +109,12 @@ def compare(fam, U, trial, rtol=1e-12, energy=True):
     E_e, f_e = fam.energy_and_forces(U, trial)
     sm = fam.small_strain_measures(U)["green_lagrange"]
     gs = fam.gauss_state(U) if not trial else None
-    # Acceso único a la deformación por punto (serie H3).
-    pstr = fam.output_point_strains(U, None, trial)
+    # Acceso único de las dos medidas por punto (serie H3): Cauchy y PK2 son
+    # los de point_output, también en la familia.
+    pf = fam.output_point_fields(U, None, trial, stresses=True, strains=True)
+    pstr = pf.strain_measures
+    assert_close(pf.stress_measures.stress, po["stress"], 0.0)
+    assert_close(pf.stress_measures.pk2, po["pk2_stress"], 0.0)
     for i, el in enumerate(fam.elements):
         r = slice(i * n_gp, (i + 1) * n_gp)
         ref = el.point_output(U, trial=trial)
@@ -118,10 +122,13 @@ def compare(fam, U, trial, rtol=1e-12, energy=True):
         for k in ref:
             assert_close(ref[k], po[k][r], rtol)
         assert_close(np.array(el.output_point_stresses(U, trial)), ops[r], rtol)
-        ref_s = el.output_point_strains(U, trial)
+        ref_f = el.output_point_fields(U, trial, stresses=True, strains=True)
+        ref_s = ref_f.strain_measures
         assert ref_s.planar == pstr.planar == (fam.n_sigma == 3)
         assert_close(ref_s.strain, pstr.strain[r], rtol)
         assert_close(ref_s.green_lagrange, pstr.green_lagrange[r], rtol)
+        assert_close(ref_f.stress_measures.stress, pf.stress_measures.stress[r], rtol)
+        assert_close(ref_f.stress_measures.pk2, pf.stress_measures.pk2[r], rtol)
         if energy:
             e = el.stored_energy(U, trial)
             assert abs(E_e[i] - e) <= rtol * max(abs(e), 1e-30) * 10, (i, E_e[i], e)

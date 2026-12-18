@@ -74,7 +74,7 @@ from solidum.core.interface_material import all_component_names
 from solidum.core.point_quantity import (
     JUMP,
     STRAIN,
-    has_point_strain_output,
+    has_solid_point_output,
     has_point_stress_output,
     point_quantity,
 )
@@ -1657,6 +1657,9 @@ class _ElementProbe:
             if len(dims) != 1:
                 raise ValueError(f"{ctx}: elementos con distinto número de componentes {sorted(dims)}.")
             self.n_sigma = dims.pop()
+            # Sólidos (acceso de las dos medidas) o barras: la rama, por el
+            # predicado (una sonda tiene una sola dimensión).
+            self._solid = all(has_solid_point_output(el) for el in ok)
             comps = _VOIGT[self.n_sigma]
             allowed = set(comps) | set(_DERIVED[self.var]) | (
                 {"zz"} if self.var in STRESS_VARS and self.n_sigma == 3 else set())
@@ -1722,10 +1725,21 @@ class _ElementProbe:
         if not mechanical or state is None or not int(getattr(state, "num_ip", 0) or 0):
             return False
         if self.var in STRESS_VARS:
-            return True
+            # Los sólidos, por el acceso único de sus dos medidas; las barras y
+            # los cables (una componente axial que no convierten su estado),
+            # por el del esfuerzo por punto. Lo demás no tiene regla con que
+            # leerse: error que dice qué falta, nunca otra medida en silencio
+            # (revisiones del arquitecto del plan del gemelo del esfuerzo,
+            # hallazgo 5, y de su diff, hallazgos 1 y 7).
+            if has_solid_point_output(el):
+                return True
+            dim = point_quantity(el).dim
+            if dim == 1 and not converts_own_state(el):
+                return True
+            raise ValueError(f"{self.ctx}: {_unread_stress_reason(el, dim)}")
         if self.var in STRAIN_VARS:
-            # Predicado único de la deformación por punto (serie H3).
-            return has_point_strain_output(el)
+            # Predicado único de las medidas de sólido por punto (serie H3).
+            return has_solid_point_output(el)
         schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
         return tuple(schema.get(self.var, (None,))) == ()
 
@@ -1745,91 +1759,68 @@ class _ElementProbe:
                     along = self.writer.forces_along(el, ef, U, factor, self.at)
                     out.append(float(along.components[self.var][0]))
             return np.array(out)
-        if self.var in STRAIN_VARS:
-            # Acceso único (serie H3): ε de U (Almansi y Green-Lagrange en los
-            # elementos que convierten su estado; en los demás, las dos son ε),
-            # todas las familias por arreglos y después los sueltos, como los
-            # esfuerzos.
+        if self.var in _POINT_VARS and self._solid:
+            # Acceso único de las dos medidas de los sólidos (serie H3): σ o
+            # Cauchy y PK2 en seis componentes (σ_zz del material en 2D), ε o
+            # Almansi y Green-Lagrange; todas las familias por arreglos y
+            # después los sueltos. Sólo la medida que lee la sonda.
+            stresses = self.var in STRESS_VARS
             groups, loose = self.plan.resolve()
-            parts = [g.family.output_point_strains(U, g.rows, trial) for g in groups]
-            parts += [self.elements[p].output_point_strains(U, trial) for p in loose]
-            return _strain_component(parts, self.var == "green_lagrange_strain",
-                                     self.component)
+            parts = [g.family.output_point_fields(U, g.rows, trial, stresses=stresses,
+                                                  strains=not stresses) for g in groups]
+            parts += [self.elements[p].output_point_fields(U, trial, stresses=stresses,
+                                                           strains=not stresses) for p in loose]
+            return _point_component(parts, self.var, self.component)
         if self.var in INTERFACE_VARS:
-            # El salto, de U (cinemática, como la deformación); la tracción,
-            # del estado con que el análisis equilibró el paso.
-            out = []
-            for el in self.elements:
-                k = el.jump_components().index(self.component)
-                if self.var == "jump":
-                    out.append(np.asarray(el.jumps(el.get_local_displacements(U)))[:, k])
-                else:
-                    # Acceso único (ADR 0048, paso C).
-                    out.append([float(t[k]) for t in el.output_point_stresses(U, trial)])
-            return np.concatenate([np.asarray(v, dtype=float).reshape(-1) for v in out])
-        # Elementos de una familia del ensamblaje por lotes: lectura directa de
-        # sus arreglos de estado; el resto, elemento a elemento.
-        parts_sig, parts_out = [], []
-        groups, loose_positions = self.plan.resolve()
-        loose = [self.elements[p] for p in loose_positions]
-        for g in groups:
-            fam, rows = g.family, g.rows
-            st = fam.state
-            S = st.S_trial if trial else st.S_committed
-            if self.var in STRESS_VARS and fam.converts_own_state:
-                # Cauchy o PK2 completos por arreglos (ADR 0046, paso 3), con
-                # el despacho de la plantilla point_output.
-                full = _converted_stress(fam.point_output(U, rows, trial), self.var)
-                if self.n_sigma == 3:
-                    parts_sig.append(full[:, [0, 1, 3]])
-                    parts_out.append(full[:, 2])
-                else:
-                    parts_sig.append(full)
-                    parts_out.append(np.zeros(full.shape[0]))
-            elif self.var in STRESS_VARS:
-                # Acceso único por familias (ADR 0048, paso C).
-                sig = fam.output_point_stresses(U, rows, trial)
-                parts_sig.append(sig)
-                need_szz = self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal")
-                parts_out.append(np.asarray(fam.points_out_of_plane_stress(sig, rows, trial))
-                                 if need_szz else np.zeros(len(rows)))
+            return self._interface_values(U, trial)
+        if self.var in STRESS_VARS:
+            # Barras y cables: el esfuerzo axial, en el tensor [σ, 0, 0, 0, 0, 0].
+            return _stress_component(_axial_six(self._axial_stresses(U, trial)), self.component)
+        return self._state_values(U, trial)
+
+    def _interface_values(self, U, trial: bool) -> np.ndarray:
+        """Salto o tracción local de las interfaces de la sonda: el salto, de
+        ``U`` (cinemática, como la deformación); la tracción, del estado con
+        que el análisis equilibró el paso, por el acceso único del esfuerzo
+        por punto (ADR 0048, paso C)."""
+        out = []
+        for el in self.elements:
+            k = el.jump_components().index(self.component)
+            if self.var == "jump":
+                out.append(np.asarray(el.jumps(el.get_local_displacements(U)))[:, k])
             else:
-                k = fam.schema.names.index(self.var)
-                parts_out.append(S[rows, fam.schema.offsets[k]])
-        loose_sig, loose_out = [], []
-        for el in loose:
-            if self.var in STRESS_VARS and converts_own_state(el):
-                # Cauchy o PK2 completos (ADR 0046), por la plantilla: fuera de
-                # una base capturada, los del modelo linealizado en U (paso C).
-                full = _converted_stress(el.point_output(U, trial=trial), self.var)
-                if self.n_sigma == 3:
-                    loose_sig.extend(full[:, [0, 1, 3]])
-                    loose_out.extend(full[:, 2])
-                else:
-                    loose_sig.extend(full)
-                    loose_out.extend(np.zeros(full.shape[0]))
-                continue
-            if self.var in STRESS_VARS:
-                # Acceso único (ADR 0048, paso C).
-                for g, sig in enumerate(el.output_point_stresses(U, trial)):
-                    loose_sig.append(sig)
-                    szz = 0.0
-                    if self.n_sigma == 3 and self.component in ("zz", "mises", "max_principal"):
-                        szz = el.point_out_of_plane_stress(g, sig, trial)
-                    loose_out.append(szz)
-                continue
-            # Variables internas: las de la base (Diálogo de Quad4TL, Q16 (d)).
-            st = el.state
+                out.append([float(t[k]) for t in el.output_point_stresses(U, trial)])
+        return np.concatenate([np.asarray(v, dtype=float).reshape(-1) for v in out])
+
+    def _axial_stresses(self, U, trial: bool) -> np.ndarray:
+        """El esfuerzo axial ``(P,)`` de las barras y los cables de la sonda,
+        en ejes locales, por el acceso único del esfuerzo por punto (ADR 0048,
+        paso C): las familias por arreglos y después los sueltos."""
+        groups, loose = self.plan.resolve()
+        parts = [np.asarray(g.family.output_point_stresses(U, g.rows, trial),
+                            dtype=float).reshape(-1) for g in groups]
+        parts += [np.asarray(s, dtype=float).reshape(-1) for p in loose
+                  for s in self.elements[p].output_point_stresses(U, trial)]
+        return np.concatenate(parts) if parts else np.zeros(0)
+
+    def _state_values(self, U, trial: bool) -> np.ndarray:
+        """La variable interna escalar de la sonda en cada punto: de los
+        arreglos de estado de las familias y, en los sueltos, de las variables
+        de cada punto (las de la base, Diálogo de Quad4TL, Q16 (d))."""
+        groups, loose = self.plan.resolve()
+        parts = []
+        for g in groups:
+            fam = g.family
+            S = fam.state.S_trial if trial else fam.state.S_committed
+            k = fam.schema.names.index(self.var)
+            parts.append(S[g.rows, fam.schema.offsets[k]])
+        loose_out = []
+        for p in loose:
+            st = self.elements[p].state
             vars_ = st.vars_trial if trial else st.vars
-            for g in range(st.num_ip):
-                loose_out.append(float(vars_[g][self.var]))
-        out = np.concatenate([*(np.asarray(p, dtype=float).reshape(-1) for p in parts_out),
-                              np.asarray(loose_out, dtype=float)])
-        if self.var not in STRESS_VARS:
-            return out
-        sig = np.vstack([*(np.atleast_2d(p) for p in parts_sig),
-                         *(np.atleast_2d(r) for r in loose_sig)])
-        return _component(sig, self.component, szz=out)
+            loose_out.extend(float(vars_[g][self.var]) for g in range(st.num_ip))
+        return np.concatenate([*(np.asarray(v, dtype=float).reshape(-1) for v in parts),
+                               np.asarray(loose_out, dtype=float)])
 
     @property
     def plan(self) -> OutputPlan:
@@ -2063,60 +2054,81 @@ class _ZoneGroup:
 
 
 
-def _converted_stress(po: dict, var: str) -> np.ndarray:
-    """Cauchy (``stress``) o PK2 (``pk2_stress``) completos ``(P, 6)`` de la
-    salida ``point_output`` de un elemento que convierte su estado (claves
-    constantes: las vigila la prueba sintáctica del acceso a la deformación). Una
-    medida que no conoce es error, nunca Cauchy en su lugar."""
-    if var == "stress":
-        return np.asarray(po["stress"], dtype=float)
-    if var == "pk2_stress":
-        return np.asarray(po["pk2_stress"], dtype=float)
-    raise ValueError(f"Esfuerzo por punto {var!r} desconocido: se esperaba 'stress' o "
-                     f"'pk2_stress' (STRESS_VARS).")
+#: Columna de cada componente en las seis del Voigt 3D del proyecto
+#: ``[xx, yy, zz, xy, yz, xz]`` (esfuerzo y deformación).
+_COLUMNS = {"xx": 0, "yy": 1, "zz": 2, "xy": 3, "yz": 4, "xz": 5}
 
 
-#: Columna de cada componente en las seis de ``PointStrains``.
-_STRAIN_COLUMNS = {"xx": 0, "yy": 1, "zz": 2, "xy": 3, "yz": 4, "xz": 5}
+def _point_component(parts, var: str, component: str) -> np.ndarray:
+    """Componente o invariante de la medida ``var`` de los puntos de ``parts``
+    (``PointFields`` del acceso único), por la tabla única
+    ``POINT_FIELD_OF``: una variable que no está es error, nunca otra medida en
+    su lugar (revisión del arquitecto del plan del gemelo del esfuerzo,
+    hallazgo 2)."""
+    from solidum.core.point_fields import POINT_FIELD_OF, point_field
+    values = np.vstack([point_field(p, var) for p in parts])
+    if POINT_FIELD_OF[var][0] == "strain_measures":
+        return _strain_component(values, [p.strain_measures for p in parts], component)
+    return _stress_component(values, component)
 
 
-def _strain_component(parts, green_lagrange: bool, component: str) -> np.ndarray:
-    """Componente o mayor principal de la deformación de los puntos de
-    ``parts`` (``PointStrains``; ``green_lagrange``: la de Green-Lagrange), en
-    el Voigt del proyecto (cortante *engineering*). La principal, con la
-    función única de la salida (``max_principal_strains``): en 2D, la del
-    plano, por la bandera ``planar`` del acceso (revisión del arquitecto del
-    plan del acceso a la deformación, hallazgo 9)."""
+def _strain_component(e6: np.ndarray, strains, component: str) -> np.ndarray:
+    """Componente o mayor principal de la deformación ``e6`` ``(P, 6)`` de los
+    puntos de ``strains`` (``PointStrains``), en el Voigt del proyecto
+    (cortante *engineering*). La principal, con la función única de la salida
+    (``max_principal_strains``): en 2D, la del plano, por la bandera
+    ``planar`` del acceso (revisión del arquitecto del plan del acceso a la
+    deformación, hallazgo 9)."""
     from solidum.math.finite_strain import max_principal_strains
-    e6 = np.vstack([p.green_lagrange if green_lagrange else p.strain for p in parts])
     if component == "max_principal":
-        planar = np.concatenate([np.full(p.strain.shape[0], p.planar) for p in parts])
+        planar = np.concatenate([np.full(s.strain.shape[0], s.planar) for s in strains])
         return max_principal_strains(e6, planar)
-    return e6[:, _STRAIN_COLUMNS[component]]
+    return e6[:, _COLUMNS[component]]
 
 
-def _component(v: np.ndarray, component: str, *,
-               szz: np.ndarray | None = None) -> np.ndarray:
-    """Componente o invariante del esfuerzo ``v`` ``(P, n)`` en Voigt del
-    proyecto (la deformación: :func:`_strain_component`)."""
-    n = v.shape[1]
-    if component in _VOIGT[n]:
-        return v[:, _VOIGT[n].index(component)]
-    if component == "zz":
-        return szz
-    # Tensor completo 3×3 por punto (en 2D, σzz fuera del plano).
-    T = np.zeros((v.shape[0], 3, 3))
-    if n == 1:
-        T[:, 0, 0] = v[:, 0]
-    elif n == 3:
-        T[:, 0, 0], T[:, 1, 1] = v[:, 0], v[:, 1]
-        T[:, 2, 2] = 0.0 if szz is None else szz
-        T[:, 0, 1] = T[:, 1, 0] = v[:, 2]
-    else:
-        T[:, 0, 0], T[:, 1, 1], T[:, 2, 2] = v[:, 0], v[:, 1], v[:, 2]
-        T[:, 0, 1] = T[:, 1, 0] = v[:, 3]
-        T[:, 1, 2] = T[:, 2, 1] = v[:, 4]
-        T[:, 0, 2] = T[:, 2, 0] = v[:, 5]
+def _unread_stress_reason(el, dim) -> str:
+    """Por qué la historia no sabe leer el esfuerzo por punto de ``el`` (ni
+    sólido de la salida ni barra que guarda su esfuerzo) y qué falta."""
+    name = f"{type(el).__name__}(id={el.id})"
+    if dim == 1:
+        return (f"{name} convierte su estado para la salida (compute_point_output): la historia "
+                f"lee el esfuerzo de las barras del registro, y una barra que convierte su "
+                f"estado (Cauchy y PK2) no tiene todavía su contrato de point_output ni su regla "
+                f"en core/point_fields.py; defínalos antes de registrar su esfuerzo.")
+    if dim in (3, 6):
+        return (f"{name} tiene esfuerzo por punto de {dim} componentes, pero no es un sólido de "
+                f"la salida (has_solid_point_output: magnitud STRAIN de 3 o 6 componentes con "
+                f"compute_gauss_state): defina compute_gauss_state para que la historia lea su "
+                f"esfuerzo por el acceso único output_point_fields.")
+    return (f"{name} tiene esfuerzo por punto de {dim} componentes: la salida de los sólidos "
+            f"conoce el Voigt de 3 o 6 componentes; la regla de otra dimensión va en "
+            f"core/point_fields.py (y sus componentes, en _VOIGT de la historia).")
+
+
+def _axial_six(sigma: np.ndarray) -> np.ndarray:
+    """``(P, 6)`` ``[σ, 0, 0, 0, 0, 0]`` del esfuerzo axial ``(P,)`` de una
+    barra o un cable (el tensor de un esfuerzo uniaxial)."""
+    out = np.zeros((sigma.shape[0], 6))
+    out[:, 0] = sigma
+    return out
+
+
+def _stress_component(s6: np.ndarray, component: str) -> np.ndarray:
+    """Componente o invariante del esfuerzo ``s6`` ``(P, 6)`` en el Voigt del
+    proyecto: una columna, o Von Mises y la principal mayor del tensor
+    completo (en 2D, con σ_zz; en las barras, el uniaxial). La función única de
+    la historia para sólidos y barras (revisión del arquitecto del plan del
+    gemelo del esfuerzo, hallazgo 11)."""
+    if component in _COLUMNS:
+        return s6[:, _COLUMNS[component]]
+    if component not in ("mises", "max_principal"):
+        raise ValueError(f"Componente de esfuerzo {component!r} desconocida: se admiten "
+                         f"{sorted(_COLUMNS)}, 'mises' y 'max_principal'.")
+    T = np.zeros((s6.shape[0], 3, 3))
+    T[:, 0, 0], T[:, 1, 1], T[:, 2, 2] = s6[:, 0], s6[:, 1], s6[:, 2]
+    T[:, 0, 1] = T[:, 1, 0] = s6[:, 3]
+    T[:, 1, 2] = T[:, 2, 1] = s6[:, 4]
+    T[:, 0, 2] = T[:, 2, 0] = s6[:, 5]
     if component == "max_principal":
         return np.linalg.eigvalsh(T)[:, -1]
     dev = T - np.trace(T, axis1=1, axis2=2)[:, None, None] * np.eye(3) / 3.0

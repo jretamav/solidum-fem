@@ -80,7 +80,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import solidum  # noqa: F401  — dispara el autodiscover que puebla el registro
 from solidum.core.element import SUPPORTED_LUMPING, TOTAL_LAGRANGIAN, Element
 from solidum.core.node import Node
-from solidum.core.point_quantity import FLUX, JUMP, has_point_strain_output, point_quantity
+from solidum.core.point_quantity import FLUX, JUMP, has_solid_point_output, point_quantity
 from solidum.materials.cable_1d import CableMaterial1D
 from solidum.materials.elastic import Elastic1D
 from solidum.materials.elastic_2d import Elastic2D
@@ -618,20 +618,37 @@ class TestRigidezElemental(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     f"{nombre}: K tiene un autovalor negativo")
 
 
+def _campo_afin_con_cortantes(el, k):
+    """``(u, d, H)``: el campo afín ``u = H·(X − X₀)`` de los ``k`` grados de
+    libertad de ``el`` (numerados en orden), con los cortantes distintos para
+    que se vea el orden de Voigt; ``d``, la dimensión de la deformación (2 en
+    los de Voigt de 3 componentes)."""
+    d = 2 if el.STRAIN_DIM == 3 else 3
+    H = 1.0e-3 * np.array([[1.0, 0.3, -0.2], [0.8, -0.4, 0.7], [0.1, 0.9, 0.6]])[:d, :d]
+    X = el.get_coordinate_matrix(ndim=3)[:, :d]
+    u = np.zeros(k)
+    for a, node in enumerate(el.nodes):
+        disp = H @ (X[a] - X[0])
+        for j, dof in enumerate(("ux", "uy", "uz")[:d]):
+            u[node.dofs[dof]] = disp[j]
+    return u, d, H
+
+
 class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
-    """Acceso único a la deformación por punto de la salida,
-    ``Element.output_point_strains`` (serie H3; revisión del arquitecto del
-    plan del acceso, hallazgo 4): el guardián del sólido N+1, también en los
-    módulos de usuario (que heredan esta batería con su arnés)."""
+    """Acceso único a las medidas por punto de la salida,
+    ``Element.output_point_fields`` (serie H3; revisiones del arquitecto del
+    plan del acceso a la deformación, hallazgo 4, y del plan del gemelo del
+    esfuerzo, hallazgo 4): el guardián del sólido N+1, también en los módulos
+    de usuario (que heredan esta batería con su arnés)."""
 
     def test_deformacion_de_salida_de_un_movimiento_rigido(self):
-        """En todo sólido (``has_point_strain_output``): ``PointStrains`` de
+        """En todo sólido (``has_solid_point_output``): ``PointStrains`` de
         forma ``(n_gp, 6)``, ``planar`` si y sólo si ``STRAIN_DIM == 3``, nula
         en una traslación rígida (con cinemática no lineal, también con un giro
         rígido finito: Almansi = Green-Lagrange = 0) y, con cinemática lineal,
         Green-Lagrange = ε (el mismo arreglo). En los demás elementos,
-        ``NotImplementedError``. En 2D la ``zz`` puede ser ``NaN`` (el material
-        no la da), nunca otra cosa que 0."""
+        ``NotImplementedError`` (también al pedir el esfuerzo). En 2D la ``zz``
+        puede ser ``NaN`` (el material no la da), nunca otra cosa que 0."""
         from solidum.core.element import converts_own_state
         vistos = 0
         for nombre in self.nombres_barrido():
@@ -642,9 +659,11 @@ class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     for dof in node.dofs:
                         node.dofs[dof] = k
                         k += 1
-                if not has_point_strain_output(el):
-                    with self.assertRaises(NotImplementedError):
-                        el.output_point_strains(np.zeros(k))
+                if not has_solid_point_output(el):
+                    for medidas in ({"stresses": True, "strains": False},
+                                    {"stresses": False, "strains": True}):
+                        with self.assertRaises(NotImplementedError):
+                            el.output_point_fields(np.zeros(k), **medidas)
                     continue
                 vistos += 1
                 X = el.get_coordinate_matrix(ndim=3)
@@ -657,7 +676,7 @@ class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     for j, dof in enumerate(("ux", "uy", "uz")):
                         if dof in node.dofs:
                             u[node.dofs[dof]] = disp[j]
-                ps = el.output_point_strains(u)
+                ps = el.output_point_fields(u, stresses=False, strains=True).strain_measures
                 n_g = el.state.num_ip
                 self.assertEqual(ps.strain.shape, (n_g, 6))
                 self.assertEqual(ps.green_lagrange.shape, (n_g, 6))
@@ -683,14 +702,7 @@ class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
         ``F⁻ᵀ·E·F⁻¹`` con ``F = I + H``, exactos en un campo afín. En 2D, ``H``
         del plano y sin mirar la ``zz`` (la da el material)."""
         from solidum.core.element import converts_own_state
-        d = 2 if el.STRAIN_DIM == 3 else 3
-        H = 1.0e-3 * np.array([[1.0, 0.3, -0.2], [0.8, -0.4, 0.7], [0.1, 0.9, 0.6]])[:d, :d]
-        X = el.get_coordinate_matrix(ndim=3)[:, :d]
-        u = np.zeros(k)
-        for a, node in enumerate(el.nodes):
-            disp = H @ (X[a] - X[0])
-            for j, dof in enumerate(("ux", "uy", "uz")[:d]):
-                u[node.dofs[dof]] = disp[j]
+        u, d, H = _campo_afin_con_cortantes(el, k)
 
         def voigt(T):
             T3 = np.zeros((3, 3))
@@ -705,13 +717,69 @@ class TestDeformacionDeSalida(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
             esperado = {"strain": voigt(Finv.T @ E @ Finv), "green_lagrange": voigt(E)}
         else:
             esperado = {"strain": voigt(0.5 * (H + H.T))}
-        ps = el.output_point_strains(u)
+        ps = el.output_point_fields(u, stresses=False, strains=True).strain_measures
         columnas = [0, 1, 3, 4, 5] if d == 2 else list(range(6))
         for campo, valor in esperado.items():
             obtenido = getattr(ps, campo)[:, columnas]
             np.testing.assert_allclose(
                 obtenido, np.broadcast_to(valor[columnas], obtenido.shape), rtol=0.0,
                 atol=1e-12, err_msg=f"{type(el).__name__}: {campo} (orden de Voigt)")
+
+    def test_esfuerzo_de_salida_en_un_campo_afin(self):
+        """En todo sólido (``has_solid_point_output``), el esfuerzo de salida
+        de ``output_point_fields`` tras evaluar y confirmar un campo afín con los
+        cortantes distintos: forma, PK2 = σ en cinemática lineal y el orden de
+        las columnas frente al registro y a ``point_output`` (revisiones del
+        arquitecto del plan del gemelo del esfuerzo, hallazgo 4, y de su diff,
+        hallazgo 6: una prueba con el nombre de su invariante)."""
+        vistos = 0
+        for nombre in self.nombres_barrido():
+            with self.subTest(elemento=nombre):
+                el = self.construir(nombre)
+                k = 0
+                for node in el.nodes:
+                    for dof in node.dofs:
+                        node.dofs[dof] = k
+                        k += 1
+                if not has_solid_point_output(el):
+                    continue
+                vistos += 1
+                u, d, _ = _campo_afin_con_cortantes(el, k)
+                self._esfuerzo_del_campo_afin(el, u, d)
+        self.assertGreaterEqual(vistos, 1)
+
+    def _esfuerzo_del_campo_afin(self, el, u, d):
+        """El esfuerzo de salida tras evaluar y confirmar el campo afín
+        (revisión del arquitecto del plan del gemelo del esfuerzo, hallazgo 4):
+        ``(n_gp, 6)`` finito (también la ``zz`` en 2D, que da todo material
+        plano); en cinemática lineal, PK2 = σ (el mismo arreglo) y las columnas
+        del proyecto son las del registro (``[xx, yy, xy]`` → ``[0, 1, 3]`` en
+        2D, con la ``zz`` del acceso fuera del plano y ``yz``, ``xz`` nulas);
+        si convierte su estado, Cauchy y PK2 son los de ``point_output``."""
+        from solidum.core.element import converts_own_state
+        el.compute_element_state(el.get_local_displacements(u))
+        el.commit_state()
+        st = el.output_point_fields(u, stresses=True, strains=False).stress_measures
+        n_g = el.state.num_ip
+        nombre = type(el).__name__
+        for valores in (st.stress, st.pk2):
+            self.assertEqual(valores.shape, (n_g, 6), nombre)
+            self.assertTrue(np.all(np.isfinite(valores)), nombre)
+        if converts_own_state(el):
+            po = el.point_output(u)
+            np.testing.assert_array_equal(st.stress, po["stress"], err_msg=nombre)
+            np.testing.assert_array_equal(st.pk2, po["pk2_stress"], err_msg=nombre)
+            return
+        self.assertIs(st.pk2, st.stress)
+        registro = np.array([np.asarray(s, dtype=float) for s in el.state.stresses])
+        self.assertGreater(np.abs(registro).max(), 0.0, nombre)
+        if d == 2:
+            np.testing.assert_array_equal(st.stress[:, [0, 1, 3]], registro, err_msg=nombre)
+            np.testing.assert_array_equal(st.stress[:, [4, 5]], 0.0, err_msg=nombre)
+            zz = [el.point_out_of_plane_stress(g, registro[g]) for g in range(n_g)]
+            np.testing.assert_array_equal(st.stress[:, 2], zz, err_msg=nombre)
+        else:
+            np.testing.assert_array_equal(st.stress, registro, err_msg=nombre)
 
 
 class TestMasa(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):

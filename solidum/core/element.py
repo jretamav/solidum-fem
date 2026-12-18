@@ -80,8 +80,9 @@ _FINAL_METHODS = {
                                  "(out_of_plane_strain)",
     "output_point_stresses": "el esfuerzo de cada punto en el modelo linealizado sobre una "
                              "base capturada va en linearized_point_stresses",
-    "output_point_strains": "la deformación de cada punto sale de compute_gauss_state (o, si "
-                            "el elemento convierte su estado, de compute_point_output)",
+    "output_point_fields": "el esfuerzo y la deformación de cada punto salen de "
+                           "output_point_stresses y compute_gauss_state (o, si el elemento "
+                           "convierte su estado, de compute_point_output)",
     "point_output": "la salida de un elemento que convierte su estado va en "
                     "compute_point_output; su linealización sobre una base capturada, en "
                     "linearized_point_output",
@@ -145,10 +146,20 @@ def defines_element_forces(elem) -> bool:
     return _implements(elem, "compute_element_forces")
 
 
-# Claves 33 de ``point_output`` en 2D: se definen con la regla de la deformación
-# por punto (``core/point_strains.py``, que no importa este módulo) y se
+# Claves 33 de ``point_output`` en 2D: se definen con la regla de las medidas
+# por punto (``core/point_fields.py``, que no importa este módulo) y se
 # reexportan aquí para las plantillas de los elementos.
-from solidum.core.point_strains import POINT_OUTPUT_OUT_OF_PLANE_KEYS  # noqa: E402,F401
+from solidum.core.point_fields import POINT_OUTPUT_OUT_OF_PLANE_KEYS  # noqa: E402,F401
+from solidum.core.point_fields import (  # noqa: E402
+    PointFields,
+    element_point_strains,
+    element_point_stresses,
+    point_strains_from_output,
+    point_stresses_from_output,
+    require_measures,
+    solid_output_error,
+)
+from solidum.core.point_quantity import solid_point_quantity  # noqa: E402
 
 
 def converts_own_state(elem) -> bool:
@@ -425,6 +436,11 @@ class Element(ABC):
     ``U`` fuera de la base, el del modelo linealizado en ``U``, calculado desde
     ``U`` sin tocar el estado (ADR 0048, paso C); ningún lector de la salida
     lee el registro de esfuerzos directamente (lo vigila una prueba
+    sintáctica). Los sólidos tienen además el acceso único de sus dos medidas
+    en seis componentes, :meth:`output_point_fields` (en las familias,
+    ``Family.output_point_fields``), con las reglas de
+    ``core/point_fields.py`` (serie H3): ningún lector completa σ_zz o ε_zz,
+    ni elige entre Cauchy y PK2, por su cuenta (lo vigila otra prueba
     sintáctica). Un elemento con ``OWN_STATE`` no se linealiza:
     ``__init_subclass__`` guarda su ``compute_element_state`` y su
     ``compute_gauss_state``, que fuera de la base de una etapa son error.
@@ -1066,34 +1082,43 @@ class Element(ABC):
         raise linearized_output_unavailable(self, "el esfuerzo por punto de la salida",
                                             "linearized_point_stresses")
 
-    def output_point_strains(self, U_global: np.ndarray, trial: bool = False):
-        """La deformación de cada punto que describe la salida en ``U_global``
-        (``PointStrains`` de ``core/point_strains.py``: ε o Almansi y
-        Green-Lagrange en seis componentes, y si es la del plano).
+    def output_point_fields(self, U_global: np.ndarray, trial: bool = False, *,
+                            stresses: bool, strains: bool):
+        """El esfuerzo y la deformación de cada punto que describe la salida
+        en ``U_global`` (``PointFields`` de ``core/point_fields.py``: σ o Cauchy
+        y PK2, ε o Almansi y Green-Lagrange, en seis componentes; ``None`` la
+        medida que no se pide). Las banderas no tienen valor por omisión: una
+        lectura de una sola medida no paga la otra.
 
         Método plantilla que ninguna subclase redefine: acceso único de los
         lectores de la salida que leen el estado con que el análisis equilibró
-        el paso (nube de puntos, sondas de la historia) a la deformación de un
-        sólido suelto (``has_point_strain_output``); el de las familias es
-        ``Family.output_point_strains``. En un elemento que convierte su estado,
-        Almansi y Green-Lagrange de :meth:`point_output`. En los demás, ε de
-        :meth:`compute_gauss_state` en ``U`` (con una base instalada, la del
-        modelo linealizado) y, en 2D, ``ε_zz`` del material para el esfuerzo de
-        :meth:`output_point_stresses` con las variables de ``trial``. El VTK por
-        celda, función pura de ``U``, forma la suya con la misma regla desde su
-        reevaluación (``element_point_strains``)."""
-        from solidum.core.point_quantity import has_point_strain_output
-        from solidum.core.point_strains import element_point_strains, point_strains_from_output
-        if not has_point_strain_output(self):
-            raise NotImplementedError(
-                f"{type(self).__name__} no tiene deformación de sólido por punto (sólo los "
-                f"sólidos: magnitud STRAIN de 3 o 6 componentes con compute_gauss_state; "
-                f"has_point_strain_output).")
+        el paso (nube de puntos, sondas de la historia) a las medidas de un
+        sólido suelto (``has_solid_point_output``); el de las familias es
+        ``Family.output_point_fields``. En un elemento que convierte su estado,
+        las de **una** :meth:`point_output`. En los demás, **una** evaluación
+        del esfuerzo de salida (:meth:`output_point_stresses`, con las
+        variables de ``trial``), con la que se forman σ_zz y ε_zz en 2D, y ε
+        de :meth:`compute_gauss_state` en ``U`` (con una base instalada, la
+        del modelo linealizado). El VTK por celda, función pura de ``U``, forma
+        las suyas con las mismas reglas desde su reevaluación
+        (``element_point_stresses``, ``element_point_strains``)."""
+        require_measures(stresses, strains)
+        q = solid_point_quantity(self)
+        if q is None:
+            raise solid_output_error(type(self).__name__)
         if converts_own_state(self):
-            return point_strains_from_output(self.point_output(U_global, trial))
-        eps = self.compute_gauss_state(U_global)["strain"]
-        return element_point_strains(self, eps, self.output_point_stresses(U_global, trial),
-                                     trial)
+            po = self.point_output(U_global, trial)
+            return PointFields(point_stresses_from_output(po) if stresses else None,
+                               point_strains_from_output(po) if strains else None)
+        planar = q.dim == 3
+        sigma = (self.output_point_stresses(U_global, trial) if stresses or planar
+                 else None)
+        s = element_point_stresses(self, sigma, trial) if stresses else None
+        e = None
+        if strains:
+            eps = self.compute_gauss_state(U_global)["strain"]
+            e = element_point_strains(self, eps, sigma, trial)
+        return PointFields(s, e)
 
     def point_output(self, U_global: np.ndarray, trial: bool = False) -> dict:
         """Medidas de salida en cada punto de un elemento que convierte su

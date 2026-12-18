@@ -732,9 +732,10 @@ def test_el_integrador_lineal_desde_el_estado_virgen_no_recalcula_la_salida(tmp_
     no recalculan (mismo coste y mismos bits que antes del paso C-ii). Por
     familias, cuenta toda reevaluación con ``_gauss_points`` salvo las de sus
     llamadores legítimos, que evalúan la cinemática de U o la celda (función
-    pura de U): ``gauss_state`` y ``output_point_strains`` (serie H3). Decide
-    el método conocido más interno de la pila: una reevaluación pedida por
-    ``output_point_stresses`` (también dentro del acceso a la deformación) o
+    pura de U): ``gauss_state`` y ``output_point_fields`` (la ε del acceso de
+    las dos medidas, serie H3). Decide el método conocido más interno de la
+    pila: una reevaluación pedida por ``output_point_stresses`` (también dentro
+    del acceso de las dos medidas) o
     por un camino nuevo cuenta (revisión del arquitecto del diff del acceso a
     la deformación, hallazgo 8)."""
     import sys as _sys
@@ -742,7 +743,7 @@ def test_el_integrador_lineal_desde_el_estado_virgen_no_recalcula_la_salida(tmp_
     from solidum.math.batch.family import Family
     llamadas = []
     real_el, real_fam = Element.linearized_point_stresses, Family._gauss_points
-    legitimos = {"gauss_state", "output_point_strains"}
+    legitimos = {"gauss_state", "output_point_fields"}
     conocidos = legitimos | {"output_point_stresses"}
 
     def familia(self, U, els):

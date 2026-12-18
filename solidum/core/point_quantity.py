@@ -69,23 +69,41 @@ def has_point_stress_output(element) -> bool:
     del ADR 0048, hallazgo 8). Predicado único de los lectores y del barrido
     del acceso ``Element.output_point_stresses`` (ADR 0048, paso C; revisión
     del plan, hallazgo 7)."""
-    kind = point_quantity(element).kind
-    if kind == JUMP:
+    return _has_point_stress_output(element, point_quantity(element))
+
+
+def _has_point_stress_output(element, q: PointQuantity) -> bool:
+    """El cuerpo de :func:`has_point_stress_output` con la magnitud ``q`` ya
+    clasificada."""
+    if q.kind == JUMP:
         return True
-    return kind == STRAIN and bool(getattr(element, "POINT_STRESS_OUTPUT", True))
+    return q.kind == STRAIN and bool(getattr(element, "POINT_STRESS_OUTPUT", True))
 
 
-def has_point_strain_output(element) -> bool:
-    """``element`` (instancia o clase) tiene una deformación de sólido por
-    punto que lee la salida (``Element.output_point_strains``): un elemento
-    con esfuerzo por punto de magnitud ``STRAIN`` que reevalúa sus puntos
-    (``compute_gauss_state``): los sólidos. No las barras ni los cables (su
-    deformación es escalar y no se reevalúa por punto), ni las interfaces
-    (salto), ni los térmicos. Su deformación es un Voigt de 3 (plano) o 6
-    componentes, lo que sabe representar ``PointStrains``. Predicado único del
-    acceso (por elemento y por familia), del VTK por celda y de la nube, y de
-    la historia (revisión del arquitecto del plan del acceso a la deformación,
-    hallazgo 6, y de su diff, hallazgo 6)."""
+def has_solid_point_output(element) -> bool:
+    """``element`` (instancia o clase) tiene el esfuerzo y la deformación de
+    sólido por punto que lee la salida (``Element.output_point_fields``): un
+    elemento con esfuerzo por punto de magnitud ``STRAIN`` que reevalúa sus
+    puntos (``compute_gauss_state``): los sólidos. No las barras ni los cables
+    (su esfuerzo y su deformación son escalares y no se reevalúan por punto),
+    ni las interfaces (salto y tracción), ni los térmicos. Sus medidas son un
+    Voigt de 3 (plano) o 6 componentes, lo que saben representar
+    ``PointStresses`` y ``PointStrains``. Predicado único del acceso (por
+    elemento y por familia), del VTK por celda y de la nube, y de la historia
+    (revisiones del arquitecto del plan del acceso a la deformación, hallazgo
+    6, de su diff, hallazgo 6, y del plan del gemelo del esfuerzo, hallazgo
+    5)."""
+    return solid_point_quantity(element) is not None
+
+
+def solid_point_quantity(element) -> PointQuantity | None:
+    """La magnitud por punto de ``element`` si es un sólido de la salida
+    (:func:`has_solid_point_output`), o ``None``: una sola clasificación para
+    el predicado y para el acceso, que necesita además su número de
+    componentes (el coste por elemento suelto de la historia, revisión del
+    arquitecto del plan del gemelo del esfuerzo, hallazgo 7)."""
     q = point_quantity(element)
-    return (q.kind == STRAIN and q.dim in (3, 6) and has_point_stress_output(element)
-            and callable(getattr(element, "compute_gauss_state", None)))
+    if (q.kind == STRAIN and q.dim in (3, 6) and _has_point_stress_output(element, q)
+            and callable(getattr(element, "compute_gauss_state", None))):
+        return q
+    return None

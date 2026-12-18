@@ -41,7 +41,9 @@ como en cualquier reevaluación.
 
 En 2D la componente ``σ_zz`` la aporta el material (``out_of_plane_stress``,
 por el acceso único ``Element.point_out_of_plane_stress`` o
-``Family.points_out_of_plane_stress``):
+``Family.points_out_of_plane_stress``), con la regla única de las seis
+componentes de ``core/point_fields.py`` (``element_point_stresses``,
+``family_point_stresses``; en un TL, ``point_stresses_from_output``):
 nula en plane stress y ``≠ 0`` en plane strain, donde el Von Mises en plano
 ``√(σ_xx² + σ_yy² − σ_xx·σ_yy + 3τ²)`` sería el invariante equivocado. Las
 componentes ``yz``/``xz`` son cero en 2D. ``Internal_State`` es el promedio
@@ -138,8 +140,8 @@ from solidum.core.dof_names import ROTATIONS as _ROTATIONAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONAL_DOFS
 from solidum.core.domain import Domain
-from solidum.core.point_quantity import FLUX, JUMP, has_point_strain_output, point_quantity
-from solidum.core.point_strains import point_strains_from_output
+from solidum.core.point_fields import point_strains_from_output, point_stresses_from_output
+from solidum.core.point_quantity import FLUX, JUMP, has_solid_point_output, point_quantity
 from solidum.core.section import Section
 from solidum.logging import get_logger
 from solidum.math.batch.postprocess import group_by_output_family
@@ -278,9 +280,9 @@ def cell_type_for(elem) -> str | None:
 
 
 def _is_mechanical_solid(elem) -> bool:
-    # El predicado único de los lectores de la deformación por punto (los
-    # sólidos; revisión del arquitecto del plan del acceso, hallazgo 6).
-    return has_point_strain_output(elem)
+    # El predicado único de los lectores de las medidas de sólido por punto
+    # (revisión del arquitecto del plan del acceso, hallazgo 6).
+    return has_solid_point_output(elem)
 
 
 def has_strain_fields(elements) -> bool:
@@ -353,35 +355,19 @@ def von_mises_rows(s: np.ndarray) -> np.ndarray:
     )
 
 
-def _six_components(avg: np.ndarray, szz: np.ndarray | None) -> np.ndarray:
-    """Completa a ``(n, 6)`` un promedio ``(n, 3)`` (Voigt 2D + σ_zz) o
-    devuelve el ``(n, 6)`` tal cual."""
-    if avg.shape[1] == 6:
-        return avg
-    if avg.shape[1] == 3:
-        out = np.zeros((avg.shape[0], 6))
-        out[:, 0] = avg[:, 0]
-        out[:, 1] = avg[:, 1]
-        out[:, 2] = 0.0 if szz is None else szz
-        out[:, 3] = avg[:, 2]
-        return out
-    raise ValueError(
-        f"VtkExporter: esfuerzos con {avg.shape[1]} componentes; se esperaban "
-        f"3 (Voigt 2D) ó 6 (Voigt 3D)."
-    )
-
-
 # ---------------------------------------------------------------------------
-# Deformaciones por punto (H3, 2026-12-17)
+# Esfuerzo y deformación por punto (serie H3, 2026-12-17)
 # ---------------------------------------------------------------------------
 #
-# La regla con que se forma la deformación de cada punto (seis componentes,
-# ε_zz del material en 2D, Almansi y Green-Lagrange de los TL, plano o no) es
-# la de ``solidum/core/point_strains.py``. La nube de puntos la lee por el
-# acceso único (``output_point_strains``: el estado con que el análisis
-# equilibró el paso); el VTK por celda, función pura de ``(dominio, U)``, la
-# aplica a su propia reevaluación en ``U`` (:func:`_element_cell_fields`,
-# :func:`_family_cell_fields`).
+# Las reglas con que se forman las dos medidas de cada punto de un sólido (seis
+# componentes; σ_zz y ε_zz del material en 2D; Cauchy y PK2, Almansi y
+# Green-Lagrange de los TL; plano o no) son las de
+# ``solidum/core/point_fields.py``. La nube de puntos las lee por el acceso
+# único (``output_point_fields``: el estado con que el análisis equilibró el
+# paso, con una sola evaluación del esfuerzo de salida); el VTK por celda,
+# función pura de ``(dominio, U)``, las aplica a su propia reevaluación en
+# ``U`` con las variables confirmadas (:func:`_element_cell_fields`,
+# :func:`_family_cell_fields`, :func:`element_average_stress`).
 
 def _strain_fields(e6, names=STRAIN_COMPONENT_NAMES) -> dict:
     """Campos por punto de la nube: las seis componentes (la principal se
@@ -394,13 +380,16 @@ def _element_cell_fields(elem, U: np.ndarray):
     """``(σ medio (6,), ε medio (6,), plano)`` de un sólido suelto de
     cinemática lineal en la celda VTK: una sola reevaluación en ``U`` desde el
     estado confirmado (``compute_gauss_state``) para el esfuerzo y la
-    deformación, con la ``ε_zz`` del material para la σ de esa misma
-    evaluación (la celda es función pura de ``U``; revisión del arquitecto del
-    plan del acceso a la deformación, hallazgo 1)."""
-    from solidum.core.point_strains import element_point_strains
+    deformación, con la ``σ_zz`` y la ``ε_zz`` del material para la σ de esa
+    misma evaluación y las variables confirmadas, también en una exportación
+    de prueba (la celda es función pura de ``U``; revisiones del arquitecto
+    del plan del acceso a la deformación, hallazgo 1, y del plan del gemelo
+    del esfuerzo, hallazgo 3)."""
+    from solidum.core.point_fields import element_point_strains, element_point_stresses
     gs = elem.compute_gauss_state(U)
-    ps = element_point_strains(elem, gs["strain"], gs["stress"])
-    return _gauss_average_stress(elem, gs["stress"]), ps.strain.mean(axis=0), ps.planar
+    stresses = element_point_stresses(elem, gs["stress"])
+    strains = element_point_strains(elem, gs["strain"], gs["stress"])
+    return stresses.stress.mean(axis=0), strains.strain.mean(axis=0), strains.planar
 
 
 def _point_average(values: np.ndarray, n_elements: int, n_gp: int) -> np.ndarray:
@@ -412,13 +401,13 @@ def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> n
     """Esfuerzo promedio del elemento, shape ``(6,)`` en el orden de
     :data:`STRESS_COMPONENT_NAMES`. Camino por elemento.
 
-    Evalúa ``compute_gauss_state(U)`` y promedia sobre los puntos de Gauss.
-    En 2D completa ``σ_zz`` con ``point_out_of_plane_stress`` punto a
-    punto (usa el estado committed de cada punto, como la propia
-    reevaluación). Ceros si ``U`` es ``None`` o el elemento no es un sólido
-    mecánico. Un elemento que convierte su propio estado lo lee del estado
-    confirmado o, con ``trial``, del de prueba (el de los análisis lineales,
-    ver :meth:`VtkExporter.export`).
+    Evalúa ``compute_gauss_state(U)`` y promedia sobre los puntos de Gauss,
+    con la regla única de las seis componentes (``element_point_stresses``:
+    en 2D, ``σ_zz`` del material punto a punto con el estado confirmado de
+    cada punto, como la propia reevaluación, también con ``trial``). Ceros si
+    ``U`` es ``None`` o el elemento no es un sólido mecánico. Un elemento que
+    convierte su propio estado lo lee del estado confirmado o, con ``trial``,
+    del de prueba (el de los análisis lineales, ver :meth:`VtkExporter.export`).
     """
     out = np.zeros(6)
     if U is None or not _is_mechanical_solid(elem):
@@ -426,33 +415,9 @@ def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> n
     if converts_own_state(elem):
         # Elemento que convierte su propio estado (cinemática no lineal, ADR
         # 0046 punto 5): Cauchy con σ_zz, desde el estado guardado.
-        return np.asarray(elem.point_output(U, trial=trial)["stress"], dtype=float).mean(axis=0)
-    return _gauss_average_stress(elem, elem.compute_gauss_state(U)["stress"])
-
-
-def _gauss_average_stress(elem, stresses) -> np.ndarray:
-    """La media ``(6,)`` de los esfuerzos ``stresses`` de los puntos de un
-    sólido de cinemática lineal (``compute_gauss_state``), con ``σ_zz`` en 2D:
-    el cuerpo de :func:`element_average_stress`, que comparte con la celda
-    VTK (una sola evaluación para el esfuerzo y la deformación)."""
-    out = np.zeros(6)
-    stresses = np.asarray(stresses, dtype=float)
-    if stresses.ndim != 2 or stresses.shape[0] == 0:
-        return out
-    avg = stresses.mean(axis=0)
-    if avg.size == 6:
-        return avg
-    if avg.size == 3:
-        szz = 0.0
-        for idx, sig in enumerate(stresses):
-            szz += elem.point_out_of_plane_stress(idx, sig)
-        szz /= stresses.shape[0]
-        out[0], out[1], out[2], out[3] = avg[0], avg[1], szz, avg[2]
-        return out
-    raise ValueError(
-        f"VtkExporter: elemento id={elem.id} devuelve esfuerzos con "
-        f"{avg.size} componentes; se esperaban 3 (Voigt 2D) ó 6 (Voigt 3D)."
-    )
+        return point_stresses_from_output(elem.point_output(U, trial=trial)).stress.mean(axis=0)
+    from solidum.core.point_fields import element_point_stresses
+    return element_point_stresses(elem, elem.compute_gauss_state(U)["stress"]).stress.mean(axis=0)
 
 
 def _element_average_flux(elem, U: np.ndarray | None) -> np.ndarray:
@@ -721,8 +686,10 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
     una reevaluación por trozo en ``U`` desde el estado confirmado
     (:meth:`Family.gauss_state`) da el esfuerzo y la deformación, y en 2D su
     ``σ_zz`` y su ``ε_zz``, las del material para los esfuerzos de esa misma
-    evaluación: la celda es función pura de ``U`` (hallazgo 1)."""
-    from solidum.core.point_strains import family_point_strains
+    evaluación con las variables confirmadas, también con ``trial``: la celda
+    es función pura de ``U`` (hallazgo 1). Las seis componentes, con las
+    reglas únicas de ``core/point_fields.py``."""
+    from solidum.core.point_fields import family_point_strains, family_point_stresses
     N = fam.n_elements
     primary = getattr(fam.material, "PRIMARY_STATE_VAR", None)
     out = {"stress": np.zeros((N, 6)), "flux": np.zeros((N, 3)),
@@ -739,8 +706,9 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
         for e0 in range(0, N, step):
             e1 = min(N, e0 + step)
             po = fam.point_output(U, np.arange(e0 * n_gp, e1 * n_gp), trial)
-            out["stress"][e0:e1] = po["stress"].reshape(e1 - e0, n_gp, 6).mean(axis=1)
-            out["pk2"][e0:e1] = po["pk2_stress"].reshape(e1 - e0, n_gp, 6).mean(axis=1)
+            st = point_stresses_from_output(po)
+            out["stress"][e0:e1] = _point_average(st.stress, e1 - e0, n_gp)
+            out["pk2"][e0:e1] = _point_average(st.pk2, e1 - e0, n_gp)
             ps = point_strains_from_output(po)
             out["eps6"][e0:e1] = _point_average(ps.strain, e1 - e0, n_gp)
             out["gl6"][e0:e1] = _point_average(ps.green_lagrange, e1 - e0, n_gp)
@@ -757,11 +725,9 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
             continue
         sig = gs["stress"]                       # (n, n_gp, n_sig)
         rows = np.arange(e0 * n_gp, e1 * n_gp)
-        szz = None
-        if sig.shape[2] == 3:
-            values = fam.points_out_of_plane_stress(sig.reshape(-1, 3), rows)
-            szz = np.asarray(values, dtype=float).reshape(n, n_gp).mean(axis=1)
-        out["stress"][e0:e1] = _six_components(sig.mean(axis=1), szz)
+        # Variables confirmadas (sin trial): la celda es función pura de U.
+        st = family_point_stresses(fam, sig, rows)
+        out["stress"][e0:e1] = _point_average(st.stress, n, n_gp)
         ps = family_point_strains(fam, gs["strain"], sig, rows)
         out["eps6"][e0:e1] = _point_average(ps.strain, n, n_gp)
     return out
@@ -945,8 +911,8 @@ class VtkExporter:
                                          "gl6": fields_f["gl6"][fam_rows]})
         # Salida convertida de los elementos que convierten su estado (una
         # llamada por elemento para Cauchy y PK2, Almansi y Green-Lagrange, y
-        # una sola conversión de sus deformaciones; hallazgo 7 de H3).
-        converted: dict[int, dict] = {}
+        # una sola conversión de cada medida; hallazgo 7 de H3).
+        converted_stresses: dict = {}
         converted_strains: dict = {}
         for p in loose:
             if slot[p] is None:
@@ -955,9 +921,10 @@ class VtkExporter:
             cell_type, idx = slot[p]
             state_by_type[cell_type][idx] = _state_var_avg(elem, trial)
             if U_eval is not None and converts_own_state(elem):
-                converted[p] = elem.point_output(U_eval, trial=trial)
-                converted_strains[p] = ps = point_strains_from_output(converted[p])
-                stress_by_type[cell_type][idx] = np.asarray(converted[p]["stress"]).mean(axis=0)
+                po = elem.point_output(U_eval, trial=trial)
+                converted_stresses[p] = st = point_stresses_from_output(po)
+                converted_strains[p] = ps = point_strains_from_output(po)
+                stress_by_type[cell_type][idx] = st.stress.mean(axis=0)
                 strain_by_type[cell_type][idx] = ps.strain.mean(axis=0)
                 planar_by_type[cell_type][idx] = ps.planar
             elif _is_thermal(elem):
@@ -988,7 +955,7 @@ class VtkExporter:
                     continue
                 cell_type, idx = slot[p]
                 pk2_by_type[cell_type][idx] = (
-                    np.asarray(converted[p]["pk2_stress"]).mean(axis=0) if p in converted
+                    converted_stresses[p].pk2.mean(axis=0) if p in converted_stresses
                     else 0.0)
             # Los miembros de las familias, después (el bucle de arriba sólo
             # conoce los sueltos; revisión del arquitecto del plan del paso 3,
@@ -1311,17 +1278,17 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
     S = (st.S_trial if trial else st.S_committed)[rows]
     converted = None
     if fam.converts_own_state:
+        # La nube TL necesita F (ángulos de la deformada): su point_output, una
+        # vez, y las conversiones de las dos medidas.
         converted = fam.point_output(U, rows, trial)
-        sig = np.asarray(converted["stress"], dtype=float)
+        stresses = point_stresses_from_output(converted)
     else:
-        # Accesos únicos por familias (ADR 0048, paso C; deformación: serie
-        # H3), por trozos dentro del presupuesto de memoria.
-        sig_v = fam.output_point_stresses(U, rows, trial)
-        szz = None
-        if sig_v.shape[1] == 3:
-            szz = np.asarray(fam.points_out_of_plane_stress(sig_v, rows, trial), dtype=float)
-        sig = _six_components(sig_v, szz)
-        strains = fam.output_point_strains(U, rows, trial)
+        # Acceso único de las dos medidas por familias (serie H3), con una
+        # evaluación del esfuerzo de salida, por trozos dentro del presupuesto
+        # de memoria.
+        fields_pf = fam.output_point_fields(U, rows, trial, stresses=True, strains=True)
+        stresses, strains = fields_pf.stress_measures, fields_pf.strain_measures
+    sig = stresses.stress
     ids = np.repeat([e.id for e in members], n_gp)
     point = np.tile(np.arange(1, n_gp + 1), len(members))
     schema = fam.schema
@@ -1336,7 +1303,7 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
     if converted is None:
         fields, planar = _strain_fields(strains.strain), strains.planar
     else:
-        fields, planar = _converted_fields(converted, values, members[0].materials())
+        fields, planar = _converted_fields(converted, stresses, values, members[0].materials())
     return X, disp, sig, ids, point, values, fields, planar
 
 
@@ -1344,21 +1311,23 @@ def _converted_points(elem, blk, U: np.ndarray, trial: bool):
     """Bloque de un elemento que convierte su estado (ADR 0046 punto 5): Cauchy
     en lugar del esfuerzo guardado, y los campos de :func:`_converted_fields`."""
     out = elem.point_output(U, trial=trial)
-    return (blk[0], blk[1], np.asarray(out["stress"], dtype=float), *blk[3:6],
-            *_converted_fields(out, blk[5], elem.materials()))
+    stresses = point_stresses_from_output(out)
+    return (blk[0], blk[1], stresses.stress, *blk[3:6],
+            *_converted_fields(out, stresses, blk[5], elem.materials()))
 
 
-def _converted_fields(out: dict, values: dict, materials) -> tuple[dict, bool]:
+def _converted_fields(out: dict, stresses, values: dict, materials) -> tuple[dict, bool]:
     """``(campos, plano)`` de la nube de puntos de un elemento (o de los
     miembros de una familia) que convierte su estado, desde su ``point_output``
-    ``out``: Almansi (``Epsilon_*``, ``Gamma_*`` y su principal), PK2 (``S_*``,
+    ``out`` y su esfuerzo ya convertido ``stresses`` (``PointStresses``):
+    Almansi (``Epsilon_*``, ``Gamma_*`` y su principal), PK2 (``S_*``,
     ``Von_Mises_S``), Green-Lagrange (``E_*`` y su principal) y el ángulo de
     cada ``STATE_ANGLES`` de sus materiales en la configuración deformada
     (``<ángulo>_current``; decisión del usuario del 2026-11-30, Q11)."""
     from solidum.math.finite_strain import current_angle
     strains = point_strains_from_output(out)
     fields = _strain_fields(strains.strain)
-    pk2 = np.asarray(out["pk2_stress"], dtype=float)
+    pk2 = stresses.pk2
     fields.update({comp: pk2[:, k] for k, comp in enumerate(PK2_COMPONENT_NAMES)})
     fields["Von_Mises_S"] = von_mises_rows(pk2)
     fields.update(_strain_fields(strains.green_lagrange, GREEN_LAGRANGE_COMPONENT_NAMES))
@@ -1396,17 +1365,16 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
                         for nd in elem.nodes])
     disp = Nf @ u_nodes
     sig = np.zeros((n_gp, 6))
-    # El esfuerzo de quien convierte su estado lo pone _converted_points
-    # (revisión del plan del paso C, hallazgo 5); el de los demás, por el
-    # acceso único: fuera de una base capturada, el del modelo linealizado en
-    # U (ADR 0048, paso C).
-    stresses = [] if converts_own_state(elem) else elem.output_point_stresses(U, trial)
-    for g, s in enumerate(stresses):
-        if s.size == 3:
-            szz = elem.point_out_of_plane_stress(g, s, trial)
-            sig[g] = _six_components(s.reshape(1, 3), np.array([szz]))[0]
-        elif s.size == 6:
-            sig[g] = s
+    fields, planar = {}, False
+    if not converts_own_state(elem):
+        # Las medidas de quien convierte su estado las pone _converted_points
+        # (revisión del plan del paso C, hallazgo 5); las de los demás, por el
+        # acceso único de las dos medidas (serie H3), con una evaluación del
+        # esfuerzo de salida: fuera de una base capturada, la del modelo
+        # linealizado en U (ADR 0048, paso C).
+        fields_pf = elem.output_point_fields(U, trial, stresses=True, strains=True)
+        sig = fields_pf.stress_measures.stress
+        fields, planar = _strain_fields(fields_pf.strain_measures.strain), fields_pf.strain_measures.planar
     values = {}
     for name in names:
         col = np.full(n_gp, np.nan)
@@ -1415,12 +1383,6 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
             if isinstance(sv, dict) and name in sv and _is_number(sv[name]):
                 col[g] = float(sv[name])
         values[name] = col
-    fields, planar = {}, False
-    if len(stresses):
-        # Acceso único (serie H3): ε de U y, en 2D, su ε_zz del material para
-        # los esfuerzos de esta salida, como la σ_zz.
-        strains = elem.output_point_strains(U, trial)
-        fields, planar = _strain_fields(strains.strain), strains.planar
     return (X, disp, sig, np.full(n_gp, elem.id), np.arange(1, n_gp + 1), values, fields,
             planar)
 

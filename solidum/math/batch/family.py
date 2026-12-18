@@ -1159,40 +1159,55 @@ class Family:
         numbers = self.n_dof + self.X.shape[1] * self.X.shape[2] + self.n_gp * per_point
         return self.chunk_for(8 * numbers)
 
-    def output_point_strains(self, U: np.ndarray, rows=None, trial: bool = False):
-        """La deformación de salida (``PointStrains``) de los puntos ``rows`` de
-        la familia (índices de fila de sus arreglos de estado; ``None``: todos,
-        en orden) en ``U``: el gemelo por familias de
-        ``Element.output_point_strains``, acceso único de la nube de puntos y de
-        la historia. En una familia con objeto de salida (TL), la conversión de
-        su ``point_output``; en las de pequeñas deformaciones, ε de
-        :meth:`_gauss_points` por trozos de :attr:`output_chunk` elementos, sólo
-        los de las filas pedidas, y en 2D ``ε_zz`` del material para el esfuerzo
-        de :meth:`output_point_stresses` con las variables de ``trial``."""
-        from solidum.core.point_strains import (
+    def output_point_fields(self, U: np.ndarray, rows=None, trial: bool = False, *,
+                            stresses: bool, strains: bool):
+        """El esfuerzo y la deformación de salida (``PointFields``) de los
+        puntos ``rows`` de la familia (índices de fila de sus arreglos de
+        estado; ``None``: todos, en orden) en ``U``: el gemelo por familias de
+        ``Element.output_point_fields``, acceso único de la nube de puntos y de
+        la historia (``None`` la medida que no se pide). En una familia con
+        objeto de salida (TL), las conversiones de **una** ``point_output``; en
+        las de pequeñas deformaciones, **una** evaluación del esfuerzo de
+        :meth:`output_point_stresses` con las variables de ``trial`` (con la que
+        se forman σ_zz y ε_zz en 2D) y ε de :meth:`_gauss_points` por trozos de
+        :attr:`output_chunk` elementos, sólo los de las filas pedidas."""
+        from solidum.core.point_fields import (
+            PointFields,
             empty_point_strains,
             family_point_strains,
+            family_point_stresses,
             point_strains_from_output,
+            point_stresses_from_output,
+            require_measures,
+            solid_output_error,
         )
-        from solidum.core.point_quantity import has_point_strain_output
-        self._require_array_output("La deformación de salida")
-        if not has_point_strain_output(self.element_class):
-            raise NotImplementedError(
-                f"{self.element_class.__name__} no tiene deformación de sólido por punto "
-                f"(has_point_strain_output).")
+        from solidum.core.point_quantity import has_solid_point_output
+        require_measures(stresses, strains)
+        self._require_array_output("Las medidas de salida por punto")
+        if not has_solid_point_output(self.element_class):
+            raise solid_output_error(self.element_class.__name__)
         if self._output is not None:
-            return point_strains_from_output(self._output.point_output(U, rows, trial))
+            po = self._output.point_output(U, rows, trial)
+            return PointFields(point_stresses_from_output(po) if stresses else None,
+                               point_strains_from_output(po) if strains else None)
         n_gp = self.n_gp
         rows = (np.arange(self.n_elements * n_gp) if rows is None
                 else np.asarray(rows, dtype=np.int64).reshape(-1))
+        planar = self.n_sigma == 3
         if rows.size == 0:
-            return empty_point_strains(self.n_sigma == 3)
-        eps = np.empty((rows.size, self.n_sigma))
-        self.scatter_chunks(rows, np.unique(rows // n_gp),
-                            lambda chunk: {"strain": self._gauss_points(U, chunk)[0]},
-                            {"strain": eps})
-        sigma = self.output_point_stresses(U, rows, trial) if self.n_sigma == 3 else None
-        return family_point_strains(self, eps, sigma, rows, trial)
+            sigma = np.zeros((0, self.n_sigma))
+            return PointFields(family_point_stresses(self, sigma, rows) if stresses else None,
+                               empty_point_strains(planar) if strains else None)
+        sigma = self.output_point_stresses(U, rows, trial) if stresses or planar else None
+        s = family_point_stresses(self, sigma, rows, trial) if stresses else None
+        e = None
+        if strains:
+            eps = np.empty((rows.size, self.n_sigma))
+            self.scatter_chunks(rows, np.unique(rows // n_gp),
+                                lambda chunk: {"strain": self._gauss_points(U, chunk)[0]},
+                                {"strain": eps})
+            e = family_point_strains(self, eps, sigma, rows, trial)
+        return PointFields(s, e)
 
     @property
     def member_index(self) -> dict:

@@ -68,6 +68,7 @@ def _run(tmp_path, text):
                    f"reduce: max}}}}\n" for n, v, c in COLUMNS)
     path = tmp_path / "m.yaml"
     path.write_text(text + "output:\n  file_name: m\n  results: {integration_points: true}\n"
+                    f"  text_export: {{export: true, elements: [{E_ID}]}}\n"
                     "  history:\n    columns:\n" + cols, encoding="utf-8")
     model = solidum.load_yaml(path)
     result = model.solve(write_output=True)
@@ -131,6 +132,17 @@ def test_todas_las_rutas_dan_el_mismo_esfuerzo_con_un_tl_girado(tmp_path, text, 
                 "exx": out["strain"][:, 0].max(), "Exx": out["green_lagrange_strain"][:, 0].max()}
     for name, value in expected.items():
         assert row[name] == pytest.approx(value, rel=1e-8, abs=1e-9 * abs(value) + 1e-30), name
+    # Salida de texto: Von Mises del Cauchy medio del elemento (no del PK2;
+    # revisión del arquitecto del diff del gemelo del esfuerzo, hallazgo 3),
+    # con las 5 cifras que escribe.
+    texto = (tmp_path / "m_text_export.txt").read_text(encoding="utf-8").splitlines()
+    cabecera = next(ln.split() for ln in texto if ln.split()[:2] == ["Elmt", "Von_Mises"])
+    filas = [ln.split() for ln in texto
+             if ln.split()[:1] == [str(E_ID)] and len(ln.split()) == len(cabecera)]
+    vm_texto = float(filas[-1][cabecera.index("Von_Mises")])
+    vm_cauchy = von_mises_rows(sig.mean(axis=0))[0]
+    assert vm_texto == pytest.approx(vm_cauchy, rel=1e-4)
+    assert abs(von_mises_rows(pk2.mean(axis=0))[0] - vm_cauchy) > 1e-3 * vm_cauchy
     # Cauchy y PK2 difieren con el giro (si no, la prueba no distinguiría las rutas).
     assert np.max(np.abs(sig - pk2)) > 0.1 * scale
 
