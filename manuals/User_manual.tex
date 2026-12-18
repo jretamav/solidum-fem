@@ -3594,7 +3594,7 @@ Mediante \texttt{meshio}, Solidum FEM exporta los resultados en archivos \texttt
 \begin{itemize}
   \item \texttt{Displacements}: campo vectorial $(u_x, u_y, u_z)$ por nodo.
   \item \texttt{Rotations}: giros $(r_x, r_y, r_z)$, sólo si algún nodo tiene grados de libertad de giro (marcos).
-  \item \texttt{External\_Forces}: distribución nodal del vector de cargas aplicado en el paso actual.
+  \item \texttt{External\_Forces}: distribución nodal del vector de cargas aplicado en el paso actual. En un análisis en el tiempo, la carga de ese instante: la que se mantiene de la etapa anterior más la de la etapa, en escalón.
   \item \texttt{Supports} (y \texttt{Supports\_Rot} con giros): indicador de DOFs restringidos, 1.0 en cada componente con Dirichlet.
   \item \texttt{Temperature}: temperatura nodal, sólo si algún nodo tiene el DOF \texttt{T}.
   \item \texttt{Nodal\_Mass}, \texttt{Nodal\_Inertia}: masas de nudo $(m_x, m_y, m_z)$ e inercias rotacionales $(J_x, J_y, J_z)$ declaradas (\texttt{nodal\_masses}, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0024-masas-de-nudo-y-modal-con-dof-sin-masa.md}{ADR 0024}), sólo si el modelo tiene alguna; \texttt{Nodal\_Inertia}, si tiene giros. Sirven para revisar la entrada de masas en ParaView.
@@ -4338,8 +4338,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 18 de diciembre de 2026, 09:53\\[0.5em]
-Commit Git: \texttt{96b10e5}\\[1em]
+Compilado el 18 de diciembre de 2026, 12:49\\[0.5em]
+Commit Git: \texttt{0efdc34}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
