@@ -44,7 +44,7 @@ from solidum.constants import JACOBIAN_RTOL
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
-from solidum.math.distributed_loads import body_load, face_load
+from solidum.math.distributed_loads import body_load, face_load, face_rule
 from solidum.math.integration import resolve_quadrature
 from solidum.math.mass_lumping import lump_hrz
 from solidum.registry import QuadratureRegistry
@@ -850,11 +850,9 @@ class _SolidLoads3D:
             raise ValueError(f"face={face} fuera de rango para {type(self).__name__} "
                              f"(0..{len(self.FACE_NODES) - 1}).")
         local = self.FACE_NODES[face]
-        pts, wts = QuadratureRegistry.get(self._FACE_QUADRATURE)
-        N = np.array([np.asarray(self._FACE_N_FN(s, r), dtype=np.float64) for s, r in pts])
-        dN = np.array([np.asarray(self._FACE_DN_FN(s, r), dtype=np.float64) for s, r in pts])
+        N, dN, w = face_rule(self._FACE_N_FN, self._FACE_DN_FN, self._FACE_QUADRATURE)
         X = self.get_coordinate_matrix(ndim=3)[list(local)]
-        f_face = face_load(N, dN, np.asarray(wts, dtype=np.float64), X, t)
+        f_face = face_load(N, dN, w, X, t)
         f = np.zeros(3 * len(self.nodes))
         for k, i in enumerate(local):
             f[3 * i:3 * i + 3] = f_face[3 * k:3 * k + 3]

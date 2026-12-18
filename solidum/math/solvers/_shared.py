@@ -225,13 +225,16 @@ class TransientTerminationMixin:
         total = self.constant_load if raw is None else self.constant_load + raw
         return total, np.asarray(total, dtype=float).reshape(ndof)
 
-    def load_at(self, t: float) -> np.ndarray:
-        """Carga global ``(ndof,)`` que el análisis aplica en el instante
-        ``t`` (absoluto): la constante del análisis que continúa (ADR 0029)
-        más ``F_func(t)``, la misma cuenta que sus pasos. La lee la salida del
-        YAML (``External_Forces``), cuyo callback de paso recibe ``t`` y no un
-        factor de carga."""
-        return self._external_load(float(t), self.assembler.domain.total_dofs)[1]
+    def load_at(self, t: float):
+        """La carga que el análisis aplica en el instante ``t`` (absoluto),
+        como definición (una carga, :func:`~solidum.core.load_vector.is_load`,
+        con sus cargas equivalentes): la constante del análisis que continúa
+        (ADR 0029) más ``F_func(t)``, la misma cuenta que sus pasos. La lee la
+        salida del YAML (``External_Forces``), cuyo callback de paso recibe
+        ``t`` y no un factor de carga; con presión seguidora (ADR 0047, paso
+        3) la evaluará según el modo del análisis."""
+        raw, F = self._external_load(float(t), self.assembler.domain.total_dofs)
+        return as_load_vector(F if raw is None else raw)
 
     def _number_of_steps(self, dt: float) -> int:
         """Pasos de ``t_start`` a ``t_end`` (instante final absoluto)."""

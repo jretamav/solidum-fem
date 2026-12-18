@@ -27,6 +27,8 @@ exactos sólo con el nodo medio centrado sobre un borde recto (deuda #13).
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 # Gauss-Legendre de 3 puntos en [-1, 1]: exacta hasta grado 5, de sobra para
@@ -47,6 +49,36 @@ def _lagrange_1d(n_nodes: int, s: np.ndarray):
     else:
         raise ValueError(f"Borde de {n_nodes} nodos no admitido (2 ó 3).")
     return N, dN
+
+
+@lru_cache(maxsize=None)
+def face_rule(n_fn, dn_fn, quadrature: str):
+    """``(N, dN, w)`` de una cara 3D en la regla ``quadrature``: funciones de
+    forma de la cara ``(n_g, k)``, sus derivadas ``(n_g, 2, k)`` respecto de
+    sus parámetros ``(s, r)`` y pesos ``(n_g,)``. Único sitio que lee la regla
+    de una cara (revisión del diff del paso 1 del ADR 0047, hallazgo H7): la
+    comparten la tracción muerta de los sólidos 3D, el flujo de los térmicos
+    3D y la presión seguidora. En caché por (funciones, regla); de sólo
+    lectura."""
+    import solidum.math.integration  # noqa: F401  (registra las reglas)
+    from solidum.registry import QuadratureRegistry
+    pts, wts = QuadratureRegistry.get(quadrature)
+    N = np.ascontiguousarray([np.asarray(n_fn(s, r), dtype=np.float64) for s, r in pts])
+    dN = np.ascontiguousarray([np.asarray(dn_fn(s, r), dtype=np.float64) for s, r in pts])
+    w = np.array(wts, dtype=np.float64)
+    for a in (N, dN, w):
+        a.setflags(write=False)
+    return N, dN, w
+
+
+def edge_rule(n_nodes: int):
+    """``(N, dN, w)`` de un borde de ``n_nodes`` nodos (2 ó 3) en la regla de
+    Gauss de 3 puntos de las cargas de borde: funciones de forma y derivadas
+    ``(n_g, n_nodes)`` respecto del parámetro ``s ∈ [-1, 1]`` y pesos
+    ``(n_g,)``. La comparten la carga muerta (:func:`edge_load`) y la presión
+    seguidora (ADR 0047)."""
+    N, dN = _lagrange_1d(n_nodes, _EDGE_POINTS)
+    return N, dN, _EDGE_WEIGHTS.copy()
 
 
 def field_values(value, points, n_components: int, name: str, *extra) -> np.ndarray:
@@ -102,14 +134,14 @@ def edge_load(X: np.ndarray, t, n_components: int = 2) -> np.ndarray:
     constante o un campo ``t(x, n)``. Devuelve ``(k·n_components,)``.
     """
     X = np.asarray(X, dtype=np.float64)[:, :2]
-    N, dN = _lagrange_1d(len(X), _EDGE_POINTS)
+    N, dN, w = edge_rule(len(X))
     g = dN @ X
     ds = np.hypot(g[:, 0], g[:, 1])
     if np.any(ds <= 0.0):
         raise ValueError("Borde degenerado: nodos coincidentes.")
     normal = np.column_stack([g[:, 1], -g[:, 0]]) / ds[:, None]
     values = field_values(t, N @ X, n_components, "de borde", normal)
-    return ((N * (ds * _EDGE_WEIGHTS)[:, None]).T @ values).reshape(-1)
+    return ((N * (ds * w)[:, None]).T @ values).reshape(-1)
 
 
 def face_load(N: np.ndarray, dN: np.ndarray, w: np.ndarray, X: np.ndarray, t,

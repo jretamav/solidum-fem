@@ -18,8 +18,8 @@ from solidum.elements.solid_3d._shared import (
     _shape_functions_hex8,
 )
 from solidum.elements.thermal._shared import _ThermalSolid
-from solidum.math.distributed_loads import face_load
-from solidum.registry import ElementRegistry, QuadratureRegistry
+from solidum.math.distributed_loads import face_load, face_rule
+from solidum.registry import ElementRegistry
 
 
 @ElementRegistry.register
@@ -143,11 +143,8 @@ class Hex8Thermal(_ThermalSolid):
             )
 
         local = list(self.FACE_NODES[face])
-        pts, wts = QuadratureRegistry.get(self._FACE_QUADRATURE)
-        N = np.array([self._FACE_N_FN(s, r) for s, r in pts], dtype=np.float64)
-        dN = np.array([self._FACE_DN_FN(s, r) for s, r in pts], dtype=np.float64)
+        N, dN, w = face_rule(self._FACE_N_FN, self._FACE_DN_FN, self._FACE_QUADRATURE)
         X = self.get_coordinate_matrix(ndim=3)[local]
         f = np.zeros(self.N_NODES)
-        f[local] = -face_load(N, dN, np.asarray(wts, dtype=np.float64), X, q_bar,
-                              n_components=1)
+        f[local] = -face_load(N, dN, w, X, q_bar, n_components=1)
         return f

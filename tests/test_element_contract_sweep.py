@@ -525,6 +525,25 @@ class TestContratoDeclarativo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     f"{nombre} recibió un material unilateral sin declarar "
                     f"ACCEPTS_UNILATERAL")
 
+    def test_admiten_la_presion_seguidora_los_de_cinematica_no_lineal_con_cargas_de_cara(self):
+        """ADR 0047, punto 2 (B5): admite la presión seguidora todo elemento
+        ``GEOMETRICALLY_NONLINEAR`` con cargas de borde o de cara, y ninguno de
+        cinemática lineal (en ella la presión es siempre muerta, Reglas §5).
+        Lo decide la función única ``supports_follower_pressure``."""
+        from solidum.math.follower_pressure import supports_follower_pressure
+        for nombre in self.nombres_barrido():
+            with self.subTest(elemento=nombre):
+                clase = ElementRegistry.get(nombre)
+                cargas_de_cara = (callable(getattr(clase, "compute_edge_traction", None))
+                                  or callable(getattr(clase, "compute_face_traction", None)))
+                if not getattr(clase, "GEOMETRICALLY_NONLINEAR", False):
+                    self.assertFalse(supports_follower_pressure(clase),
+                                     f"{nombre}: cinemática lineal con presión seguidora")
+                elif cargas_de_cara:
+                    self.assertTrue(supports_follower_pressure(clase),
+                                    f"{nombre}: cinemática no lineal con cargas de cara y sin "
+                                    f"presión seguidora")
+
 
 class TestRigidezElemental(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
     """Propiedades que toda `K` elemental debe cumplir."""

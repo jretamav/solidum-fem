@@ -298,6 +298,14 @@ def _is_scalar(x) -> bool:
     return not isinstance(x, LoadVector) and np.ndim(x) == 0
 
 
+def _overrides_ufuncs(x) -> bool:
+    """``x`` no es un arreglo y define su propio ``__array_ufunc__`` (NEP 13)."""
+    if isinstance(x, np.ndarray):
+        return False
+    hook = getattr(type(x), "__array_ufunc__", None)
+    return hook is not None and hook is not np.ndarray.__array_ufunc__
+
+
 _DROP = object()   # el resultado deja de ser una carga: np.ndarray simple
 
 
@@ -327,6 +335,11 @@ class LoadVector(np.ndarray):
         return np.ndarray.__getitem__(self.view(np.ndarray), key)
 
     def __array_ufunc__(self, ufunc, method, *inputs, out=None, **kwargs):
+        if any(_overrides_ufuncs(x) for x in inputs):
+            # Otro tipo con su propia álgebra (la carga con parte seguidora,
+            # ADR 0047): que decida él. Sin esto, LoadVector + FollowerLoad
+            # perdería las cargas equivalentes de este vector.
+            return NotImplemented
         plain = [x.view(np.ndarray) if isinstance(x, LoadVector) else x for x in inputs]
         if out is not None:
             kwargs["out"] = tuple(o.view(np.ndarray) if isinstance(o, LoadVector) else o
@@ -382,18 +395,48 @@ class LoadVector(np.ndarray):
         self.equivalent_loads = equivalent_loads
 
 
+def _follower_load_type():
+    from solidum.core.follower_load import FollowerLoad
+    return FollowerLoad
+
+
+def is_load(F) -> bool:
+    """¿Es ``F`` una carga del modelo, con su información además del vector?
+    Un :class:`LoadVector` o una carga con parte seguidora (``FollowerLoad``,
+    ADR 0047). Predicado único: no ``isinstance(F, LoadVector)``."""
+    return isinstance(F, (LoadVector, _follower_load_type()))
+
+
+def has_load(F) -> bool:
+    """¿Hay carga? Parte fija no nula o, en una carga con parte seguidora,
+    alguna presión no nula (ADR 0047). Predicado único: no
+    ``np.any(np.asarray(F))``, que con presión seguidora lanza."""
+    if F is None:
+        return False
+    if isinstance(F, _follower_load_type()):
+        return bool(np.any(F.fixed.view(np.ndarray))) or not F.follower.is_zero()
+    return bool(np.any(np.asarray(F)))
+
+
 def equivalent_loads_of(F) -> EquivalentLoads | None:
-    """Cargas equivalentes de ``F`` si es un :class:`LoadVector`; ``None`` si no."""
-    return F.equivalent_loads if isinstance(F, LoadVector) else None
+    """Cargas equivalentes de ``F`` si es un :class:`LoadVector` (o las de la
+    parte fija de una carga con parte seguidora, ADR 0047); ``None`` si no."""
+    if isinstance(F, LoadVector):
+        return F.equivalent_loads
+    if isinstance(F, _follower_load_type()):
+        return F.fixed.equivalent_loads
+    return None
 
 
 def as_load_vector(F, equivalent_loads: dict | EquivalentLoads | None = None,
-                   samples: dict | None = None) -> LoadVector:
-    """``F`` como :class:`LoadVector`. Si ya lo es, tal cual; si no, con las
-    cargas equivalentes dadas (``{elem_id: vector}`` o :class:`EquivalentLoads`)
-    y, con el diccionario, las muestras de la carga a lo largo de los elementos
-    de línea (``{elem_id: (n, d)}``, como ``SolveResult.line_load_samples``)."""
-    if isinstance(F, LoadVector):
+                   samples: dict | None = None) -> "LoadVector | FollowerLoad":
+    """``F`` como :class:`LoadVector`. Si ya es una carga (:func:`is_load`:
+    también la que tiene parte seguidora, que conserva), tal cual; si no, con
+    las cargas equivalentes dadas (``{elem_id: vector}`` o
+    :class:`EquivalentLoads`) y, con el diccionario, las muestras de la carga a
+    lo largo de los elementos de línea (``{elem_id: (n, d)}``, como
+    ``SolveResult.line_load_samples``)."""
+    if is_load(F):
         return F
     if isinstance(equivalent_loads, dict):
         equivalent_loads = EquivalentLoads.from_dict(equivalent_loads, samples)

@@ -59,6 +59,50 @@ class TotalLagrangianSolid:
     material: ``S`` en ``stresses``. La conversión a Cauchy es de la salida.
     """
 
+    # --- presión seguidora (ADR 0047, punto 2; spec Quad4TL §12) -------------------
+
+    def follower_surface_data(self, kind: str, index: int):
+        """Datos del borde (``kind = "edge"``, 2D) o la cara (``"face"``, 3D)
+        ``index`` para la presión seguidora (:class:`~solidum.math.
+        follower_pressure.FollowerSurface`): nodos locales, ``N``, ``∂N``,
+        pesos y espesor, construidos con lo que el padre declara para sus
+        cargas muertas (``EDGE_NODES`` y la interpolación de Lagrange del
+        borde; ``FACE_NODES``, ``_FACE_N_FN``, ``_FACE_DN_FN``,
+        ``_FACE_QUADRATURE``). Un sólido TL nuevo la tiene sin escribir nada."""
+        from solidum.math.follower_pressure import edge_surface, face_surface
+        cls = type(self)
+        dim = len(cls.DOF_NAMES)
+        if kind not in ("edge", "face"):
+            raise ValueError(f"{cls.__name__}: kind={kind!r}; se esperaba 'edge' o 'face'.")
+        declared = getattr(cls, "EDGE_NODES" if kind == "edge" else "FACE_NODES", None)
+        if (kind == "edge") != (dim == 2) or not declared:
+            what = "bordes (sólidos 2D)" if kind == "edge" else "caras (sólidos 3D)"
+            raise ValueError(f"{cls.__name__}: la presión seguidora sobre {what} no aplica a "
+                             f"este elemento.")
+        if not 0 <= index < len(declared):
+            raise ValueError(f"{cls.__name__}(id={self.id}): {kind}={index} fuera de rango "
+                             f"(0..{len(declared) - 1}).")
+        local = declared[index]
+        if kind == "edge":
+            return edge_surface(local, float(self.thickness))
+        return face_surface(local, cls._FACE_N_FN, cls._FACE_DN_FN, cls._FACE_QUADRATURE)
+
+    def compute_edge_follower_pressure(self, edge: int, p, u_e: np.ndarray):
+        """``(f, K_L)`` de una presión seguidora ``p`` sobre el borde ``edge``
+        (2D) en el estado ``u_e`` (desplazamientos totales del elemento), en
+        sus grados de libertad locales: ``f_a = −t₀∫p N_a Q x_,ξ dξ`` y
+        ``K_L = −∂f/∂u`` (spec §12). ``p``: constante o campo ``p(X)`` de la
+        posición de referencia; ``p > 0`` empuja hacia el sólido."""
+        from solidum.math.follower_pressure import element_follower_pressure
+        return element_follower_pressure(self, self.follower_surface_data("edge", edge), p, u_e)
+
+    def compute_face_follower_pressure(self, face: int, p, u_e: np.ndarray):
+        """``(f, K_L)`` de una presión seguidora ``p`` sobre la cara ``face``
+        (3D) en el estado ``u_e``, en los grados de libertad locales:
+        ``f_a = −∫p N_a (x_,s × x_,r) ds dr`` y ``K_L = −∂f/∂u`` (spec §12)."""
+        from solidum.math.follower_pressure import element_follower_pressure
+        return element_follower_pressure(self, self.follower_surface_data("face", face), p, u_e)
+
     def _tl_setup(self):
         """``(d, coords, puntos, pesos, escala)`` del elemento: dimensión
         espacial, coordenadas de referencia contiguas, cuadratura y factor del
