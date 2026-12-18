@@ -39,6 +39,7 @@ from solidum.constants import (
     NEWTON_DEFAULT_MIN_DELTA_LAMBDA,
     NEWTON_LOAD_FACTOR_EPSILON,
 )
+from solidum.core.load_vector import is_follower_load
 from solidum.math.convergence import ConvergenceCriterion, roundoff_scale
 from solidum.math.solvers._shared import _log, domain_is_symmetric
 from solidum.math.solvers.corrector import (
@@ -59,46 +60,79 @@ from solidum.registry import SolverRegistry
 class _IncrementalProblem:
     """Paso de carga del Newton incremental, en el protocolo ``NewtonProblem``.
 
-    El iterado ``x`` es el vector global ``U``; el estado es ``(K, F_int)``.
+    El iterado ``x`` es el vector global ``U``; el estado es el de
+    ``Assembler.assemble_loaded_system``, ``(K, F_int, forces)``. Las cargas
+    son los términos ``(F_c, 1)`` (en una etapa) y ``(F, λ)``; con presión
+    seguidora se evalúan en cada iterado y su rigidez entra en ``K`` (ADR
+    0047, punto 4).
     """
 
     #: λ es dato del paso, no incógnita (monitor de estabilidad, ADR 0045).
     PATH_FOLLOWING = False
 
-    def __init__(self, assembler, F_ext_step: np.ndarray, F_ext_global: np.ndarray,
-                 load_factor: float, free_dofs: np.ndarray, *,
-                 g_start: np.ndarray | None = None):
+    def __init__(self, assembler, F_ext_global, load_factor: float, free_dofs: np.ndarray,
+                 *, F_const=None, F_calibration=None, g_start: np.ndarray | None = None):
         self.assembler = assembler
-        # ``F_ext_step`` es la carga total del paso, constante incluida
-        # (``F_c + λ·F``); ``F_ext_global`` la escala de calibración.
-        self.F_ext_step = F_ext_step
+        # ``F_ext_global`` crece con λ; ``F_const`` (etapa, ADR 0026) actúa
+        # completa; ``F_calibration`` es la escala del criterio (la carga de la
+        # corrida completa, evaluada en el estado en que empieza).
         self.F_ext_global = F_ext_global
+        self.F_const = F_const
+        self.F_calibration = F_ext_global if F_calibration is None else F_calibration
         self.load_factor = float(load_factor)
         self.free_dofs = free_dofs
         # Valores impuestos al empezar la etapa (ADR 0026); ``None`` = cero.
         self.g_start = g_start
+        # Carga total del paso si no depende del estado, con la misma
+        # operación de siempre (bit a bit; revisión del plan del paso 2, P4).
+        self._follows = is_follower_load(F_ext_global) or is_follower_load(F_const)
+        if self._follows:
+            self.F_ext_step = None
+        elif F_const is None:
+            self.F_ext_step = F_ext_global * self.load_factor
+        else:
+            self.F_ext_step = F_const + F_ext_global * self.load_factor
         # Operador ``u = T·u_libre + g`` (ADR 0004): el equilibrio reducido es
         # ``TᵀR = 0``. Con una restricción multipunto la fuerza del esclavo
         # pasa a sus maestros y ``R[libres]`` no se anula en la solución.
         self._T = assembler.constraint_set.build(assembler.domain.total_dofs)[0]
 
+    def load_terms(self, x=None):
+        if self.F_const is None:
+            return ((self.F_ext_global, self.load_factor),)
+        return ((self.F_const, 1.0), (self.F_ext_global, self.load_factor))
+
     def assemble(self, U):
-        return self.assembler.assemble_non_linear_system(U)
+        return self.assembler.assemble_loaded_system(U, self.load_terms(U))
+
+    def _external(self, state):
+        """Carga del paso en el iterado del estado: ``F_c + λ·F`` (la misma
+        operación que la carga fija)."""
+        if self.F_ext_step is not None:
+            return self.F_ext_step
+        forces = state[2]
+        if self.F_const is None:
+            return np.asarray(forces[0]) * self.load_factor
+        return np.asarray(forces[0]) + np.asarray(forces[1]) * self.load_factor
 
     def residual(self, U, state):
-        return self.F_ext_step - state[1]
+        return self._external(state) - state[1]
 
     def residual_norm(self, R):
         return float(np.linalg.norm(self._T.T @ R))
 
     def calibration_scales(self, U, state):
         # La escala de fuerza es la carga total de la corrida, no la del
-        # paso: así las tolerancias no dependen del número de pasos.
-        return default_calibration_scales(self.F_ext_global, state[1], state[0],
-                                          self.assembler)
+        # paso: así las tolerancias no dependen del número de pasos. Con
+        # presión seguidora, evaluada en el iterado de la primera evaluación,
+        # el estado en que empieza el análisis (ADR 0047, punto 4).
+        from solidum.math.follower_pressure import evaluate_load
+        F = evaluate_load(self.F_calibration, U, self.assembler.domain)
+        return default_calibration_scales(F, state[1], state[0], self.assembler)
 
     def reference_force(self, U, state):
-        return max(float(np.linalg.norm(self.F_ext_step)), float(np.linalg.norm(state[1])))
+        return max(float(np.linalg.norm(self._external(state))),
+                   float(np.linalg.norm(state[1])))
 
     def roundoff_force(self, U, state):
         return roundoff_scale((state[0], U), T=self._T)
@@ -150,6 +184,9 @@ class NonlinearSolver:
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = False
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): la admite; la regla de cómo, ``follower_mode``.
+    FOLLOWER_LOADS = True
 
     def __init__(
         self,
@@ -201,6 +238,8 @@ class NonlinearSolver:
             freeze_tangent_after_iter=self.freeze_tangent_after_iter,
             line_search=self.line_search,
             near_nullspace=assembler.near_nullspace,
+            # Simetría antes de cada factorización fresca (ADR 0047, punto 5).
+            symmetry=assembler.tangent_symmetry,
         )
         # Metadatos del último análisis (los lee ``solidum.run``; ADR 0025):
         # motivo de la parada, pasos convergidos, factor de carga alcanzado
@@ -251,13 +290,10 @@ class NonlinearSolver:
         ndof = self.assembler.domain.total_dofs
         free_dofs = self.assembler.constraint_set.free_dofs(ndof)
         if stage is None or not stage.staged:
-            return _IncrementalProblem(
-                self.assembler, F_ext_global * load_factor, F_ext_global, load_factor, free_dofs,
-            )
+            return _IncrementalProblem(self.assembler, F_ext_global, load_factor, free_dofs)
         return _IncrementalProblem(
-            self.assembler, stage.F_const + F_ext_global * load_factor,
-            stage.calibration_load(F_ext_global), load_factor, free_dofs,
-            g_start=stage.g_start,
+            self.assembler, F_ext_global, load_factor, free_dofs, F_const=stage.F_const,
+            F_calibration=stage.calibration_load(F_ext_global), g_start=stage.g_start,
         )
 
     @releases_corrector
@@ -293,6 +329,10 @@ class NonlinearSolver:
             domain.generate_equation_numbers()
         stage = make_stage(self.assembler, u0, constant_load, type(self).__name__)
         U_current = stage.U0.copy()
+        # Simetría con las cargas (ADR 0047, punto 5): la primera factorización
+        # de Newton es la del primer ``run`` (la red de seguridad sólo instala
+        # su inspector), que fija los términos del problema antes; el arco, en
+        # cambio, factoriza el predictor antes y los fija al empezar ``solve``.
 
         _log.info("--- INICIANDO SOLVER NO LINEAL (CONTROL DE PASO ADAPTATIVO) ---")
         # Red de seguridad, capa 1 (ADR 0019): un mecanismo rígido no tiene

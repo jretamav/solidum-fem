@@ -44,7 +44,7 @@ import scipy.sparse.linalg as spla
 
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.damping import resolve_rayleigh_config
-from solidum.math.solvers._shared import LinearizedStateMixin, _log
+from solidum.math.solvers._shared import LinearizedStateMixin, _log, reject_follower_loads
 from solidum.registry import SolverRegistry
 from solidum.results import HarmonicResult, reaction_dofs, reaction_labels, reactions_from_residual
 
@@ -93,6 +93,10 @@ class HarmonicSolver(LinearizedStateMixin):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = True
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,
@@ -143,6 +147,9 @@ class HarmonicSolver(LinearizedStateMixin):
 
         self.assembler = assembler
         self.omega = omega_arr
+        # Guarda de la amplitud (ADR 0047, punto 6 (c)): la presión seguidora
+        # en el armónico es el paso 4.
+        reject_follower_loads(self, F_amplitude)
         self.F_amplitude = F_amplitude
         self.rayleigh_cfg = rayleigh
         self.lumping = str(lumping)

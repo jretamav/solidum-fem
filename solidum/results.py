@@ -47,7 +47,14 @@ import numpy as np
 # ADR 0002). Re-exportado aquí para que la API pública
 # ``from solidum.results import ElementForces`` siga funcionando.
 from solidum.core.element_forces import ElementForces, ElementForcesAlong, ElementKind  # noqa: F401
-from solidum.core.load_vector import LineLoadSamples, LoadVector, as_load_vector, equivalent_loads_of  # noqa: F401
+from solidum.core.load_vector import (  # noqa: F401
+    LineLoadSamples,
+    LoadVector,
+    as_load_vector,
+    equivalent_loads_of,
+    is_follower_load,
+    is_load,
+)
 
 if TYPE_CHECKING:
     from solidum.core.domain import Domain
@@ -789,11 +796,20 @@ class SolveResult:
     U
         Desplazamientos globales, shape ``(n_dof,)``.
     F_applied
-        Cargas aplicadas tal como las ve el sistema: nodales del usuario más
-        equivalentes de elemento (distribuidas, térmicas) ya ensambladas a
-        nodos, **escaladas por el factor de carga final** del solver
-        (``λ_final · F_ref`` en arc-length; ``λ = 1`` en los demás). Shape
-        ``(n_dof,)``. No incluye reacciones.
+        Definición de la carga aplicada: nodales del usuario más equivalentes
+        de elemento (distribuidas, térmicas) ya ensambladas a nodos,
+        **escaladas por el factor de carga final** del solver
+        (``F_constant + λ_final · F_ref``; ``λ = 1`` en el lineal). Un
+        ``LoadVector`` ``(n_dof,)`` con sus cargas equivalentes o, si hay
+        presión seguidora (ADR 0047), un ``FollowerLoad``, que no es un
+        arreglo: una etapa siguiente que la reciba la mantiene seguidora. No
+        incluye reacciones.
+    applied_forces
+        La carga que aplicó el análisis, evaluada, ``(n_dof,)`` (ADR 0047,
+        punto 8): con presión seguidora, en el estado final si la presión
+        sigue a la cara (análisis no lineal) o sobre la geometría inicial en
+        un análisis lineal; sin ella, la misma ``F_applied``. Con ella se
+        calculan las reacciones.
     R
         Reacciones globales, shape ``(n_dof,)``: la fuerza que los **apoyos**
         ejercen sobre la estructura (ADR 0004 §3, convención decidida el
@@ -829,8 +845,8 @@ class SolveResult:
         la toman del exterior: no son reacciones, y por dirección suman cero.
         Una MPC es de unión si una traslación rígida de toda la estructura (o
         un campo escalar uniforme, como una temperatura uniforme) la cumple.
-        Con ``R`` cumple ``F_int − F_applied = R + constraint_forces`` en todos
-        los DOF, salvo el residuo de equilibrio del solver en los libres.
+        Con ``R`` cumple ``F_int − applied_forces = R + constraint_forces`` en
+        todos los DOF, salvo el residuo de equilibrio del solver en los libres.
         ``build_solve_result`` lo rellena siempre (ceros sin uniones); ``None``
         sólo en un ``SolveResult`` construido a mano sin él.
     constraint_forces_by_node
@@ -915,6 +931,12 @@ class SolveResult:
     # construyó el resultado (ADR 0026): una etapa siguiente la compara para
     # saber si las cargas registradas son suyas o de esta etapa.
     _equivalent_loads_version: int | None = field(default=None, repr=False)
+    # La carga evaluada (ADR 0047, punto 8); sin presión seguidora, F_applied.
+    applied_forces: np.ndarray | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.applied_forces is None and not is_follower_load(self.F_applied):
+            object.__setattr__(self, "applied_forces", self.F_applied)
 
     @property
     def F_variable(self) -> np.ndarray:
@@ -1167,13 +1189,14 @@ def build_solve_result(
     perturbation_base: SolveResult | None = None,
     stability: StabilityHistory | None = None,
     linearization=None,
+    applied_forces=None,
 ) -> SolveResult:
     """Post-procesa una solución ``U`` para construir un ``SolveResult`` completo.
 
     Calcula:
     - Reacciones ``R`` y fuerzas de restricción ``constraint_forces`` a partir
-      del residuo ``r = F_int(U) − F_applied`` (ADR 0004 §3). Con ``C`` las
-      restricciones declaradas sin cerrar (fila ``e_dᵀ`` de un Dirichlet,
+      del residuo ``r = F_int(U) − applied_forces`` (ADR 0004 §3; la carga
+      evaluada, ADR 0047). Con ``C`` las restricciones declaradas sin cerrar (fila ``e_dᵀ`` de un Dirichlet,
       ``(e_s − Σ α_i·e_mi)ᵀ`` de una MPC), los multiplicadores ``μ`` de
       ``Cᵀ·μ = r`` (:meth:`ConstraintSet.multipliers`) dan la fuerza
       ``μ_k·C_kᵀ`` de cada restricción sobre la estructura. ``R`` suma las de
@@ -1181,10 +1204,10 @@ def build_solve_result(
       las MPC de unión. Una MPC es de unión si ``|C_k·b| ≤ 1e-10·Σ_j |C_kj·b_j|``
       para toda columna ``b`` de traslación o de campo escalar de la base
       rígida del dominio (``Assembler.rigid_basis``); si no, es de apoyo.
-      Así ``F_int − F_applied = R + constraint_forces`` en todos los DOF,
+      Así ``F_int − applied_forces = R + constraint_forces`` en todos los DOF,
       salvo el residuo de equilibrio del solver en los libres, y un apoyo
       cuyo nodo es maestro de una MPC recibe su reacción completa.
-      Sin MPC, ``R = F_int − F_applied`` en los DOF prescritos, exactamente
+      Sin MPC, ``R = F_int − applied_forces`` en los DOF prescritos, exactamente
       como antes de la convención (sin recorrer los DOF en Python).
     - ``reactions_by_node``: nodos con algún Dirichlet (sus DOF prescritos,
       también los declarados como restricción lineal sin maestros) más los DOF
@@ -1202,6 +1225,17 @@ def build_solve_result(
     resultado a ``domain.last_result``.
     """
     ndof = U.shape[0]
+    # La carga evaluada (ADR 0047, punto 8): sin presión seguidora, la misma
+    # F_applied; con ella la da quien conoce el modo del análisis
+    # (``applied_load``), nunca se reconstruye adivinándolo aquí.
+    if applied_forces is None:
+        if is_follower_load(F_applied):
+            raise ValueError(
+                "build_solve_result: la carga tiene presión seguidora y no llegó "
+                "applied_forces, la carga evaluada según el análisis "
+                "(solidum.math.solvers._shared.applied_load con follower_mode(solver)). "
+                "Un solver o módulo nuevo que construya su resultado debe pasarla.")
+        applied_forces = F_applied
 
     if F_int is None:
         # La del paso confirmado si U es ese estado (la misma que la última
@@ -1217,11 +1251,11 @@ def build_solve_result(
         bc_dofs = cs.slave_dofs
         R = np.zeros(ndof)
         if bc_dofs.size > 0:
-            R[bc_dofs] = F_int[bc_dofs] - F_applied[bc_dofs]
+            R[bc_dofs] = F_int[bc_dofs] - applied_forces[bc_dofs]
         F_c = np.zeros(ndof)
     else:
         R, F_c, support_dofs, joint_dofs = _split_constraint_forces(
-            assembler, F_int - F_applied)
+            assembler, F_int - applied_forces)
 
     reactions_by_node: dict[int, dict[str, float]] = {}
     for node_id, node in domain.nodes.items():
@@ -1258,7 +1292,7 @@ def build_solve_result(
     # registro heredado del ensamblador (ver ``legacy_equivalent_loads``).
     if equivalent_loads is None:
         carried = equivalent_loads_of(F_applied)
-        if isinstance(F_applied, LoadVector):
+        if is_load(F_applied):
             equivalent_loads = {} if carried is None else carried.as_dict()
         else:
             equivalent_loads = legacy_equivalent_loads(assembler, load_factor)
@@ -1270,7 +1304,7 @@ def build_solve_result(
             if ef is not None:
                 element_forces[elem_id] = ef
 
-    if not isinstance(F_applied, LoadVector):
+    if not is_load(F_applied):
         F_applied = as_load_vector(F_applied, equivalent_loads)
     # Muestras de la carga a lo largo de los elementos de línea (ADR 0044 §3):
     # siempre de la carga aplicada.
@@ -1280,9 +1314,12 @@ def build_solve_result(
         el = domain.elements.get(eid)
         if el is not None:
             line_load_samples[eid] = LineLoadSamples(el.LINE_LOAD_POINTS, values)
+    if not is_load(applied_forces) and not is_follower_load(F_applied):
+        applied_forces = F_applied
     return SolveResult(
         U=U,
         F_applied=F_applied,
+        applied_forces=applied_forces,
         R=R,
         reactions_by_node=reactions_by_node,
         element_forces=element_forces,
@@ -1294,7 +1331,7 @@ def build_solve_result(
         termination=None if termination is None else str(termination),
         load_factor=float(load_factor),
         F_constant=(None if F_constant is None else
-                    F_constant if isinstance(F_constant, LoadVector)
+                    F_constant if is_load(F_constant)
                     else np.asarray(F_constant, dtype=float)),
         equivalent_loads=equivalent_loads,
         line_load_samples=line_load_samples,

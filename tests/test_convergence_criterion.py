@@ -631,6 +631,11 @@ class _ScriptedProblem:
     def assemble(self, x):
         return None
 
+    g_start = None
+
+    def load_terms(self, x=None):
+        return ()
+
     def residual(self, x, state):
         return np.array([self._residual, 0.0])
 

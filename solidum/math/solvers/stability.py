@@ -297,6 +297,9 @@ class StabilityMonitor:
         self._range_warned = False
         self._mesh_warned = False
         self._ever_evaluated = False
+        # Causa de la última tangente no simétrica por las cargas (presión
+        # seguidora, ADR 0047, punto 5): se decide en cada paso confirmado.
+        self._load_reason: str | None = None
         self._first_out_of_range: _Step | None = None
         self.n_inertia_factorizations = 0
         self.last_note = ""
@@ -367,19 +370,36 @@ class StabilityMonitor:
         label = getattr(self.solver, "current_step", None)
         prefix = (f"[PASO {label}] " if label is not None else "") + f"λ = {lam:.4f}: "
         negative, indeterminate, reason, direction = None, False, None, None
-        if self.evaluate_inertia:
+        evaluate = self.evaluate_inertia and self._load_terms_symmetric(problem, x)
+        if evaluate:
             negative, indeterminate, reason, direction = self._inertia(problem, x, state, path)
         step = _Step(label, lam, negative, indeterminate)
         if self._measured:
             self._strains(problem.displacements_of(x), step, prefix)
         self._steps.append(step)
-        if self.evaluate_inertia:
+        # ``_inertia`` puede desactivar el monitor (memoria): se mira otra vez.
+        if evaluate and self.evaluate_inertia:
             if path:
                 self._report_path(step, prefix, reason, direction)
             else:
                 self._report_load_control(step, prefix, reason)
         elif path and self._ever_evaluated:
             self.last_note = " | autovalores negativos de K_T: sin evaluar"
+
+    def _load_terms_symmetric(self, problem, x) -> bool:
+        """¿Deja simétrica la tangente de este paso la parte de las cargas?
+        Con presión seguidora puede no hacerlo (ADR 0047, punto 5): la inercia
+        queda «sin evaluar» en ese paso, como con un material no asociado. Sin
+        presión seguidora no cuesta nada (revisión del plan del paso 2, P3)."""
+        cause = self.assembler.load_asymmetry(problem.load_terms(x), problem.g_start)
+        if cause is None:
+            return True
+        reason = f"la tangente no es simétrica ({cause})"
+        self._load_reason = reason
+        if reason != self._logged_reason:
+            self._logged_reason = reason
+            _log.info(f"La estabilidad del equilibrio no se evalúa: {reason}.")
+        return False
 
     def _inertia(self, problem, x, state, path: bool):
         """``(negativos | None, indeterminado, motivo de «no comprobado»,
@@ -548,7 +568,7 @@ class StabilityMonitor:
             strain_ratio=tuple(x.strain_ratio for x in s),
             worst_element=tuple(x.worst_element for x in s),
             evaluated=any(x.negative is not None or x.indeterminate for x in s),
-            not_evaluated_reason=self.not_evaluated_reason,
+            not_evaluated_reason=self.not_evaluated_reason or self._load_reason,
             small_strain_limit=self.limit,
         )
 

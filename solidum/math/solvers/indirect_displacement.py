@@ -93,6 +93,10 @@ class IndirectDisplacementSolver(ArcLengthSolver):
     que el último paso se recorta a lo que falta y no hace falta repetirlo.
     """
 
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): la admite; la regla de cómo, ``follower_mode``.
+    FOLLOWER_LOADS = True
+
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None,
                  max_iter=20, max_lambda=1.0, initial_dl: float | None = None,
                  max_steps=100, dl_grow_factor=1.5, dl_max_factor=1.0,

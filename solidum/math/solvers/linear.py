@@ -25,6 +25,8 @@ from solidum.math.linalg import LUSolver, StiffnessProperties, select_solver
 from solidum.math.solvers._shared import (
     CholeskyNotPositiveDefiniteError,
     _log,
+    applied_load,
+    follower_mode,
     domain_is_symmetric,
 )
 from solidum.math.solvers.linearization import start_analysis
@@ -52,6 +54,9 @@ class LinearSolver:
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = True
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): la admite; la regla de cómo, ``follower_mode``.
+    FOLLOWER_LOADS = True
 
     def __init__(self, assembler, linear_algebra: str = "auto"):
         self.assembler = assembler
@@ -210,6 +215,9 @@ class LinearSolver:
                     base is None and not self._thermal):
                 self._build_cache(base)
 
+        # Presión seguidora (ADR 0047, punto 7): con la base virgen actúa como
+        # muerta, f(0); λ·K_L·u es de segundo orden. Sin ella, F tal cual.
+        F_ext_global = applied_load(F_ext_global, None, self.assembler, follower_mode(self))
         # F_red = T.T · (F − K · g) = T.T · F − F_dir, con F_dir cacheado.
         F_red = self._T.T @ (F_ext_global if self._F_int0 is None
                              else F_ext_global - self._F_int0) - self._F_dir

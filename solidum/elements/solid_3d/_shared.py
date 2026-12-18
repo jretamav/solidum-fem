@@ -839,7 +839,10 @@ class _SolidLoads3D:
             Tracción en ejes globales: constante o campo ``t(x, n)`` de la
             posición y de la normal exterior unitaria de la cara. Una
             presión ``p`` (positiva hacia el interior) es
-            ``lambda x, n: -p * n``.
+            ``lambda x, n: -p * n``. Es siempre una carga **muerta** (sobre la
+            cara sin deformar), también en los sólidos TL; la presión que
+            sigue a la cara deformada es ``Assembler.follower_pressure`` (ADR
+            0047).
 
         Returns
         -------

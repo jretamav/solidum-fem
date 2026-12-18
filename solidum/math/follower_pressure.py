@@ -57,6 +57,7 @@ from solidum.core.follower_load import (
     FollowerLoad,
     FollowerPressure,
 )
+from solidum.core.load_vector import is_follower_load
 from solidum.math.distributed_loads import edge_rule, face_rule, field_values
 
 #: Grados de libertad de traslación por dimensión, en el orden local de los nodos.
@@ -381,6 +382,11 @@ def follower_dof_maps(layout: FollowerLayout, domain) -> tuple:
     hit = layout._dof_cache.get(domain)
     if hit is not None and hit[0] == key:
         return hit[1]
+    # Con cada numeración nueva, la carga debe seguir describiendo el modelo:
+    # aquí la ven todos los consumidores, también los que no ensamblan K_L
+    # (f(0) del lineal, la calibración, el equilibrio de una etapa; revisión
+    # del diff del paso 2a, B7).
+    _check_layout_in_model(layout, domain)
     maps = []
     for group in layout.groups:
         names = _DOFS[group.dim]
@@ -398,17 +404,45 @@ def follower_dof_maps(layout: FollowerLayout, domain) -> tuple:
     return maps
 
 
+_STALE_LOAD = ("Presión seguidora: carga construida para otro estado del modelo ({}); "
+               "constrúyala de nuevo con el modelo actual.")
+
+
+def _check_layout_in_model(layout: FollowerLayout, domain) -> None:
+    """Cada cara de ``layout`` es de un elemento que sigue en ``domain`` con
+    los mismos nodos y admite la presión seguidora (revisión del plan del paso
+    2, P6)."""
+    elements = domain.elements
+    for group in layout.groups:
+        for eid, local, nodes in zip(group.element_ids, group.local_nodes, group.node_ids):
+            el = elements.get(int(eid))
+            ok = (el is not None and supports_follower_pressure(el)
+                  and [el.nodes[int(i)].id for i in local] == [int(n) for n in nodes])
+            if not ok:
+                raise ValueError(_STALE_LOAD.format(
+                    f"el elemento {int(eid)} ya no está, cambió de nodos o no admite la presión "
+                    f"seguidora"))
+
+
+def check_follower_ndof(F: FollowerLoad, ndof: int) -> None:
+    """La carga ``F`` tiene el número de grados de libertad del estado."""
+    if F.ndof != int(ndof):
+        raise ValueError(_STALE_LOAD.format(
+            f"la carga tiene {F.ndof} grados de libertad y el estado {int(ndof)}"))
+
+
 def evaluate_follower_pressure(pressure: FollowerPressure, U, dof_maps, *,
                                stiffness: bool = False):
     """La única evaluación global de la presión seguidora (coeficiente 1) en
     el estado ``U`` (revisión del diff del paso 1, hallazgo H2): ``f(U)``
-    ``(ndof,)`` y, con ``stiffness``, los bloques de ``K_L(U)`` por grupo,
-    ``[(gdl (F, m), K (F, m, m))]``, para que quien llama los disperse en su
-    patrón. ``dof_maps``: el de :func:`follower_dof_maps`."""
+    ``(ndof,)`` y, con ``stiffness``, los bloques de ``K_L(U)`` de los grupos
+    con presión, ``[(j, gdl (F, m), K (F, m, m))]`` (``j``: el grupo en la
+    disposición), para que quien llama los disperse en su patrón.
+    ``dof_maps``: el de :func:`follower_dof_maps`."""
     U = np.asarray(U, dtype=np.float64).reshape(-1)
     f = np.zeros(U.size)
     blocks = []
-    for group, p, dofs in zip(pressure.layout.groups, pressure.p, dof_maps):
+    for j, (group, p, dofs) in enumerate(zip(pressure.layout.groups, pressure.p, dof_maps)):
         if not np.any(p):
             continue
         wp = group.scale[:, None] * group.weights[None, :] * p
@@ -416,8 +450,19 @@ def evaluate_follower_pressure(pressure: FollowerPressure, U, dof_maps, *,
         flat = dofs.reshape(group.n_rows, -1)
         np.add.at(f, flat, f_g)
         if stiffness:
-            blocks.append((flat, K_g))
+            blocks.append((j, flat, K_g))
     return (f, blocks) if stiffness else f
+
+
+def evaluate_load(F, U, domain):
+    """La carga ``F`` en el estado ``U``: ``F`` tal cual (el mismo objeto) si
+    no tiene parte seguidora; si la tiene (``FollowerLoad``), ``F.fixed +
+    f(U)`` con las cargas equivalentes de la parte fija. Es la evaluación de
+    un análisis en que la presión **sigue** a la cara; quien decide el estado
+    según el análisis es :func:`solidum.math.solvers._shared.applied_load`."""
+    if is_follower_load(F):
+        return F.evaluate(U, domain)
+    return F
 
 
 def follower_forces(pressure: FollowerPressure, U, domain, *, stiffness: bool = False):
@@ -435,9 +480,10 @@ def follower_forces(pressure: FollowerPressure, U, domain, *, stiffness: bool = 
     if not blocks:
         return f, sp.csr_matrix((n, n))
     rows = np.concatenate([np.repeat(flat, flat.shape[1], axis=1).reshape(-1)
-                           for flat, _ in blocks])
-    cols = np.concatenate([np.tile(flat, (1, flat.shape[1])).reshape(-1) for flat, _ in blocks])
-    vals = np.concatenate([K.reshape(-1) for _, K in blocks])
+                           for _, flat, _ in blocks])
+    cols = np.concatenate([np.tile(flat, (1, flat.shape[1])).reshape(-1)
+                           for _, flat, _ in blocks])
+    vals = np.concatenate([K.reshape(-1) for _, _, K in blocks])
     return f, sp.coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
 
 
@@ -523,6 +569,46 @@ def follower_asymmetry(pressure: FollowerPressure, prescribed) -> str | None:
         return (f"presión seguidora sobre una superficie que no se cierra en la arista de "
                 f"los nodos {list(key)}")
     return None
+
+
+def follower_term_asymmetry(pressure: FollowerPressure, domain, constraint_set,
+                            g_start=None) -> str | None:
+    """Veredicto del criterio (:func:`follower_asymmetry`) para un término de
+    carga con las restricciones vigentes del modelo: ``None`` si su rigidez
+    de carga reducida es simétrica; si no, la causa.
+
+    Construye ``prescribed`` sólo para los nodos de las caras cargadas: por
+    dirección con Dirichlet declarado, la clave ``(g₀, g)``, porque en una
+    etapa estática todo valor impuesto recorre ``g₀ + λ·(g − g₀)`` con el
+    mismo λ (``g_start``: los valores impuestos al empezar la etapa, ``None``
+    si son nulos). Un grado de libertad de una cara cargada que es esclavo de
+    una restricción con maestros (también un apoyo en ejes girados, que en
+    Solidum es una restricción lineal) hace el término no simétrico, del lado
+    seguro (ADR 0047, punto 5); un maestro en la cara no obliga."""
+    if pressure.is_zero():
+        return None
+    declared = {c.slave_dof: c for c in constraint_set.declared}
+    prescribed = {}
+    for group in pressure.layout.groups:
+        names = _DOFS[group.dim]
+        for nid in np.unique(group.node_ids):
+            node = domain.nodes.get(int(nid))
+            if node is None:
+                continue
+            fixed = {}
+            for k, name in enumerate(names):
+                dof = node.dofs.get(name)
+                c = None if dof is None else declared.get(dof)
+                if c is None:
+                    continue
+                if not c.is_dirichlet():
+                    return (f"presión seguidora sobre el nodo {int(nid)}, con una restricción "
+                            f"multipunto en su dirección {name}")
+                g0 = 0.0 if g_start is None else float(g_start[dof])
+                fixed[k] = (g0, float(c.g))
+            if fixed:
+                prescribed[int(nid)] = fixed
+    return follower_asymmetry(pressure, prescribed)
 
 
 def _prescribed_of(prescribed, node: int, dim: int) -> dict:

@@ -400,6 +400,13 @@ def _follower_load_type():
     return FollowerLoad
 
 
+def is_follower_load(F) -> bool:
+    """¿Tiene ``F`` presión seguidora (``FollowerLoad``, ADR 0047)? Por tipo:
+    una con presión nula sigue siéndolo (revisión del diff del paso 1).
+    Predicado único, como :func:`is_load` y :func:`has_load`."""
+    return isinstance(F, _follower_load_type())
+
+
 def is_load(F) -> bool:
     """¿Es ``F`` una carga del modelo, con su información además del vector?
     Un :class:`LoadVector` o una carga con parte seguidora (``FollowerLoad``,

@@ -98,6 +98,7 @@ from solidum.constants import (
     ZERO_TOL,
 )
 from solidum.math.convergence import ConvergenceCriterion, roundoff_scale
+from solidum.math.follower_pressure import evaluate_load
 from solidum.math.solvers._shared import _log, domain_is_symmetric
 from solidum.math.solvers.corrector import (
     CorrectionAborted,
@@ -160,6 +161,17 @@ def normalize_control(control, name: str) -> list[tuple]:
     return terms
 
 
+def arc_load_terms(F_const, F_ref, load_factor: float) -> tuple:
+    """Cargas de un paso de la familia del arco (ADR 0047, punto 4):
+    ``(F_c, 1)`` en una etapa (``F_const``; ``None`` sin ella) y ``(F, λ)``.
+    Única construcción: la usan el problema del paso, el predictor y el
+    veredicto de simetría al empezar el análisis (revisión del diff del paso
+    2a, B4)."""
+    if F_const is None:
+        return ((F_ref, float(load_factor)),)
+    return ((F_const, 1.0), (F_ref, float(load_factor)))
+
+
 class _ArcProblem:
     """Paso del arc-length en el protocolo ``NewtonProblem``.
 
@@ -213,26 +225,40 @@ class _ArcProblem:
 
     # --- protocolo ----------------------------------------------------------
 
+    def load_terms(self, x=None):
+        """Cargas del paso: ``(F_c, 1)`` en una etapa y ``(F, λ)``, con el λ
+        del iterado ``x`` (incógnita) o, sin él, el del estado de partida."""
+        return arc_load_terms(self.F_const, self.F_ext_ref,
+                              self.lambda_curr if x is None else x[1])
+
     def assemble(self, x):
-        return self.assembler.assemble_non_linear_system(x[0])
+        # Con presión seguidora, la tangente lleva Σ c·K_L en (U, λ) del
+        # iterado y ``forces`` las cargas evaluadas en U (ADR 0047, punto 4).
+        return self.assembler.assemble_loaded_system(x[0], self.load_terms(x))
 
     def residual(self, x, state):
-        R = x[1] * self.F_ext_ref - state[1]
-        return R if self.F_const is None else R + self.F_const
+        # ∂R/∂λ = F(U): la carga de referencia evaluada en el iterado. La
+        # misma operación que con la carga fija (bit a bit; revisión del plan
+        # del paso 2, P4).
+        forces = state[2]
+        R = x[1] * forces[-1] - state[1]
+        return R if self.F_const is None else R + forces[0]
 
     def residual_norm(self, R):
         return float(np.linalg.norm(self._T.T @ R))
 
     def calibration_scales(self, x, state):
         # La carga de referencia es la escala natural del arc-length (λ
-        # varía, F_ext_ref es fijo).
-        return default_calibration_scales(self._F_calibration, state[1], state[0],
-                                          self.assembler)
+        # varía, F_ext_ref es fijo). Con presión seguidora, evaluada en el
+        # estado de partida del paso (ADR 0047, punto 4).
+        F = evaluate_load(self._F_calibration, self.U_current, self.assembler.domain)
+        return default_calibration_scales(F, state[1], state[0], self.assembler)
 
     def reference_force(self, x, state):
-        F_ext = x[1] * self.F_ext_ref
+        forces = state[2]
+        F_ext = x[1] * forces[-1]
         if self.F_const is not None:
-            F_ext = F_ext + self.F_const
+            F_ext = F_ext + forces[0]
         return max(float(np.linalg.norm(F_ext)), float(np.linalg.norm(state[1])))
 
     def roundoff_force(self, x, state):
@@ -247,8 +273,10 @@ class _ArcProblem:
     def correction(self, x, state, R, solve):
         U_iter, lambda_iter, dU_iter = x
         K_global = state[0]
+        # du_t = K⁻¹·F(U_iter), con la carga de referencia evaluada en el
+        # iterado (ADR 0047, punto 4).
         K_t_red, F_t_red, T_t, g_t = self.assembler.reduce(
-            K_global, self.F_ext_ref.copy(), g_start=self.g_start)
+            K_global, state[2][-1].copy(), g_start=self.g_start)
         K_red, R_red, T_R, g_R = self.assembler.reduce(
             K_global, R, U_current=U_iter, load_factor=lambda_iter, g_start=self.g_start,
         )
@@ -311,7 +339,7 @@ class _ArcProblem:
         bifurcación el modo crítico es ortogonal a la carga y el sentido no
         cambia (ADR 0045)."""
         K_t_red, F_t_red, T_t, g_t = self.assembler.reduce(
-            state[0], self.F_ext_ref.copy(), g_start=self.g_start)
+            state[0], state[2][-1].copy(), g_start=self.g_start)
         du_t = self.assembler.expand(solve(K_t_red, F_t_red), T_t, g_t)
         return float(np.dot(du_t, x[2]))
 
@@ -423,6 +451,9 @@ class ArcLengthSolver:
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = False
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): la admite; la regla de cómo, ``follower_mode``.
+    FOLLOWER_LOADS = True
 
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None, max_iter=20, max_lambda=1.0,
                  initial_dl: float | None = None, max_steps=100,
@@ -489,6 +520,8 @@ class ArcLengthSolver:
             self.convergence,
             max_iter=self.max_iter,
             is_symmetric=domain_is_symmetric(assembler.domain),
+            # Simetría antes de cada factorización fresca (ADR 0047, punto 5).
+            symmetry=assembler.tangent_symmetry,
             is_positive_definite=False,
             linear_algebra=self.linear_algebra,
             near_nullspace=assembler.near_nullspace,
@@ -825,20 +858,29 @@ class ArcLengthSolver:
     # Predictor tangente (común a las variantes)
     # ------------------------------------------------------------------
 
-    def _tangent_predictor(self, U_current, F_ext_ref, delta_U_step, step):
+    def _tangent_predictor(self, U_current, F_ext_ref, delta_U_step, step, *,
+                           load_factor: float):
         """Ensambla en ``U_current``, calibra el criterio si hace falta y
         devuelve ``(du_t, sign)`` con ``du_t = K⁻¹·F_ref`` y el sentido de
         avance (para no regresar por donde se vino). Devuelve ``None`` si la
-        tangente es singular (el llamador biseca la longitud de paso)."""
-        K_global, F_int_global = self.assembler.assemble_non_linear_system(U_current)
+        tangente es singular (el llamador biseca la longitud de paso).
+
+        Con presión seguidora, la tangente es la del camino en ``(U_n, λ_n)``
+        (``load_factor``, obligatorio: con un valor por omisión una variante
+        que no lo pase perdería λ·K_L sin aviso; B3): ``K_T + Σ c·K_L``, la
+        misma que ven el corrector y el monitor, y ``F_ref`` evaluada en
+        ``U_n`` (ADR 0047, punto 4)."""
         stage = self._stage
         staged = stage is not None and stage.staged
+        terms = arc_load_terms(stage.F_const if staged else None, F_ext_ref, load_factor)
+        K_global, F_int_global, forces = self.assembler.assemble_loaded_system(U_current, terms)
         if not self.convergence.is_calibrated:
             self.convergence.calibrate(*default_calibration_scales(
-                stage.calibration_load(F_ext_ref) if staged else F_ext_ref,
+                evaluate_load(stage.calibration_load(F_ext_ref) if staged else F_ext_ref,
+                              U_current, self.assembler.domain),
                 F_int_global, K_global, self.assembler))
         K_t_red, F_t_red, T_t, g_t = self.assembler.reduce(
-            K_global, F_ext_ref.copy(), g_start=stage.g_start if staged else None)
+            K_global, forces[-1].copy(), g_start=stage.g_start if staged else None)
         try:
             du_t_red = self.corrector.solve(K_t_red, F_t_red)
         except IllPosedSystemError:
@@ -879,6 +921,12 @@ class ArcLengthSolver:
         ndof = domain.total_dofs
         self._stage = make_stage(self.assembler, u0, constant_load, type(self).__name__)
         U_current = self._stage.U0.copy()
+        # Cargas del análisis para el veredicto de simetría de la primera
+        # factorización: la red de seguridad y el predictor factorizan antes
+        # del primer ``run`` (ADR 0047, punto 5; revisión del plan, P2).
+        self.corrector.set_load_terms(
+            arc_load_terms(self._stage.F_const if self._stage.staged else None, F_ext_ref, 0.0),
+            self._stage.g_start)
 
         lambda_curr = 0.0
         step = 0
@@ -915,7 +963,8 @@ class ArcLengthSolver:
             self.assembler.prepare_all_steps(U_current)
 
             # --- 1. PREDICTOR ---
-            pred = self._tangent_predictor(U_current, F_ext_ref, delta_U_step, step)
+            pred = self._tangent_predictor(U_current, F_ext_ref, delta_U_step, step,
+                                           load_factor=lambda_curr)
             if pred is None:
                 if dl is None:
                     # Sin paso previo no hay longitud que reducir, y repetir

@@ -25,6 +25,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from solidum.core.follower_load import FollowerLoad
+from solidum.core.load_vector import LoadVector
+from solidum.math.follower_pressure import evaluate_load
 from solidum.math.solvers._shared import _log
 from solidum.math.convergence import roundoff_scale
 from solidum.math.solvers.corrector import default_calibration_scales
@@ -38,8 +41,11 @@ class Stage:
     ----------
     U0 : np.ndarray
         Desplazamientos de partida (ceros si la etapa empieza desde cero).
-    F_const : np.ndarray
-        Carga constante de la etapa (ceros si no hay).
+    F_const : np.ndarray or LoadVector or FollowerLoad
+        Carga constante de la etapa (ceros si no hay), con su definición: un
+        ``LoadVector`` conserva sus cargas equivalentes y una carga con
+        presión seguidora (``FollowerLoad``, ADR 0047) sigue siéndolo; se
+        evalúa en cada estado.
     g_start : np.ndarray or None
         Parte independiente de los valores impuestos en ``U0``,
         ``g₀ = U₀ − T·U₀[libres]``; ``None`` si es nula (``g(λ) = λ·g``).
@@ -62,6 +68,19 @@ def make_stage(assembler, u0, constant_load, solver_name: str) -> Stage:
     """Valida y prepara el estado de partida de una etapa."""
     ndof = assembler.domain.total_dofs
 
+    def as_load(value, name):
+        # La definición de la carga (ADR 0047, punto 8): una carga con presión
+        # seguidora no es un arreglo; se valida su tamaño y se conserva.
+        if isinstance(value, FollowerLoad):
+            if value.ndof != ndof:
+                raise ValueError(f"{solver_name}: {name} tiene {value.ndof} componentes y el "
+                                 f"modelo {ndof} grados de libertad.")
+            return value
+        if isinstance(value, LoadVector):
+            checked = as_vector(value, name)
+            return LoadVector(checked, value.equivalent_loads)
+        return as_vector(value, name)
+
     def as_vector(value, name):
         arr = np.asarray(value, dtype=float).reshape(-1)
         if arr.size != ndof:
@@ -72,7 +91,7 @@ def make_stage(assembler, u0, constant_load, solver_name: str) -> Stage:
         return arr.copy()
 
     U0 = np.zeros(ndof) if u0 is None else as_vector(u0, "u0")
-    F_const = np.zeros(ndof) if constant_load is None else as_vector(constant_load, "constant_load")
+    F_const = np.zeros(ndof) if constant_load is None else as_load(constant_load, "constant_load")
     g_start = None
     if u0 is not None:
         cs = assembler.constraint_set
@@ -99,13 +118,17 @@ def check_initial_equilibrium(assembler, stage: Stage, convergence, F_ref: np.nd
     if not stage.staged and not getattr(assembler.domain, "committed_history", False):
         return None
     K, F_int = assembler.assemble_non_linear_system(stage.U0)
+    domain = assembler.domain
+    # Con presión seguidora, la carga en el estado de partida (ADR 0047,
+    # punto 8); sin ella, la de siempre.
+    F_const = evaluate_load(stage.F_const, stage.U0, domain)
     criterion = copy.deepcopy(convergence)
     if not criterion.is_calibrated:
         criterion.calibrate(*default_calibration_scales(
-            stage.calibration_load(F_ref), F_int, K, assembler))
+            evaluate_load(stage.calibration_load(F_ref), stage.U0, domain), F_int, K, assembler))
     T = assembler.constraint_set.build(assembler.domain.total_dofs)[0]
-    residual = float(np.linalg.norm(T.T @ (stage.F_const - F_int)))
-    ref = max(float(np.linalg.norm(stage.F_const)), float(np.linalg.norm(F_int)))
+    residual = float(np.linalg.norm(T.T @ (F_const - F_int)))
+    ref = max(float(np.linalg.norm(F_const)), float(np.linalg.norm(F_int)))
     # Sin iterados de Newton no hay divergencia que anclar: piso sin tope.
     state = criterion.evaluate(residual_norm=residual, ref_force=ref, delta_u_norm=0.0,
                                u_norm=float(np.linalg.norm(stage.U0)),

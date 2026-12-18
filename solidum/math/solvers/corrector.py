@@ -51,6 +51,7 @@ from solidum.constants import (
 )
 from solidum.core.element import ElementInversionError
 from solidum.math.convergence import ConvergenceCriterion, ConvergenceState
+from solidum.core.load_vector import is_follower_load
 from solidum.math.linalg import IterativeNotConvergedError, StiffnessProperties, select_solver
 from solidum.math.solvers._shared import CholeskyNotPositiveDefiniteError, _log
 from solidum.math.solvers.diagnostics import (
@@ -129,7 +130,8 @@ class NewtonProblem(Protocol):
 
     ``x`` es el iterado, opaco para el corrector (un vector, una tupla,
     …); ``state`` es lo que devuelve :meth:`assemble` (típicamente
-    ``(K, F_int)``), también opaco. Todas las evaluaciones del paso se
+    ``Assembler.assemble_loaded_system``: ``(K, F_int, forces)``; el monitor
+    de estabilidad lee ``state[0]`` y ``state[1]``), también opaco. Todas las evaluaciones del paso se
     hacen a través de estos métodos, así que un solver nuevo escribe sólo
     su física y hereda el bucle, el backend, el line search y la
     telemetría.
@@ -138,7 +140,25 @@ class NewtonProblem(Protocol):
     def assemble(self, x) -> Any:
         """Ensambla en ``x`` (único ensamblaje por iteración) y devuelve el
         estado que consumen el resto de métodos. Deja el trial de los
-        elementos evaluado en ``x``."""
+        elementos evaluado en ``x``. Con cargas, ``Assembler.
+        assemble_loaded_system(U, self.load_terms(x))``: las cargas que
+        ensambla son las de :meth:`load_terms` (ADR 0047)."""
+
+    def load_terms(self, x=None) -> tuple:
+        """Cargas del paso como ``((carga, coeficiente), …)`` (ADR 0047,
+        punto 5): con ``x``, los coeficientes de ese iterado (en el arco λ es
+        incógnita); sin él, los vigentes. Una sola fuente: :meth:`assemble`
+        ensambla ``load_terms(x)`` y el corrector decide con ``load_terms()``
+        la simetría de la tangente (una carga con presión seguidora puede
+        hacerla no simétrica; su veredicto no depende del coeficiente).
+        Obligatorio: un problema que no lo defina falla antes de ensamblar, en
+        lugar de declarar «sin cargas» en silencio (N5)."""
+
+    # g_start: atributo **obligatorio** (``_PROTOCOL_ATTRIBUTES``): los valores
+    # impuestos al empezar la etapa (``None`` si son nulos), que entran en el
+    # criterio de simetría de la presión seguidora con el par (g₀, g) (ADR
+    # 0047, punto 5; revisión del diff del paso 2a, A2: sin él el veredicto
+    # pasaba a «simétrica», el lado inseguro).
 
     def residual(self, x, state) -> np.ndarray:
         """Residuo completo (todos los DOF) en ``x``."""
@@ -356,6 +376,14 @@ class NewtonCorrector:
         Proveedor perezoso del casi-núcleo del sistema reducido
         (``Assembler.near_nullspace``) para el precondicionador AMG del
         backend iterativo (ADR 0018). Lo ignoran los demás backends.
+    symmetry
+        Proveedor del veredicto de simetría de la tangente,
+        ``symmetry(terms, g_start) -> bool`` (``Assembler.tangent_symmetry``;
+        ADR 0047, punto 5). Se consulta antes de **cada** factorización fresca
+        con los términos de carga vigentes (:meth:`set_load_terms`; ``run``
+        los toma del problema): una presión seguidora o un cambio de apoyos
+        puede volver no simétrica la tangente a mitad del análisis. Sin
+        proveedor, ``is_symmetric`` fijo, como antes.
     """
 
     def __init__(self, convergence: ConvergenceCriterion, *, max_iter: int,
@@ -363,7 +391,7 @@ class NewtonCorrector:
                  linear_algebra: str = "auto",
                  freeze_tangent_after_iter: int | None = None,
                  line_search: bool = False, verbose: bool = True,
-                 near_nullspace=None):
+                 near_nullspace=None, symmetry=None):
         self.convergence = convergence
         self.max_iter = int(max_iter)
         self.is_symmetric = bool(is_symmetric)
@@ -373,6 +401,11 @@ class NewtonCorrector:
         self.verbose = bool(verbose)
         self._is_pd = bool(is_positive_definite)
         self.near_nullspace = near_nullspace
+        self.symmetry = symmetry
+        # Términos de carga vigentes y valores impuestos de partida, para el
+        # proveedor de simetría (ADR 0047, punto 5).
+        self._load_terms: tuple = ()
+        self._g_start = None
         self._linalg = None
         self._linalg_size: int | None = None
         # Factorizaciones retenidas (ADR 0040): la última fresca, que sobrevive
@@ -416,6 +449,46 @@ class NewtonCorrector:
             self._linalg = select_solver(props, override=self.linear_algebra)
             self._linalg_size = n
         return self._linalg
+
+    def set_load_terms(self, terms, g_start=None) -> None:
+        """Términos de carga vigentes (``((carga, coeficiente), …)``) y valores
+        impuestos al empezar la etapa, con los que el proveedor ``symmetry``
+        decide la simetría antes de cada factorización fresca. Los fija cada
+        ``solve`` al empezar (antes de la red de seguridad y del predictor) y
+        ``run`` con los del problema. Actualiza el veredicto en el acto."""
+        terms = tuple(terms)
+        if self.symmetry is None and any(is_follower_load(F) for F, _ in terms):
+            # Validación temprana (revisión del diff del paso 2a, B9): sin
+            # proveedor el veredicto sería el del constructor, que no ve la
+            # rigidez de carga, no simétrica en general.
+            raise TypeError(
+                "NewtonCorrector: los términos de carga tienen presión seguidora y el corrector "
+                "no tiene proveedor de simetría; constrúyalo con "
+                "symmetry=assembler.tangent_symmetry (ADR 0047, punto 5).")
+        self._load_terms = terms
+        self._g_start = g_start
+        self._refresh_symmetry()
+
+    def _refresh_symmetry(self) -> None:
+        if self.symmetry is None:
+            return
+        flag = bool(self.symmetry(self._load_terms, self._g_start))
+        if flag != self.is_symmetric:
+            self.set_symmetric(flag)
+
+    def set_symmetric(self, flag: bool) -> None:
+        """Cambia el veredicto de simetría: suelta el backend y las
+        factorizaciones retenidas (eran de otro tipo de matriz). No toca el
+        inspector pendiente de la red de seguridad (ADR 0019) ni la
+        degradación a LU."""
+        self.is_symmetric = bool(flag)
+        self._linalg = None
+        self._linalg_size = None
+        self._last = None
+        self._frozen = None
+        # ``_chain_ok`` no se toca: tras pivotes perturbados la cadena de
+        # análisis simbólicos queda rota hasta ``release`` (ADR 0040; revisión
+        # del diff del paso 2a, B2).
 
     def _degrade_to_lu(self, n: int):
         _log.warning("Cholesky reportó no-positividad. Degradando a LU para el resto del análisis.")
@@ -534,10 +607,15 @@ class NewtonCorrector:
         ``RuntimeError`` del backend (tangente singular) y lo lanza si la
         solución no es finita."""
         n = A.shape[0]
+        frozen = (self.freeze_tangent_after_iter is not None and self._frozen is not None
+                  and iteration >= self.freeze_tangent_after_iter
+                  and self._frozen.matrix.shape == A.shape)
+        if not frozen:
+            # Veredicto de simetría antes de toda factorización fresca (ADR
+            # 0047, punto 5; revisión del plan del paso 2, P2).
+            self._refresh_symmetry()
         linalg = self._backend(n)
-        if (self.freeze_tangent_after_iter is not None and self._frozen is not None
-                and iteration >= self.freeze_tangent_after_iter
-                and self._frozen.matrix.shape == A.shape):
+        if frozen:
             # Tangente congelada: se resuelve con la matriz de una iteración
             # anterior a propósito, así que el residuo frente a A no significa
             # nada. Si las restricciones cambiaron el número de incógnitas
@@ -601,6 +679,9 @@ class NewtonCorrector:
         self._last = None
         self._frozen = None
         self._chain_ok = True
+        # Los términos del análisis que termina: no se retienen (B8).
+        self._load_terms = ()
+        self._g_start = None
 
     # ------------------------------------------------------------------
     # Bucle de corrección
@@ -630,6 +711,7 @@ class NewtonCorrector:
         ``MAX_STEP_REVISIONS`` (entonces el intento fracasa).
         """
         _check_protocol(problem)
+        self.set_load_terms(problem.load_terms(), problem.g_start)
         # Lo que el observador del paso confirmado pide al problema (ADR
         # 0045), validado antes de ensamblar y no tras confirmar el paso.
         check = getattr(self.accepted_step_observer, "check_problem", None)
@@ -876,8 +958,10 @@ def releases_corrector(solve):
     singular en el último paso) no deja un intento abierto que el commit de
     posproceso de ``solidum.run`` tomaría por un paso sin confirmar.
 
-    Al empezar retira la base de linealización de un análisis de rigidez fija
-    anterior (arranque común del ADR 0048 punto 3).
+    Antes que nada rechaza una presión seguidora entre los argumentos si el
+    solver no la admite (``FOLLOWER_LOADS``, ADR 0047 punto 6 (a)), sin
+    cambiar nada. Al empezar retira la base de linealización de un análisis
+    de rigidez fija anterior (arranque común del ADR 0048 punto 3).
 
     En los solvers estáticos con rigidez actualizada instala al empezar el
     monitor de estabilidad (ADR 0045, :mod:`solidum.math.solvers.stability`)
@@ -885,10 +969,16 @@ def releases_corrector(solve):
     registro y el historial a ``solver.stability``."""
     @functools.wraps(solve)
     def wrapper(self, *args, **kwargs):
+        from solidum.math.solvers._shared import reject_follower_loads
         from solidum.math.solvers.stability import (
             finish_stability_monitor,
             install_stability_monitor,
         )
+        # Guarda de la vía de entrada de la carga (ADR 0047, punto 6 (a)):
+        # una presión seguidora en un solver que no la admite, antes de tocar
+        # nada (ni la base de un análisis anterior ni el monitor; revisión del
+        # plan del paso 2, P10). Un solver N+1 con corrector la hereda.
+        reject_follower_loads(self, *args, *kwargs.values())
         _release_correctors(self)
         # Arranque común (ADR 0048 punto 3): un análisis con corrector confirma
         # el estado, así que retira antes de su primer ensamblaje la base de
@@ -935,15 +1025,20 @@ def _release_correctors(solver) -> None:
 
 #: Métodos obligatorios del protocolo :class:`NewtonProblem` (``revise`` y
 #: ``log_context`` son opcionales).
-_PROTOCOL = ("assemble", "residual", "residual_norm", "calibration_scales",
+_PROTOCOL = ("assemble", "load_terms", "residual", "residual_norm", "calibration_scales",
              "reference_force", "roundoff_force", "x_norm", "correction", "apply",
              "on_converged")
+
+
+#: Atributos obligatorios del protocolo (pueden valer ``None``).
+_PROTOCOL_ATTRIBUTES = ("g_start",)
 
 
 def _check_protocol(problem) -> None:
     """Validación temprana (Reglas §1): un problema de Newton incompleto se
     rechaza antes del primer ensamblaje, con los métodos que le faltan."""
     missing = [name for name in _PROTOCOL if not callable(getattr(problem, name, None))]
+    missing += [name for name in _PROTOCOL_ATTRIBUTES if not hasattr(problem, name)]
     if missing:
         raise TypeError(
             f"{type(problem).__name__} no cumple el protocolo NewtonProblem del "

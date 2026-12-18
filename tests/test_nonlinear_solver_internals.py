@@ -291,13 +291,15 @@ class TestLineSearch(unittest.TestCase):
         R_norm_current = float(np.linalg.norm(F_ext_step[free_dofs]))
 
         solver = NonlinearSolver(asm, line_search=True)
-        # El corrector compartido (ADR 0015) devuelve (alpha, U, (K, F_int),
-        # |incremento|) del punto aceptado; el residuo se reconstruye desde
-        # F_int (un ensamblaje por iteracion).
+        # El corrector compartido (ADR 0015) devuelve (alpha, U, estado,
+        # |incremento|) del punto aceptado, con el estado (K, F_int, cargas)
+        # de assemble_loaded_system (ADR 0047); el residuo se reconstruye
+        # desde F_int (un ensamblaje por iteracion).
         problem = solver.make_problem(F_ext_step, 1.0)
-        alpha, _, (_, F_int_after), _ = solver.corrector.line_search_step(
+        alpha, _, state, _ = solver.corrector.line_search_step(
             problem, U_iter, delta_U, R_norm_current,
         )
+        F_int_after = state[1]
         R_after = float(np.linalg.norm((F_ext_step - F_int_after)[free_dofs]))
 
         self.assertLess(alpha, 1.0,

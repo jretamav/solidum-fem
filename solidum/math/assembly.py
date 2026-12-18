@@ -1,6 +1,7 @@
 # solidum_fem/solidum/math/assembly.py
 import re
-from typing import Callable
+import weakref
+from typing import Callable, NamedTuple
 
 import numpy as np
 import scipy.sparse as sp
@@ -9,12 +10,23 @@ from solidum.bc.constraints import ConstraintSet, reduce_matrix
 from solidum.constants import BATCH_ASSEMBLY_DEFAULT, BATCH_PARALLEL_DEFAULT
 from solidum.core.domain import Domain
 from solidum.core.element import Element
-from solidum.core.load_vector import EquivalentLoadLayout, EquivalentLoads, LoadSamples, LoadVector
+from solidum.core.load_vector import (EquivalentLoadLayout, EquivalentLoads, LoadSamples,
+                                      LoadVector, is_follower_load)
 from solidum.logging import get_logger
 from solidum.math.batch.family import Family, build_families
 from solidum.math.batch.kernels import coo_to_csr_reduce, coo_to_csr_reduce_parallel
 
 _log = get_logger("assembly")
+
+
+class LoadedSystem(NamedTuple):
+    """Sistema ensamblado con sus cargas (``Assembler.assemble_loaded_system``,
+    ADR 0047, punto 3): la tangente con la rigidez de carga de los términos
+    con presión seguidora, las fuerzas internas y cada carga evaluada en el
+    estado (``forces[i]``, sin su coeficiente)."""
+    K: sp.csr_matrix
+    F_int: np.ndarray
+    forces: tuple
 
 
 def _own_linearization(elem) -> bool:
@@ -209,6 +221,13 @@ class Assembler:
         # ``invalidate`` (clave de validez de las bases).
         self._base = None
         self._epoch = 0
+        # Presión seguidora (ADR 0047, puntos 3 y 5): posiciones CSR de los
+        # bloques de cada disposición de caras, por clave de topología; el
+        # veredicto de simetría de elementos y materiales, por clave de
+        # topología, y el de cada presión, por restricciones y g₀.
+        self._follower_positions = weakref.WeakKeyDictionary()
+        self._element_symmetry: tuple | None = None
+        self._load_symmetry = weakref.WeakKeyDictionary()
         # Mientras ``capture_base`` evalúa en u_b (la pasada que da K_b y
         # registra cada punto): esa pasada es la evaluación real del elemento,
         # no su respuesta linealizada. En Δu = 0 las dos dan lo mismo (Taylor
@@ -450,6 +469,8 @@ class Assembler:
         self._M_nodal_key = None
         self._pt_cache = None
         self._hook_cache = {}
+        # Un material cambiado dentro de un elemento puede cambiar la simetría.
+        self._element_symmetry = None
 
     def _elements(self) -> list:
         return list(self.domain.elements.values())
@@ -585,6 +606,178 @@ class Assembler:
         if linearized:
             return self.assemble_non_linear_system(U, linearized=True)[1]
         return self.assemble_non_linear_system(U)[1]
+
+    # ------------------------------------------------------------------
+    # Sistema con cargas: presión seguidora (ADR 0047, punto 3)
+    # ------------------------------------------------------------------
+
+    def assemble_loaded_system(self, U_current: np.ndarray, terms) -> LoadedSystem:
+        """Tangente, fuerzas internas y cargas evaluadas en ``U_current``.
+
+        ``terms`` es una secuencia de ``(carga, coeficiente)``. Devuelve
+        :class:`LoadedSystem` ``(K, F_int, forces)`` con ``K = K_T + Σ cᵢ·K_L,i(U)``
+        y ``forces[i]`` la carga ``i`` en ``U`` sin su coeficiente: la misma
+        carga si no tiene presión seguidora; si la tiene (``FollowerLoad``),
+        su parte fija más ``f(U)``, con las cargas equivalentes de la parte
+        fija. Sin presión seguidora entre los términos, ``K`` y ``F_int`` son
+        los de :meth:`assemble_non_linear_system`, bit a bit.
+
+        ``K_L`` se suma sobre el patrón CSR en caché (cada cara cae en el
+        bloque de su elemento: sin patrón nuevo ni análisis simbólico nuevo;
+        ADR 0040), una sola vez por evaluación con la presión combinada
+        ``Σ cᵢ·pᵢ`` (``K_L`` es lineal en ``p``; revisión del plan del paso 2,
+        P5); ``f`` se evalúa por término. La evaluación no se guarda en caché
+        por ``U`` (M7). Con una base de linealización instalada, una presión
+        seguidora es error: los análisis de rigidez fija usan la carga
+        linealizada en su base (ADR 0047, punto 7; N9)."""
+        terms = tuple(terms)
+        followers = [(i, F, float(c)) for i, (F, c) in enumerate(terms) if is_follower_load(F)]
+        if followers and self._base is not None and not self._capturing:
+            raise ValueError(
+                "assemble_loaded_system: una presión seguidora no se ensambla con una base de "
+                "linealización instalada (ADR 0047, punto 7): un análisis de rigidez fija usa "
+                "la carga linealizada en su base.")
+        K, F_int = self.assemble_non_linear_system(U_current)
+        if not followers:
+            return LoadedSystem(K, F_int, tuple(F for F, _ in terms))
+        from solidum.math.follower_pressure import (
+            check_follower_ndof,
+            evaluate_follower_pressure,
+            follower_dof_maps,
+        )
+        U = np.asarray(U_current, dtype=np.float64)
+        for _, F, _ in followers:
+            check_follower_ndof(F, U.size)
+        forces = [F for F, _ in terms]
+        domain = self.domain
+        if len(followers) == 1:
+            i, F, c = followers[0]
+            layout = F.follower.layout
+            maps = follower_dof_maps(layout, domain)
+            if c != 0.0:
+                f, blocks = evaluate_follower_pressure(F.follower, U, maps, stiffness=True)
+                self._add_load_stiffness(K, layout, blocks, c)
+            else:
+                f = evaluate_follower_pressure(F.follower, U, maps)
+            forces[i] = LoadVector(F.fixed.view(np.ndarray) + f, F.fixed.equivalent_loads)
+        else:
+            combined = None
+            for i, F, c in followers:
+                maps = follower_dof_maps(F.follower.layout, domain)
+                f = evaluate_follower_pressure(F.follower, U, maps)
+                forces[i] = LoadVector(F.fixed.view(np.ndarray) + f, F.fixed.equivalent_loads)
+                combined = (F.follower.scaled(c) if combined is None
+                            else combined.plus(F.follower, c))
+            if not combined.is_zero():
+                layout = combined.layout
+                _, blocks = evaluate_follower_pressure(
+                    combined, U, follower_dof_maps(layout, domain), stiffness=True)
+                self._add_load_stiffness(K, layout, blocks, 1.0)
+        return LoadedSystem(K, F_int, tuple(forces))
+
+    def _add_load_stiffness(self, K, layout, blocks, coefficient: float) -> None:
+        """Suma ``coeficiente·K_L`` de los bloques ``[(j, gdl, K_g)]`` del grupo
+        ``j`` de ``layout`` en ``K.data`` (matriz recién creada por
+        :meth:`_to_csr`, que nadie más posee)."""
+        positions = self._follower_block_positions(layout)
+        for j, _, K_g in blocks:
+            values = K_g.reshape(-1)
+            if coefficient != 1.0:
+                values = coefficient * values
+            np.add.at(K.data, positions[j], values)
+
+    def _follower_block_positions(self, layout) -> tuple:
+        """Posición en ``K.data`` de cada entrada de los bloques de cada grupo
+        de ``layout`` (orden ``[cara, a, b]``), en caché por disposición y
+        clave de topología. Comprueba que cada cara siga en el modelo tal como
+        se construyó la carga y que cada par (fila, columna) esté en el patrón
+        (revisión del plan del paso 2, P6): ``searchsorted`` daría una posición
+        ajena sin avisar."""
+        from solidum.math.follower_pressure import follower_dof_maps
+        key = self._topology_key
+        hit = self._follower_positions.get(layout)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        maps = follower_dof_maps(layout, self.domain)
+        ndof = self.ndof
+        row_of = np.repeat(np.arange(ndof, dtype=np.int64), np.diff(self._csr_indptr))
+        csr_keys = row_of * ndof + self._csr_indices
+        nnz = csr_keys.size
+        positions = []
+        for dofs in maps:
+            flat = dofs.reshape(dofs.shape[0], -1).astype(np.int64)
+            m = flat.shape[1]
+            rows = np.repeat(flat, m, axis=1).reshape(-1)
+            cols = np.tile(flat, (1, m)).reshape(-1)
+            wanted = rows * ndof + cols
+            pos = np.searchsorted(csr_keys, wanted)
+            if pos.size and (pos.max() >= nnz or np.any(csr_keys[pos] != wanted)):
+                raise ValueError(
+                    "Presión seguidora: carga construida para otro estado del modelo (un par de "
+                    "grados de libertad de una cara cargada no está en el patrón de la "
+                    "rigidez); construya la carga de nuevo con el modelo actual.")
+            pos.setflags(write=False)
+            positions.append(pos)
+        positions = tuple(positions)
+        self._follower_positions[layout] = (key, positions)
+        return positions
+
+    # ------------------------------------------------------------------
+    # Simetría de la tangente (ADR 0047, punto 5)
+    # ------------------------------------------------------------------
+
+    def tangent_asymmetry(self, terms=(), g_start=None) -> str | None:
+        """Causa de que la tangente reducida no sea simétrica, o ``None``:
+        primero los elementos y materiales (``PRESERVES_SYMMETRY``,
+        ``IS_SYMMETRIC``), en caché por clave de topología; después los
+        términos de carga con presión seguidora (:meth:`load_asymmetry`). Es
+        el proveedor del corrector y del monitor de estabilidad: sin presión
+        seguidora cuesta una consulta de diccionario (revisión del plan del
+        paso 2, P3)."""
+        key = self._current_topology_key()
+        if self._element_symmetry is None or self._element_symmetry[0] != key:
+            from solidum.math.solvers._shared import asymmetric_component
+            name = asymmetric_component(self.domain)
+            self._element_symmetry = (
+                key, None if name is None else f"la tangente de {name} no es simétrica")
+        if self._element_symmetry[1] is not None:
+            return self._element_symmetry[1]
+        return self.load_asymmetry(terms, g_start)
+
+    def tangent_symmetry(self, terms=(), g_start=None) -> bool:
+        """``True`` si la tangente reducida es simétrica (:meth:`tangent_asymmetry`)."""
+        return self.tangent_asymmetry(terms, g_start) is None
+
+    def load_asymmetry(self, terms, g_start=None) -> str | None:
+        """Causa de que los términos de carga ``terms`` (``(carga,
+        coeficiente)``) hagan no simétrica la tangente reducida, o ``None``.
+        Sólo cuentan los que tienen presión seguidora, con el criterio
+        estructural de la spec ``Quad4TL`` §12 aplicado a cada término (su
+        veredicto no depende del coeficiente) con las restricciones vigentes
+        y los valores impuestos de partida ``g_start``. En caché por presión
+        (objeto inmutable, referencia débil), restricciones, ``g₀`` y
+        topología: nunca el ``id()`` de un objeto efímero (N5). La topología
+        es defensiva: hoy la cubre el objeto ``ConstraintSet``, que cambia con
+        los apoyos y el número de grados de libertad (una mutación que la
+        quite no cambia ningún veredicto, revisión del diff del paso 2a)."""
+        pressures = [F.follower for F, _ in terms if is_follower_load(F)]
+        if not pressures:
+            return None
+        from solidum.math.follower_pressure import follower_term_asymmetry
+        cs = self.constraint_set
+        topology = self._current_topology_key()
+        # Los bytes, no su hash: una colisión daría un veredicto equivocado.
+        g_key = None if g_start is None else np.asarray(g_start, dtype=float).tobytes()
+        for pressure in pressures:
+            hit = self._load_symmetry.get(pressure)
+            if hit is not None and hit[0] is cs and hit[1] == g_key and hit[2] == topology:
+                cause = hit[3]
+            else:
+                cause = follower_term_asymmetry(pressure, self.domain, cs, g_start)
+                self._load_symmetry[pressure] = (cs, g_key, topology, cause)
+            if cause is not None:
+                return cause
+        return None
 
     def forget_converged_forces(self) -> None:
         """Olvida las fuerzas del paso confirmado (ADR 0040, punto 4).
@@ -1721,6 +1914,49 @@ class Assembler:
         self.equivalent_loads = dict(zip(ids, blocks))
         self.equivalent_loads_version += 1
         return LoadVector(F, EquivalentLoads(layout, np.concatenate(blocks), channel))
+
+    def follower_pressure(self, loads):
+        """Presión seguidora sobre bordes (2D) o caras (3D) de sólidos TL (ADR
+        0047, punto 10): actúa sobre la cara **deformada**, con su normal y su
+        área actuales (``p > 0`` comprime, Reglas §5).
+
+        ``loads``: iterable de ``(elemento, "edge" | "face", índice, p)`` con
+        ``p`` constante o campo ``p(X)`` de la posición de **referencia** (Q1).
+        Varias entradas sobre la misma cara suman su presión. Devuelve una
+        ``FollowerLoad``, que se combina con las demás cargas con ``+`` y
+        ``a·F`` y no es un arreglo: la evalúa el análisis (los estáticos no
+        lineales la siguen; el lineal la aplica sobre la geometría inicial).
+        Para una presión muerta sobre un TL, la tracción ``t = −p·n`` con
+        ``compute_edge_traction``/``compute_face_traction`` (U2)."""
+        from solidum.math.follower_pressure import build_follower_load, supports_follower_pressure
+        self._ensure_topology()
+        entries = []
+        for i, entry in enumerate(loads):
+            try:
+                element, kind, index, p = entry
+            except (TypeError, ValueError):
+                raise ValueError(f"follower_pressure: la entrada {i} debe ser (elemento, "
+                                 f"'edge' | 'face', índice, p); se recibió {entry!r}.") from None
+            if self.domain.elements.get(getattr(element, "id", None)) is not element:
+                raise ValueError(f"follower_pressure: la entrada {i}: el elemento "
+                                 f"{getattr(element, 'id', element)!r} no es de este modelo.")
+            name = type(element).__name__
+            if not supports_follower_pressure(element):
+                raise ValueError(f"follower_pressure: el elemento {element.id} ({name}) no "
+                                 f"admite la presión seguidora: sólo los sólidos de "
+                                 f"desplazamientos grandes (TL).")
+            if isinstance(index, bool) or not isinstance(index, (int, np.integer)):
+                raise ValueError(f"follower_pressure: la entrada {i}: el índice {index!r} no es "
+                                 f"un entero.")
+            # El tipo de cara frente a la dimensión y el rango los decide el
+            # elemento, con su texto (un solo validador; revisión del diff del
+            # paso 2a, B6).
+            try:
+                element.follower_surface_data(kind, int(index))
+            except ValueError as exc:
+                raise ValueError(f"follower_pressure: la entrada {i}: {exc}") from None
+            entries.append((element, kind, int(index), p))
+        return build_follower_load(self.domain, entries)
 
     def assemble_body_load(self, b) -> np.ndarray:
         """Acumula la integral consistente de fuerza de cuerpo uniforme.

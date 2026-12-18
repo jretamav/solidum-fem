@@ -21,7 +21,8 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from solidum.constants import CONVERGENCE_ROUNDOFF_FACTOR, INITIAL_CONDITION_MPC_RTOL
-from solidum.core.load_vector import LoadVector, as_load_vector, equivalent_loads_of
+from solidum.core.load_vector import (LoadVector, as_load_vector, equivalent_loads_of,
+                                      is_follower_load)
 from solidum.logging import get_logger
 from solidum.math.convergence import roundoff_vector
 from solidum.math.linalg.eigen import massless_dofs
@@ -133,6 +134,8 @@ class TransientTerminationMixin:
             state = np.asarray(previous.U, dtype=float)
             t0 = 0.0
             constant = as_load_vector(previous.F_applied, previous.equivalent_loads)
+            # Guarda al encadenar, no en el primer paso (ADR 0047, punto 6 (b)).
+            reject_follower_loads(self, constant)
             static = True
         elif isinstance(previous, TransientResult) and not self._is_thermal:
             state = previous.u_history[:, -1]
@@ -219,7 +222,10 @@ class TransientTerminationMixin:
     def _external_load(self, t: float, ndof: int):
         """``(F_crudo, F)`` en ``t``: la carga constante más ``F_func(t)``. El
         crudo conserva las cargas equivalentes por elemento (ADR 0027)."""
-        raw, F = external_load(self.F_func, t, ndof)
+        raw, F = external_load(self.F_func, t, ndof, solver=self)
+        # Guarda de la carga del instante (ADR 0047, punto 6 (b)): también la
+        # constante de un análisis que continúa otro.
+        reject_follower_loads(self, self.constant_load)
         if self.constant_load is None:
             return raw, F
         total = self.constant_load if raw is None else self.constant_load + raw
@@ -380,13 +386,16 @@ class LinearizedStateMixin:
         return base.K
 
 
-def external_load(F_func, t: float, ndof: int):
+def external_load(F_func, t: float, ndof: int, *, solver=None):
     """``(F_crudo, F)``: lo que devuelve ``F_func(t)`` (un ``LoadVector`` lleva
     sus cargas equivalentes, ADR 0027) y su vector global ``(ndof,)``;
-    ``(None, 0)`` sin ``F_func``."""
+    ``(None, 0)`` sin ``F_func``. Con ``solver``, la guarda de la presión
+    seguidora de la carga del instante (ADR 0047, punto 6 (b))."""
     if F_func is None:
         return None, np.zeros(ndof)
     raw = F_func(t)
+    if solver is not None:
+        reject_follower_loads(solver, raw)
     return raw, np.asarray(raw, dtype=float).reshape(ndof)
 
 
@@ -462,6 +471,126 @@ def static_perturbation(solver, continues_state: bool, options: dict | None = No
     if isinstance(solver, type):
         return solver_fixed_stiffness(cls, options or {})
     return fixed_stiffness(solver)
+
+
+# ---------------------------------------------------------------------------
+# Presión seguidora: modo de cada análisis, evaluación y guardas (ADR 0047)
+# ---------------------------------------------------------------------------
+
+#: La presión sigue a la cara deformada (análisis de rigidez actualizada).
+FOLLOWS = "follows"
+#: La presión se linealiza en el estado base (análisis de rigidez fija).
+LINEARIZES = "linearizes"
+
+
+def declares_follower_loads(cls):
+    """``FOLLOWER_LOADS`` declarado **en el cuerpo** de la clase ``cls`` (no
+    heredado; ADR 0047 punto 6, M5), o ``None`` si no lo declara."""
+    return cls.__dict__.get("FOLLOWER_LOADS")
+
+
+def follower_mode(solver) -> str | None:
+    """Cómo trata ``solver`` (instancia) una presión seguidora (ADR 0047,
+    punto 6): :data:`FOLLOWS` si la admite y su rigidez se actualiza con el
+    estado (la presión sigue a la cara), :data:`LINEARIZES` si la admite y es
+    de rigidez fija (se linealiza en su base), ``None`` si no la admite. Única
+    regla: la leen las guardas, el resultado y el escritor."""
+    if declares_follower_loads(type(solver)) is not True:
+        return None
+    return LINEARIZES if fixed_stiffness(solver) else FOLLOWS
+
+
+def follower_capable_solvers() -> tuple[list[str], list[str]]:
+    """Solvers registrados que admiten la presión seguidora (``FOLLOWER_LOADS``
+    verdadero en su cuerpo), para los mensajes: ``(la siguen, la aplican
+    sobre la geometría inicial)``, según su rigidez fija. La lista sale del
+    registro, no del texto (revisión del plan del paso 2, P10)."""
+    from solidum.registry import SolverRegistry
+    follows, linear = [], []
+    for name in SolverRegistry.names():
+        cls = SolverRegistry.get(name)
+        if declares_follower_loads(cls) is True:
+            (linear if solver_fixed_stiffness(cls, {}) else follows).append(name)
+    return follows, linear
+
+
+def follower_unsupported_error(solver_name: str):
+    """Error de un análisis que no admite la presión seguidora (texto E3)."""
+    from solidum.core.follower_load import FollowerLoadError
+    follows, linear = follower_capable_solvers()
+    applies = (f"; {', '.join(linear)} la aplica{'n' if len(linear) > 1 else ''} sobre la "
+               f"geometría inicial" if linear else "")
+    return FollowerLoadError(
+        f"{solver_name}: la carga tiene presión seguidora (actúa sobre la cara deformada) y "
+        f"este análisis todavía no la admite. La siguen a la cara: {', '.join(follows)}"
+        f"{applies}. Para una presión muerta: follower: false en el YAML, o la tracción "
+        f"−p·n en Python (compute_edge_traction, compute_face_traction).")
+
+
+def follower_base_error(solver_name: str):
+    """Error de un análisis de rigidez fija sobre un estado con presión
+    seguidora (texto E4; base capturada con presión, paso 4 del ADR 0047)."""
+    from solidum.core.follower_load import FollowerLoadError
+    return FollowerLoadError(
+        f"{solver_name}: el análisis anterior tiene presión seguidora; continuarlo con un "
+        f"análisis de rigidez fija exige linealizar esa carga en su estado final, y eso "
+        f"todavía no está disponible.")
+
+
+def follower_new_load_error(solver_name: str):
+    """Error de una presión seguidora **nueva** aplicada con un análisis de
+    rigidez fija sobre una etapa no lineal (texto E5; perturbación, paso 4
+    del ADR 0047; revisión del diff del paso 2a, A3: E4 habla de la etapa
+    anterior y aquí la presión es la carga nueva)."""
+    from solidum.core.follower_load import FollowerLoadError
+    return FollowerLoadError(
+        f"{solver_name}: la carga nueva tiene presión seguidora; aplicarla sobre el estado "
+        f"deformado de la etapa anterior exige linealizarla en ese estado, y eso todavía no "
+        f"está disponible.")
+
+
+def reject_follower_loads(solver, *loads) -> None:
+    """Guarda de una vía de entrada de la carga (ADR 0047, punto 6, G2): si
+    alguna de ``loads`` tiene presión seguidora y ``solver`` no la admite,
+    error E3. No cambia nada del modelo."""
+    if follower_mode(solver) is None and any(is_follower_load(F) for F in loads):
+        raise follower_unsupported_error(type(solver).__name__)
+
+
+def warn_follower_after_linear(previous, mode, solver_name: str) -> None:
+    """Aviso A1 (ADR 0047, punto 8; revisión del plan del paso 2, P13): un
+    análisis que sigue a la cara continúa un estático lineal con presión
+    seguidora. Sin caso especial: el primer paso reequilibra (lo avisa
+    también ``check_initial_equilibrium``); esto explica por qué. Lo emiten
+    ``run`` y las etapas del YAML, que ven ``previous.linearization``."""
+    if (mode == FOLLOWS and getattr(previous, "linearization", None) is not None
+            and is_follower_load(getattr(previous, "F_applied", None))):
+        _log.warning(
+            f"{solver_name}: la etapa anterior es un análisis lineal: su presión actuó sobre la "
+            f"geometría inicial y ahora sigue a la cara deformada, así que el primer paso "
+            f"reequilibra.")
+
+
+def applied_load(F, U, assembler, mode):
+    """La carga aplicada por un análisis de modo ``mode`` (:func:`follower_mode`)
+    en el estado ``U``: la **única** evaluación de la carga del resultado, la
+    historia, ``External_Forces`` y las reacciones (ADR 0047, puntos 7 y 9).
+
+    Sin parte seguidora, ``F`` tal cual. Con ella: en un análisis que la
+    sigue, ``F.evaluate(U)``; en uno de rigidez fija con la base virgen (o sin
+    base), ``F.evaluate(0)`` (la presión actúa como muerta, punto 7); con una
+    base capturada, error E4 (paso 4)."""
+    if not is_follower_load(F):
+        return F
+    domain = assembler.domain
+    if mode == FOLLOWS:
+        return F.evaluate(U, domain)
+    if mode == LINEARIZES:
+        base = assembler.linearization_base
+        if base is not None and not base.virgin:
+            raise follower_base_error(base.source or "el análisis")
+        return F.evaluate(np.zeros(domain.total_dofs), domain)
+    raise follower_unsupported_error("el análisis")
 
 
 def base_constant(base, T, g) -> np.ndarray:

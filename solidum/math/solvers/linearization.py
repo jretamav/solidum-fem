@@ -28,6 +28,7 @@ import itertools
 
 import numpy as np
 
+from solidum.core.load_vector import has_load, is_follower_load
 from solidum.logging import get_logger
 
 _log = get_logger("solvers")
@@ -300,7 +301,7 @@ def _warn_linear_static_load(previous, base, solver: str, assembler) -> None:
         return
     if not base.zero:
         return
-    loaded = bool(np.any(np.asarray(previous.F_applied, dtype=float)))
+    loaded = has_load(previous.F_applied)
     # Valores impuestos del modelo (apoyos desplazados y términos de las
     # restricciones lineales): los del estático lineal que se continúa.
     imposed = bool(np.any(assembler.imposed_values()))
@@ -505,6 +506,13 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
         _warn_linear_static_load(previous, base, solver, assembler)
         return base
     from solidum.results import SolveResult, TransientResult
+    from solidum.math.solvers._shared import follower_base_error
+    # Base capturada con presión seguidora (ADR 0047, punto 6 (d); N1): su
+    # rigidez de carga K_load es el paso 4. Condición propia de la captura,
+    # independiente de la declaración del solver.
+    if (is_follower_load(getattr(previous, "F_applied", None))
+            or is_follower_load(getattr(previous, "F_constant", None))):
+        raise follower_base_error(solver)
     if isinstance(previous, SolveResult):
         U = previous.U
     elif isinstance(previous, TransientResult):

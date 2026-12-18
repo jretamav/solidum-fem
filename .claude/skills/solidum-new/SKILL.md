@@ -305,6 +305,16 @@ from solidum.registry import SolverRegistry
 class {{Name}}:
     """{{Descripción de una línea}}."""
 
+    #: Familia del entrypoint (ADR 0002): "static", "transient", "modal"...
+    PIPELINE_KIND = "{{familia}}"
+    #: Rigidez fija (ADR 0043, ADR 0048): True si no se actualiza con el estado.
+    FIXED_STIFFNESS = {{True|False}}
+    #: Presión seguidora (ADR 0047, punto 6), en el cuerpo de la clase (no se
+    #: hereda: lo exige el barrido): True si el solver la admite (la carga
+    #: entra por los términos de su problema, ``load_terms``); False si no
+    #: (las guardas la rechazan con su texto).
+    FOLLOWER_LOADS = {{True|False}}
+
     def __init__(self, assembler, convergence: Optional[ConvergenceCriterion] = None,
                  {{otros_params}}, linear_algebra: str = "auto"):
         self.assembler = assembler
@@ -320,6 +330,9 @@ class {{Name}}:
             # Modos de cuerpo rígido para el AMG del solver iterativo
             # (ADR 0018); perezoso: sólo se calcula si se pide 'iterative'.
             near_nullspace=assembler.near_nullspace,
+            # Veredicto de simetría antes de cada factorización fresca, con
+            # las cargas del paso (ADR 0047, punto 5).
+            symmetry=assembler.tangent_symmetry,
         )
         # TODO: parámetros adicionales. Imposición de Dirichlet: usa
         # assembler.reduce(K, F, U_current=..., load_factor=...) y
@@ -340,10 +353,16 @@ class {{Name}}:
         # movimiento libre descrito. En un solver dinámico o modal NO se
         # llama: un modelo libre es legítimo cuando hay masa o capacidad.
         ensure_statically_restrained(self.assembler, type(self).__name__)
+        # Antes de la primera factorización (red de seguridad, predictor):
+        #   self.corrector.set_load_terms(((F_ext_global, 0.0),), None)
         # Por paso: construir un objeto con el protocolo NewtonProblem
-        # (assemble, residual, residual_norm, calibration_scales,
+        # (assemble, load_terms, residual, residual_norm, calibration_scales,
         # reference_force, roundoff_force, x_norm, correction, apply,
-        # on_converged y
+        # on_converged; ADR 0047: load_terms(x=None) da las cargas
+        # ((carga, coeficiente), …) y assemble(x) ensambla exactamente ésas con
+        # self.assembler.assemble_loaded_system(U, self.load_terms(x)), cuyo
+        # estado es (K, F_int, forces): el residuo usa forces, la carga
+        # evaluada en U, nunca la definición como arreglo; y
         # revise(x) -> self.assembler.revise_all_steps(U): revisión del paso
         # convergido, ADR 0041; sin ella el ensamblador rechaza el commit si
         # hay elementos que la piden). Si el solver es estático con rigidez

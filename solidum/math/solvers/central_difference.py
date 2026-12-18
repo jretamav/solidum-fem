@@ -166,6 +166,10 @@ class CentralDifferenceSolver(TransientTerminationMixin):
     #: YAML y los mensajes la leen sin construir el solver
     #: (``_shared.solver_fixed_stiffness``).
     FIXED_STIFFNESS_OPTION = "nonlinear"
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     @property
     def FIXED_STIFFNESS(self) -> bool:  # noqa: N802 — contrato declarativo

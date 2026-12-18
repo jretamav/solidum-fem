@@ -83,6 +83,10 @@ class ModalSolver(LinearizedStateMixin):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = True
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,

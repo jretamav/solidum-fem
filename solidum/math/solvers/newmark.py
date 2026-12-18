@@ -127,6 +127,10 @@ class NewmarkSolver(TransientTerminationMixin):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = True
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,
@@ -312,7 +316,7 @@ class _DynamicNewtonProblem:
     El iterado ``x`` es ``(u, u̇, ü, ü_libre)``; la incógnita del Newton es
     ``ü_libre`` y ``u``, ``u̇`` se reconstruyen con los correctores de Newmark
     (``u = ũ + βΔt²·ü``, ``u̇ = ũ̇ + γΔt·ü``) y con ``T`` (Dirichlet y MPC).
-    El estado es ``(K_t, F_int)``. ``residual_fn(F_int, u̇, ü)`` es la forma
+    El estado es ``(K_t, F_int, forces)``. ``residual_fn(F_int, u̇, ü)`` es la forma
     del residuo dinámico del solver (Newmark o HHT-α) y ``jac_scale`` el
     factor ``(1+α)`` que HHT aplica a los términos de rigidez y
     amortiguamiento del jacobiano.
@@ -333,6 +337,10 @@ class _DynamicNewtonProblem:
         self.beta_dt2 = float(beta_dt2)
         self.gamma_dt = float(gamma_dt)
         self.F_ext_next = F_ext_next
+        # Protocolo (ADR 0047): los valores impuestos de los transitorios
+        # siguen su propia función del tiempo; sin presión seguidora (paso 3)
+        # no entran en ningún criterio.
+        self.g_start = None
         self.residual_fn = residual_fn
         self.jac_scale = float(jac_scale)
 
@@ -348,8 +356,14 @@ class _DynamicNewtonProblem:
 
     # --- protocolo ----------------------------------------------------------
 
+    def load_terms(self, x=None):
+        # La carga del instante como término único (ADR 0047): hoy un vector
+        # fijo; la presión seguidora en los transitorios es el paso 3 y la
+        # rechaza la guarda de la carga del instante.
+        return ((self.F_ext_next, 1.0),)
+
     def assemble(self, x):
-        return self.assembler.assemble_non_linear_system(x[0])
+        return self.assembler.assemble_loaded_system(x[0], self.load_terms(x))
 
     def residual(self, x, state):
         return self.residual_fn(state[1], x[1], x[2])
@@ -459,6 +473,10 @@ class NewtonNewmarkSolver(NewmarkSolver):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = False
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,
@@ -518,6 +536,8 @@ class NewtonNewmarkSolver(NewmarkSolver):
             line_search=self.line_search,
             verbose=False,
             near_nullspace=assembler.near_nullspace,
+            # Simetría antes de cada factorización fresca (ADR 0047, punto 5).
+            symmetry=assembler.tangent_symmetry,
         )
 
     def _begin_trace(self) -> None:
@@ -782,6 +802,10 @@ class HHTSolver(NewmarkSolver):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = True
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,
@@ -1031,6 +1055,10 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
     #: interfaz unilaterales (el contacto). Lo exige el barrido de solvers.
     FIXED_STIFFNESS = False
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(
         self,

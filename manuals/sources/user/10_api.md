@@ -71,7 +71,8 @@ M = modelo.assembler.assemble_mass_matrix()
 | Campo | Contenido |
 |---|---|
 | `U` | Solución global (desplazamientos y giros, o temperaturas), shape `(n_dof,)`. |
-| `F_applied` | Cargas que ve el sistema (nodales más equivalentes de elemento), escaladas por el factor de carga final. |
+| `F_applied` | Definición de la carga aplicada (nodales más equivalentes de elemento), escalada por el factor de carga final: un `LoadVector` o, con presión seguidora, una `FollowerLoad`, que no es un arreglo (ver «Presión seguidora»). Una etapa siguiente la recibe así y la mantiene seguidora. |
+| `applied_forces` | La carga que aplicó el análisis, evaluada: con presión seguidora, sobre la cara deformada del estado final en un análisis no lineal y sobre la geometría inicial en uno lineal; sin ella, la misma `F_applied`. Con ella se calculan las reacciones. |
 | `R` | Reacciones de los **apoyos**, shape `(n_dof,)`: los grados de libertad con valor prescrito y las restricciones multipunto que actúan como apoyo (un rodillo oblicuo). Ceros en el resto. |
 | `reactions_by_node` | `{nodo: {dof: valor}}` de `R`: los nodos con algún valor prescrito y los grados de libertad de las restricciones multipunto de apoyo. |
 | `constraint_forces` | Fuerzas de restricción de las restricciones multipunto de **unión** (atado de mallas, periodicidad, unión rígida), shape `(n_dof,)`; ceros si no hay. |
@@ -85,7 +86,21 @@ M = modelo.assembler.assemble_mass_matrix()
 | `equivalent_loads` | Cargas equivalentes de la carga distribuida restadas, por elemento, para dar `element_forces`: las que lleva la carga aplicada (`LoadVector`, ADR 0027); una etapa siguiente las hereda con su carga constante. |
 | `condition_estimate` | Número de condición estimado de la rigidez (escalada por la diagonal) en el análisis lineal: $\log_{10}$ de este valor acota las cifras que la solución puede haber perdido de unas 16; por encima de $10^{12}$ Solidum avisa (capítulo «Diagnóstico de Problemas»). `None` en los análisis no lineales y con el solver iterativo. |
 
-Las reacciones y las fuerzas de restricción cumplen `F_int − F_applied = R + constraint_forces`: el equilibrio global es `ΣR + ΣF_applied = 0` por dirección, y las fuerzas de restricción suman cero porque sólo transmiten fuerza entre partes de la estructura. El criterio que separa una restricción multipunto de apoyo de una de unión se explica en la sección `linear_constraints` del capítulo «Archivo de Entrada YAML». En el problema térmico `R` es el flujo de calor nodal en los nodos con temperatura impuesta.
+Las reacciones y las fuerzas de restricción cumplen `F_int − applied_forces = R + constraint_forces`: el equilibrio global es `ΣR + Σapplied_forces = 0` por dirección (sin presión seguidora, `applied_forces` es `F_applied`), y las fuerzas de restricción suman cero porque sólo transmiten fuerza entre partes de la estructura. El criterio que separa una restricción multipunto de apoyo de una de unión se explica en la sección `linear_constraints` del capítulo «Archivo de Entrada YAML». En el problema térmico `R` es el flujo de calor nodal en los nodos con temperatura impuesta.
+
+## Presión seguidora
+
+En los sólidos de desplazamientos grandes (los TL, ADR 0046) una presión puede **seguir** a la cara deformada, con su normal y su área actuales (ADR 0047; `p > 0` comprime). Se construye con el ensamblador, junto a las demás cargas distribuidas:
+
+```python
+F = asm.follower_pressure([(el, "edge", 2, 6.0) for el in elementos_de_arriba])   # 2D: bordes
+F = asm.follower_pressure([(el, "face", k, p_de_X) for el, k in caras])            # 3D: caras
+F_total = F + asm.assemble_self_weight(...)                                       # se combina con +
+r = solidum.run(dom, assembler=asm, solver=NonlinearSolver(asm), F_applied=F_total)
+r.applied_forces        # la carga sobre la cara deformada del estado final
+```
+
+`p` es un número o un campo `p(X)` de la posición **inicial** del punto. La carga es una `FollowerLoad`: no es un arreglo, y usarla como tal (`F[i]`, `np.asarray(F)`) da un error que pide evaluarla en un estado (`F.evaluate(U, domain)`) o tomar su parte fija (`F.fixed`); la carga que aplicó un análisis está en `resultado.applied_forces`. La siguen a la cara `NonlinearSolver`, `ArcLengthSolver` e `IndirectDisplacementSolver`, con su rigidez de carga en la tangente (no simétrica en general: Solidum lo decide por la geometría de las caras cargadas y los apoyos, y elige el resolvedor); `LinearSolver` la aplica sobre la geometría inicial, como presión muerta. Los análisis en el tiempo, el modal, el armónico y el espectral todavía no la admiten y lo dicen con un error. Una presión **muerta** sobre un TL es la tracción `t = −p·n` de `compute_edge_traction`/`compute_face_traction`.
 
 ## Cargas distribuidas y sus cargas equivalentes
 

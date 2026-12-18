@@ -27,10 +27,11 @@ from typing import Any, Callable
 import numpy as np
 
 from solidum.core.domain import Domain
-from solidum.core.load_vector import LoadVector, as_load_vector
+from solidum.core.load_vector import LoadVector, as_load_vector, is_load
 from solidum.math.assembly import Assembler
-from solidum.math.solvers._shared import (fixed_stiffness, reject_perturbation,
-                                           static_perturbation)
+from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
+                                           reject_follower_loads, reject_perturbation,
+                                           static_perturbation, warn_follower_after_linear)
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
     HarmonicSolver,
     LinearSolver,
@@ -164,6 +165,10 @@ def run(
 
     if previous is not None:
         reject_perturbation(previous, "run")
+    # Presión seguidora en un solver que no la admite (ADR 0047, punto 6):
+    # antes de tocar nada, para todo solver estático llamado por ``run``.
+    reject_follower_loads(solver, F_applied,
+                          None if previous is None else previous.F_applied)
     if static_perturbation(solver, previous is not None):
         # Perturbación lineal sobre el estado de la etapa (ADR 0031): no lo
         # cambia ni comitea; reacciones y fuerzas internas lineales.
@@ -173,8 +178,10 @@ def run(
         return result
 
     stage_kwargs = None
+    mode = follower_mode(solver)
     if previous is not None:
         stage_kwargs = {"u0": previous.U, "constant_load": previous.F_applied}
+        warn_follower_after_linear(previous, mode, type(solver).__name__)
     U = _invoke_solve(solver, F_applied, step_callback, stage_kwargs)
 
     # Metadatos que el solver expone tras resolver (ADR 0002). Un solver sin
@@ -195,7 +202,7 @@ def run(
     # ADR 0027) y la aritmética las combina: ``F_total`` lleva las de la
     # carga constante con factor 1 y las de la que crece con λ.
     F_variable = F_applied
-    if not isinstance(F_variable, LoadVector):
+    if not is_load(F_variable):
         F_variable = as_load_vector(F_variable, _plain_variable_equivalent_loads(
             assembler, previous))
     F_total = F_variable * lambda_final
@@ -218,6 +225,9 @@ def run(
         assembler.commit_output_stresses()
     result = build_solve_result(
         domain, assembler, U, F_total,
+        # La carga que aplicó el análisis (ADR 0047, punto 8): con presión
+        # seguidora, en U si la sigue y sobre la geometría inicial si es lineal.
+        applied_forces=applied_load(F_total, U, assembler, mode),
         F_int=F_int,
         converged=bool(completed),
         num_steps=int(getattr(solver, "steps_done", 1)),

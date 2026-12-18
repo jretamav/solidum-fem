@@ -21,9 +21,15 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.core.linearization import evaluate_without_trace, taylor_element_forces
-from solidum.core.load_vector import as_load_vector, equivalent_loads_of
+from solidum.core.load_vector import as_load_vector, equivalent_loads_of, is_follower_load
 from solidum.math.linalg import StiffnessProperties, select_solver
-from solidum.math.solvers._shared import _log, domain_is_symmetric
+from solidum.math.solvers._shared import (
+    LINEARIZES,
+    _log,
+    applied_load,
+    domain_is_symmetric,
+    follower_new_load_error,
+)
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.math.solvers.stages import make_stage
 
@@ -56,6 +62,11 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     # El contacto requiere un análisis no lineal (ADR 0043): también sobre el
     # estado de una etapa.
     ensure_no_unilateral_interfaces(domain, name, "static")
+    # Presión seguidora nueva sobre una etapa no lineal: f(u_b) sobre la cara
+    # deformada de la base, con K_load (ADR 0047, punto 7): es el paso 4. Se
+    # rechaza antes de tocar la base (revisión del plan del paso 2, P10).
+    if is_follower_load(F_applied) and getattr(previous, "linearization", None) is None:
+        raise follower_new_load_error(name)
     stage = make_stage(assembler, previous.U, previous.F_applied, name)
     u_b = stage.U0
     base = start_analysis(solver, assembler, previous, kind="static")
@@ -66,7 +77,10 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     K_t = base.K
     # F_int en el estado de la etapa, del modelo linealizado (exacta).
     F_int_b = base.internal_forces_at(u_b)
-    dF = np.asarray(F_applied, dtype=float).reshape(-1)
+    # Con la base virgen (continúa un estático lineal), la presión seguidora
+    # actúa como muerta, f(0) (ADR 0047, punto 7).
+    dF = np.asarray(applied_load(F_applied, None, assembler, LINEARIZES),
+                    dtype=float).reshape(-1)
 
     # Δg: los valores impuestos del modelo menos los del estado base.
     K_red, F_red, T, dg = assembler.reduce(K_t, dF, g_start=stage.g_start)
@@ -82,7 +96,8 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
 
     # Cargas: la constante de la etapa (con sus cargas equivalentes) más la nueva.
     F_constant = as_load_vector(previous.F_applied, previous.equivalent_loads)
-    F_new = F_applied if equivalent_loads_of(F_applied) is not None else as_load_vector(dF, {})
+    F_new = (F_applied if is_follower_load(F_applied) or equivalent_loads_of(F_applied) is not None
+             else as_load_vector(dF, {}))
     F_total = F_constant + F_new
     carried = equivalent_loads_of(F_total)
     eq_loads = {} if carried is None else carried.as_dict()
@@ -114,6 +129,7 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
 
     return build_solve_result(
         domain, assembler, U, F_total,
+        applied_forces=applied_load(F_total, U, assembler, LINEARIZES),
         F_constant=F_constant, equivalent_loads=eq_loads,
         F_int=F_int_lin, element_forces=element_forces, perturbation=True,
         perturbation_base=previous, condition_estimate=None, linearization=base,

@@ -200,6 +200,10 @@ class DissipationArcLengthSolver(ArcLengthSolver):
     """
 
     PIPELINE_KIND = "static"
+    #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
+    #: clase (no se hereda): todavía no la admite; la guarda de cada vía de
+    #: entrada de la carga lo dice en voz alta.
+    FOLLOWER_LOADS = False
 
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None,
                  max_iter: int = 20, max_lambda: float = 1.0,
@@ -353,7 +357,8 @@ class DissipationArcLengthSolver(ArcLengthSolver):
             self.assembler.prepare_all_steps(U_current)
 
             # --- 1. PREDICTOR ---
-            pred = self._tangent_predictor(U_current, F_ext_ref, delta_U_step, step)
+            pred = self._tangent_predictor(U_current, F_ext_ref, delta_U_step, step,
+                                           load_factor=lambda_curr)
             if pred is None:
                 # Evento que el solver recupera bisecando: WARNING (ADR 0025).
                 self.n_bisections += 1

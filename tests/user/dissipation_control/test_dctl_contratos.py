@@ -84,6 +84,12 @@ class TestDctlContratoDeclarativo(unittest.TestCase):
                 kind = getattr(SolverRegistry.get(nombre), 'PIPELINE_KIND', None)
                 self.assertIn(kind, barrido.PARAMETROS_ESPERADOS)
 
+    def test_declara_la_presion_seguidora_en_su_cuerpo(self):
+        """ADR 0047, punto 6 (M5): también los solvers de los módulos; el del
+        arco por disipación no hereda el ``True`` del arco."""
+        barrido.check_follower_loads_declared(self, solvers_del_modulo())
+        self.assertIs(DissipationArcLengthSolver.__dict__["FOLLOWER_LOADS"], False)
+
     def test_primer_parametro_es_el_assembler(self):
         for nombre in solvers_del_modulo():
             with self.subTest(solver=nombre):

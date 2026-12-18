@@ -510,6 +510,9 @@ class _PlaneSolidLoads:
             Tracción en ejes globales: constante o campo ``t(x, n)`` de la
             posición y de la normal exterior unitaria del borde. Una presión
             ``p`` (positiva hacia el interior) es ``lambda x, n: -p * n``.
+            Es siempre una carga **muerta** (sobre el borde sin deformar),
+            también en los sólidos TL; la presión que sigue al borde deformado
+            es ``Assembler.follower_pressure`` (ADR 0047).
 
         Returns
         -------

@@ -31,6 +31,7 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     TransientTrace,
     _log,
+    reject_follower_loads,
 )
 from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError, Termination
 from solidum.registry import SolverRegistry
@@ -180,6 +181,9 @@ class ThetaMethodSolver(TransientTerminationMixin):
     #: Rigidez fija (ADR 0043): no aplica, el análisis es térmico (las leyes de
     #: interfaz son mecánicas).
     FIXED_STIFFNESS = None
+    #: Presión seguidora (ADR 0047, punto 6): no aplica, el análisis es
+    #: térmico.
+    FOLLOWER_LOADS = None
 
     def __init__(
         self,
@@ -609,13 +613,17 @@ class ThetaMethodSolver(TransientTerminationMixin):
         """Carga en ``t``: la constante del análisis anterior (ADR 0029) más
         ``F_func(t)``."""
         if self.constant_load is not None:
+            reject_follower_loads(self, self.constant_load)
             return np.asarray(self.constant_load, dtype=float).ravel() + self._F_func_at(t, ndof)
         return self._F_func_at(t, ndof)
 
     def _F_func_at(self, t: float, ndof: int) -> np.ndarray:
         if self.F_func is None:
             return np.zeros(ndof)
-        F = np.asarray(self.F_func(t), dtype=float).ravel()
+        raw = self.F_func(t)
+        # Guarda de la carga del instante (ADR 0047, punto 6 (b)).
+        reject_follower_loads(self, raw)
+        F = np.asarray(raw, dtype=float).ravel()
         if F.size != ndof:
             raise ValueError(
                 f"{type(self).__name__}: F_func({t}) devolvió un vector de "

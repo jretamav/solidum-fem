@@ -197,6 +197,45 @@ class TestRigidezFija(unittest.TestCase):
                     self.assertTrue(isinstance(flag, (bool, property)))
 
 
+def check_follower_loads_declared(testcase, names, registry=None):
+    """``FOLLOWER_LOADS`` (ADR 0047, punto 6) declarado **en el cuerpo** de
+    cada solver de ``names``: una subclase no hereda el ``True`` de su padre
+    (M5). La usan este barrido y el de los módulos de usuario."""
+    from solidum.registry import SolverRegistry as _Registry
+    registry = registry or _Registry
+    for nombre in names:
+        cls = registry.get(nombre)
+        with testcase.subTest(solver=nombre):
+            testcase.assertIn("FOLLOWER_LOADS", cls.__dict__,
+                              f"{nombre} no declara FOLLOWER_LOADS en su propio cuerpo")
+            flag = cls.__dict__["FOLLOWER_LOADS"]
+            if flag is None:
+                testcase.assertEqual(cls.PIPELINE_KIND, "thermal_transient",
+                                     "sólo un análisis térmico puede declarar que no aplica")
+            else:
+                testcase.assertIsInstance(flag, bool)
+
+
+class TestPresionSeguidora(unittest.TestCase):
+    """``FOLLOWER_LOADS`` (ADR 0047, punto 6): todo solver declara en su
+    cuerpo si admite la presión seguidora; uno que no lo declare la rechaza
+    con el texto de la guarda, en vez de heredar el ``True`` de su padre."""
+
+    def test_todo_solver_declara_la_presion_seguidora_en_su_cuerpo(self):
+        check_follower_loads_declared(self, nombres_programa_principal(SolverRegistry))
+
+    def test_una_subclase_sin_declaracion_no_hereda_el_si_de_su_padre(self):
+        from solidum.math.solvers import ArcLengthSolver
+        from solidum.math.solvers._shared import follower_mode
+
+        class Variante(ArcLengthSolver):
+            pass
+
+        self.assertNotIn("FOLLOWER_LOADS", Variante.__dict__)
+        solver = Variante.__new__(Variante)
+        self.assertIsNone(follower_mode(solver))
+
+
 class TestContratoDeSolve(unittest.TestCase):
     """`solve` es el método que todos los entrypoints invocan."""
 

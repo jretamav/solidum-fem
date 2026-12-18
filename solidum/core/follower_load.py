@@ -41,7 +41,8 @@ from solidum.core.load_vector import LoadVector
 #: Texto de todo uso como arreglo de una carga con presión seguidora.
 FOLLOWER_LOAD_MESSAGE = (
     "esta carga tiene presión seguidora: evalúela en un estado (`F.evaluate(U, domain)`) "
-    "o tome su parte fija (`F.fixed`)")
+    "o tome su parte fija (`F.fixed`). La carga que aplicó un análisis está en "
+    "`resultado.applied_forces`")
 
 
 class FollowerLoadError(TypeError):
@@ -219,7 +220,9 @@ class FollowerPressure:
     decisión del usuario del 2026-12-18), se calcula una vez al construir la
     carga. Inmutable: toda combinación crea un objeto nuevo."""
 
-    __slots__ = ("layout", "p")
+    # ``__weakref__``: el ensamblador guarda el veredicto de simetría de cada
+    # presión en una caché débil (ADR 0047, punto 5).
+    __slots__ = ("layout", "p", "__weakref__")
 
     def __init__(self, layout: FollowerLayout, p):
         p = tuple(np.asarray(v, dtype=np.float64) for v in p)
@@ -320,7 +323,10 @@ class FollowerLoad:
         Un análisis de rigidez fija (lineal, perturbación, integradores
         lineales) usa la carga linealizada en su estado base (ADR 0047,
         punto 7), nunca ``f(U)`` del estado final."""
-        from solidum.math.follower_pressure import follower_forces
+        from solidum.math.follower_pressure import check_follower_ndof, follower_forces
+        U = np.asarray(U, dtype=np.float64).reshape(-1)
+        check_follower_ndof(self, U.size)
+        check_follower_ndof(self, domain.total_dofs)
         f = follower_forces(self.follower, U, domain)
         return LoadVector(self.fixed.view(np.ndarray) + f, self.fixed.equivalent_loads)
 
