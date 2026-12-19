@@ -23,6 +23,11 @@ from __future__ import annotations
 
 from enum import Enum
 
+# Marca común de los errores de este módulo (y de los de la presión seguidora
+# que un análisis todavía no admite): ``python -m solidum`` los explica sin
+# traza y termina con el código 3. Se importa también desde aquí, junto a los
+# errores tipados.
+from solidum.core.errors import AnalysisStoppedError  # noqa: F401
 from solidum.math.linalg.eigen import SemidefiniteMassError
 
 
@@ -59,7 +64,7 @@ class Termination(str, Enum):
         return self.value
 
 
-class SolverDivergedError(RuntimeError):
+class SolverDivergedError(AnalysisStoppedError, RuntimeError):
     """Base de los fallos de convergencia con diagnóstico tipado (ADR 0011).
 
     No se lanza directamente — se lanza alguna de sus subclases. Hereda de
@@ -343,7 +348,7 @@ def classify_divergence(residual_history: list[float],
 # Errores de planteamiento del modelo (ADR 0019)
 # ----------------------------------------------------------------------
 
-class MechanismError(ValueError):
+class MechanismError(AnalysisStoppedError, ValueError):
     """El modelo puede moverse como sólido rígido: los apoyos no bastan para
     un análisis estático (ADR 0019, capa 1).
 
@@ -375,7 +380,7 @@ class MechanismError(ValueError):
         )
 
 
-class IllPosedSystemError(RuntimeError):
+class IllPosedSystemError(AnalysisStoppedError, RuntimeError):
     """El sistema de un análisis estático no es fiable (ADR 0019).
 
     - **Estático lineal** (capas 2 y 3): la solución no resuelve el
@@ -469,7 +474,7 @@ class IllPosedSystemError(RuntimeError):
         )
 
 
-class MasslessDofsError(SemidefiniteMassError):
+class MasslessDofsError(AnalysisStoppedError, SemidefiniteMassError):
     """Un análisis dinámico no tiene solución con los grados de libertad sin
     masa del modelo (ADR 0024).
 

@@ -36,6 +36,7 @@ import weakref
 
 import numpy as np
 
+from solidum.core.errors import AnalysisStoppedError
 from solidum.core.load_vector import LoadVector
 
 #: Texto de todo uso como arreglo de una carga con presión seguidora.
@@ -46,7 +47,17 @@ FOLLOWER_LOAD_MESSAGE = (
 
 
 class FollowerLoadError(TypeError):
-    """Uso como arreglo de una carga con presión seguidora (ADR 0047, punto 1)."""
+    """Uso como arreglo de una carga con presión seguidora (ADR 0047, punto 1).
+
+    Desde Python es un error de programación del guion y sale con su traza;
+    lo que un análisis todavía no admite es :class:`UnsupportedFollowerLoadError`."""
+
+
+class UnsupportedFollowerLoadError(AnalysisStoppedError, FollowerLoadError):
+    """El análisis pedido todavía no admite la presión seguidora del modelo
+    (textos E3, E4 y E5 del ADR 0047). Es también ``FollowerLoadError``; como
+    detiene el análisis con una explicación para el usuario,
+    ``python -m solidum`` la explica sin traza y termina con el código 3."""
 
 
 def _refuse(operation: str):

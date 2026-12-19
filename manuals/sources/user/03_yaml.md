@@ -717,10 +717,10 @@ El solver del sistema lineal que cada uno resuelve internamente **lo elige Solid
 ```yaml
 solver:
   type: LinearSolver
-  linear_algebra: iterative    # auto (default), lu, pardiso, cholesky, iterative[:amg|jacobi|none]
+  linear_algebra: iterative    # auto (default), lu, ldlt, pardiso, cholesky, iterative[:amg|jacobi|none]
 ```
 
-Un valor desconocido, o `iterative:amg` sin `pyamg` instalado, se rechaza al leer el archivo.
+Un valor desconocido se rechaza al leer el archivo, y también uno que necesita un paquete opcional que no está instalado: `pardiso` (`pypardiso`), `cholesky` (`scikit-sparse`) e `iterative:amg` (`pyamg`). Con `ldlt`, el sistema del Newton se sigue resolviendo con LU, con un aviso (ADR 0045). Cada opción se explica en el anexo de la capa algebraica del manual de referencia.
 
 ### Bloque `convergence`
 
@@ -850,7 +850,7 @@ Con al menos un instante escrito se genera además un archivo maestro `.pvd` (el
 
 `integration_points: true` escribe también, en los mismos instantes, `<file_name>_puntos_NNNN.vtu`, `<file_name>_puntos_final.vtu` y `<file_name>_puntos.pvd`: los valores en cada punto de integración, sin promediar (incluido el ángulo de una grieta fija).
 
-**Análisis detenido.** Si el análisis se detiene (no converge, mecanismo) después de algún paso convergido, Solidum escribe igualmente el VTK final, el `.pvd`, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila), explica la causa y termina con error: `python -m solidum` devuelve el código 3.
+**Análisis detenido.** Si el análisis se detiene (no converge, mecanismo, grados de libertad sin masa, o una etapa pide algo que Solidum todavía no hace con ese modelo, como un modal sobre una etapa con presión seguidora) después de algún paso convergido, Solidum escribe igualmente el VTK final, el `.pvd`, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila), explica la causa y termina con error: `python -m solidum` devuelve el código 3.
 
 ### Historia de la respuesta: `history`
 

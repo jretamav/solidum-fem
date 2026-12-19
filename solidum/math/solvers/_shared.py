@@ -516,11 +516,11 @@ def follower_capable_solvers() -> tuple[list[str], list[str]]:
 
 def follower_unsupported_error(solver_name: str):
     """Error de un análisis que no admite la presión seguidora (texto E3)."""
-    from solidum.core.follower_load import FollowerLoadError
+    from solidum.core.follower_load import UnsupportedFollowerLoadError
     follows, linear = follower_capable_solvers()
     applies = (f"; {', '.join(linear)} la aplica{'n' if len(linear) > 1 else ''} sobre la "
                f"geometría inicial" if linear else "")
-    return FollowerLoadError(
+    return UnsupportedFollowerLoadError(
         f"{solver_name}: la carga tiene presión seguidora (actúa sobre la cara deformada) y "
         f"este análisis todavía no la admite. La siguen a la cara: {', '.join(follows)}"
         f"{applies}. Para una presión muerta: follower: false en el YAML, o la tracción "
@@ -530,8 +530,8 @@ def follower_unsupported_error(solver_name: str):
 def follower_base_error(solver_name: str):
     """Error de un análisis de rigidez fija sobre un estado con presión
     seguidora (texto E4; base capturada con presión, paso 4 del ADR 0047)."""
-    from solidum.core.follower_load import FollowerLoadError
-    return FollowerLoadError(
+    from solidum.core.follower_load import UnsupportedFollowerLoadError
+    return UnsupportedFollowerLoadError(
         f"{solver_name}: el análisis anterior tiene presión seguidora; continuarlo con un "
         f"análisis de rigidez fija exige linealizar esa carga en su estado final, y eso "
         f"todavía no está disponible.")
@@ -542,8 +542,8 @@ def follower_new_load_error(solver_name: str):
     rigidez fija sobre una etapa no lineal (texto E5; perturbación, paso 4
     del ADR 0047; revisión del diff del paso 2a, A3: E4 habla de la etapa
     anterior y aquí la presión es la carga nueva)."""
-    from solidum.core.follower_load import FollowerLoadError
-    return FollowerLoadError(
+    from solidum.core.follower_load import UnsupportedFollowerLoadError
+    return UnsupportedFollowerLoadError(
         f"{solver_name}: la carga nueva tiene presión seguidora; aplicarla sobre el estado "
         f"deformado de la etapa anterior exige linealizarla en ese estado, y eso todavía no "
         f"está disponible.")
