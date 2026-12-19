@@ -462,7 +462,7 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 ## ADR 0047 — Presión seguidora en los sólidos de Lagrangiano total
 
-**Fecha**: 2026-12-18 · **Estado**: aceptado (paso 4 del ADR 0046); pasos 0 (`External_Forces` en el tiempo) y 1 (la física por elemento, el tipo de la carga y el criterio de simetría) implementados el mismo día; el paso 2a (los análisis estáticos, el API de Python, las guardas de todas las vías y los resultados) y el 2b (el YAML y la salida), también; los pasos 3 a 5, pendientes.
+**Fecha**: 2026-12-18 · **Estado**: aceptado (paso 4 del ADR 0046); pasos 0 (`External_Forces` en el tiempo) y 1 (la física por elemento, el tipo de la carga y el criterio de simetría) implementados el mismo día; el paso 2a (los análisis estáticos, el API de Python, las guardas de todas las vías y los resultados) y el 2b (el YAML y la salida), también, validados el 2026-12-19 con el voladizo con momento en el extremo enrollado hasta cerrar el círculo (N1.1) y el anillo con presión exterior (N1.3); los pasos 3 a 5, pendientes.
 
 **Contexto.** Toda carga mecánica era un vector fijo por factor, $\mathbf F_c + \lambda\,\mathbf F$, y lo suponían el residuo y la tangente de cada solver, el arco, las etapas, el resultado, las reacciones, el monitor de estabilidad, el despachador de simetría y la base de linealización. La presión seguidora, por omisión en los TL por decisión del usuario, actúa sobre la cara deformada y tiene una rigidez de carga $\mathbf K_L$ no simétrica en general. La revisión del arquitecto midió que guardarla como un canal más de un vector de numpy la perdía sin aviso en todo `np.asarray`, en al menos 11 sitios.
 
