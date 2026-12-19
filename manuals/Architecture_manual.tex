@@ -1708,7 +1708,7 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 \section{ADR 0047 --- Presión seguidora en los sólidos de Lagrangiano total}
 \label{adr:0047}
 
-\textbf{Fecha}: 2026-12-18 \ensuremath{\cdot} \textbf{Estado}: aceptado (paso 4 del \hyperref[adr:0046]{ADR 0046}); pasos 0 (\texttt{External\_Forces} en el tiempo) y 1 (la física por elemento, el tipo de la carga y el criterio de simetría) implementados el mismo día; el paso 2a (los análisis estáticos, el API de Python, las guardas de todas las vías y los resultados) y el 2b (el YAML y la salida), también; los pasos 3 a 5, pendientes.
+\textbf{Fecha}: 2026-12-18 \ensuremath{\cdot} \textbf{Estado}: aceptado (paso 4 del \hyperref[adr:0046]{ADR 0046}); pasos 0 (\texttt{External\_Forces} en el tiempo) y 1 (la física por elemento, el tipo de la carga y el criterio de simetría) implementados el mismo día; el paso 2a (los análisis estáticos, el API de Python, las guardas de todas las vías y los resultados) y el 2b (el YAML y la salida), también, validados el 2026-12-19 con el voladizo con momento en el extremo enrollado hasta cerrar el círculo (N1.1) y el anillo con presión exterior (N1.3); los pasos 3 a 5, pendientes.
 
 \textbf{Contexto.} Toda carga mecánica era un vector fijo por factor, $\mathbf F_c + \lambda\,\mathbf F$, y lo suponían el residuo y la tangente de cada solver, el arco, las etapas, el resultado, las reacciones, el monitor de estabilidad, el despachador de simetría y la base de linealización. La presión seguidora, por omisión en los TL por decisión del usuario, actúa sobre la cara deformada y tiene una rigidez de carga $\mathbf K_L$ no simétrica en general. La revisión del arquitecto midió que guardarla como un canal más de un vector de numpy la perdía sin aviso en todo \texttt{np.asarray}, en al menos 11 sitios.
 
@@ -2623,8 +2623,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Arquitectura}\\[0.5em]
 Sigla del manual: \texttt{FF-MA}\\[0.5em]
-Compilado el 18 de diciembre de 2026, 20:10\\[0.5em]
-Commit Git: \texttt{5e987a4}\\[1em]
+Compilado el 19 de diciembre de 2026, 10:44\\[0.5em]
+Commit Git: \texttt{01a6e7b}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/architecture/} mediante \texttt{python manuals/build\_architecture\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
