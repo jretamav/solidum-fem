@@ -1157,11 +1157,11 @@ El solver del sistema lineal que cada uno resuelve internamente \textbf{lo elige
 \begin{lstlisting}[language=yaml]
 solver:
   type: LinearSolver
-  linear_algebra: iterative    # auto (default), lu, pardiso, cholesky, iterative[:amg|jacobi|none]
+  linear_algebra: iterative    # auto (default), lu, ldlt, pardiso, cholesky, iterative[:amg|jacobi|none]
 
 \end{lstlisting}
 
-Un valor desconocido, o \texttt{iterative:amg} sin \texttt{pyamg} instalado, se rechaza al leer el archivo.
+Un valor desconocido se rechaza al leer el archivo, y también uno que necesita un paquete opcional que no está instalado: \texttt{pardiso} (\texttt{pypardiso}), \texttt{cholesky} (\texttt{scikit-sparse}) e \texttt{iterative:amg} (\texttt{pyamg}). Con \texttt{ldlt}, el sistema del Newton se sigue resolviendo con LU, con un aviso (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0045-inercia-de-la-tangente-y-aviso-de-estabilidad.md}{ADR 0045}). Cada opción se explica en el anexo de la capa algebraica del manual de referencia.
 
 \subsection{Bloque \texttt{convergence}}
 
@@ -1308,7 +1308,7 @@ Con al menos un instante escrito se genera además un archivo maestro \texttt{.p
 
 \texttt{integration\_\allowbreak{}points: true} escribe también, en los mismos instantes, \texttt{\textless{}file\_\allowbreak{}name\textgreater{}\_\allowbreak{}puntos\_\allowbreak{}NNNN.\allowbreak{}vtu}, \texttt{\textless{}file\_\allowbreak{}name\textgreater{}\_\allowbreak{}puntos\_\allowbreak{}final.\allowbreak{}vtu} y \texttt{\textless{}file\_\allowbreak{}name\textgreater{}\_\allowbreak{}puntos.\allowbreak{}pvd}: los valores en cada punto de integración, sin promediar (incluido el ángulo de una grieta fija).
 
-\textbf{Análisis detenido.} Si el análisis se detiene (no converge, mecanismo) después de algún paso convergido, Solidum escribe igualmente el VTK final, el \texttt{.pvd}, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila), explica la causa y termina con error: \texttt{python -m solidum} devuelve el código 3.
+\textbf{Análisis detenido.} Si el análisis se detiene (no converge, mecanismo, grados de libertad sin masa, o una etapa pide algo que Solidum todavía no hace con ese modelo, como un modal sobre una etapa con presión seguidora) después de algún paso convergido, Solidum escribe igualmente el VTK final, el \texttt{.pvd}, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila), explica la causa y termina con error: \texttt{python -m solidum} devuelve el código 3.
 
 \subsection{Historia de la respuesta: \texttt{history}}
 
@@ -4122,6 +4122,7 @@ Desde un script conviene capturar los errores por su tipo, porque cada uno indic
 
 \begin{lstlisting}[language=Python]
 from solidum.math.solvers.diagnostics import (
+    AnalysisStoppedError,    # todos los errores de esta lista: el análisis se detuvo con una explicación
     MechanismError,          # el modelo no está suficientemente apoyado (antes de resolver)
     IllPosedSystemError,     # solución no fiable: mecanismo interno o matriz singular
     SolverDivergedError,     # Newton, arco y transitorios: el análisis se detuvo
@@ -4140,7 +4141,7 @@ except MechanismError as err:
 
 \end{lstlisting}
 
-\texttt{MechanismError.\allowbreak{}motions} lista los movimientos libres ya descritos en palabras. Para el fracaso de un trazado (Newton o arco) se captura \texttt{SolverDivergedError}, no \texttt{RuntimeError}: \texttt{IllPosedSystemError}, el veredicto de la red de seguridad, también es un \texttt{RuntimeError}. Tras la excepción, \texttt{solver.\allowbreak{}termination == \textquotedbl{}diverged\textquotedbl{}} y \texttt{solver.U\_final}, \texttt{lambda\_final} y \texttt{steps\_done} dicen hasta dónde llegó (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0025-terminacion-de-los-solvers-incrementales-y-registro.md}{ADR 0025}). En un análisis en el tiempo, \texttt{exc.\allowbreak{}partial\_\allowbreak{}result} (también \texttt{solver.\allowbreak{}partial\_\allowbreak{}result}) es el resultado hasta el último paso convergido, y \texttt{solver.t\_final} su instante; un transitorio que llega al final deja \texttt{solver.\allowbreak{}termination == \textquotedbl{}t\_\allowbreak{}end\textquotedbl{}} y \texttt{result.\allowbreak{}termination == \textquotedbl{}t\_\allowbreak{}end\textquotedbl{}}. \texttt{MasslessDofsError} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0024-masas-de-nudo-y-modal-con-dof-sin-masa.md}{ADR 0024}) lleva la causa en \texttt{cause} (en el modal, \texttt{too\_many\_modes}, \texttt{no\_mass}, \texttt{massless\_\allowbreak{}mechanism}, \texttt{singular\_mass}, \texttt{indefinite\_mass}; en los transitorios implícitos, las mismas salvo \texttt{too\_many\_modes}; en la diferencia central, \texttt{explicit\_\allowbreak{}integration}), los grados de libertad sin masa en \texttt{massless\_dofs} y cuántos tienen masa en \texttt{n\_mass}. Los mensajes completos y cómo corregir cada caso están en el capítulo \textit{Diagnóstico de Problemas}.
+\texttt{AnalysisStoppedError} es la marca común de los errores de \texttt{diagnostics} y de \texttt{UnsupportedFollowerLoadError} (\texttt{solidum.\allowbreak{}core.\allowbreak{}follower\_\allowbreak{}load}: el análisis todavía no admite la presión seguidora del modelo; es también \texttt{FollowerLoadError}): capturarla detiene un guion con cualquier causa explicada, y \texttt{python -m solidum} la explica sin traza y termina con el código 3. Cada uno conserva además su clase de Python (\texttt{RuntimeError}, \texttt{ValueError}, \texttt{TypeError}). \texttt{IterativeNotConvergedError}, de la capa algebraica, todavía no la lleva: se captura aparte. \texttt{MechanismError.\allowbreak{}motions} lista los movimientos libres ya descritos en palabras. Para el fracaso de un trazado (Newton o arco) se captura \texttt{SolverDivergedError}, no \texttt{RuntimeError}: \texttt{IllPosedSystemError}, el veredicto de la red de seguridad, también es un \texttt{RuntimeError}. Tras la excepción, \texttt{solver.\allowbreak{}termination == \textquotedbl{}diverged\textquotedbl{}} y \texttt{solver.U\_final}, \texttt{lambda\_final} y \texttt{steps\_done} dicen hasta dónde llegó (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0025-terminacion-de-los-solvers-incrementales-y-registro.md}{ADR 0025}). En un análisis en el tiempo, \texttt{exc.\allowbreak{}partial\_\allowbreak{}result} (también \texttt{solver.\allowbreak{}partial\_\allowbreak{}result}) es el resultado hasta el último paso convergido, y \texttt{solver.t\_final} su instante; un transitorio que llega al final deja \texttt{solver.\allowbreak{}termination == \textquotedbl{}t\_\allowbreak{}end\textquotedbl{}} y \texttt{result.\allowbreak{}termination == \textquotedbl{}t\_\allowbreak{}end\textquotedbl{}}. \texttt{MasslessDofsError} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0024-masas-de-nudo-y-modal-con-dof-sin-masa.md}{ADR 0024}) lleva la causa en \texttt{cause} (en el modal, \texttt{too\_many\_modes}, \texttt{no\_mass}, \texttt{massless\_\allowbreak{}mechanism}, \texttt{singular\_mass}, \texttt{indefinite\_mass}; en los transitorios implícitos, las mismas salvo \texttt{too\_many\_modes}; en la diferencia central, \texttt{explicit\_\allowbreak{}integration}), los grados de libertad sin masa en \texttt{massless\_dofs} y cuántos tienen masa en \texttt{n\_mass}. Los mensajes completos y cómo corregir cada caso están en el capítulo \textit{Diagnóstico de Problemas}.
 
 El solver del sistema lineal se puede fijar también desde Python con el mismo parámetro que en el YAML, p. ej. \texttt{LinearSolver(assembler, linear\_\allowbreak{}algebra=\textquotedbl{}iterative\textquotedbl{})}.
 
@@ -4376,8 +4377,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 19 de diciembre de 2026, 10:44\\[0.5em]
-Commit Git: \texttt{01a6e7b}\\[1em]
+Compilado el 19 de diciembre de 2026, 12:28\\[0.5em]
+Commit Git: \texttt{4cad69b}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
