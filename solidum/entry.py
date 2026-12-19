@@ -627,8 +627,9 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
     de cada etapa con pasos de la línea principal: la estática que cambia el
     estado, con su carga constante (``None`` en la primera) y la que crece
     con λ; la en el tiempo, con ``None, None`` y ``linearized`` (si es un
-    integrador lineal, spec ``Quad4TL`` Q13). Lo usa la historia de la salida
-    (ADR 0036). ``open_branch(nombre, número, (U, t), **etapa)`` (opcional)
+    integrador lineal, spec ``Quad4TL`` Q13). Siempre con ``follower_mode``,
+    el del solver de la etapa: con él la salida evalúa una presión seguidora
+    (ADR 0047, P1). Lo usa la historia de la salida (ADR 0036). ``open_branch(nombre, número, (U, t), **etapa)`` (opcional)
     abre el escritor de una perturbación con pasos (un tramo de un integrador
     lineal sobre una etapa no lineal o, con ``static=True``, un
     ``LinearSolver`` sobre una etapa) y devuelve ``(callback de paso,
@@ -706,7 +707,7 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
         F_const = (None if previous is None
                    else as_load_vector(previous.F_applied, previous.equivalent_loads))
         if on_stage is not None and not perturbation:
-            on_stage(i + 1, F_const, F)
+            on_stage(i + 1, F_const, F, follower_mode=follower_mode(solver))
         if perturbation and open_branch is not None:
             # Un LinearSolver sobre una etapa es una perturbación (ADR 0031):
             # no cambia el estado, y la etapa siguiente continúa la anterior.
@@ -715,7 +716,8 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
             # carga de la base más la de la perturbación; se cierra con la
             # base aún instalada.
             _, branch = open_branch(stage['name'], i + 1, (previous.U, 0.0), static=True,
-                                    F_constant=F_const, F_reference=F)
+                                    F_constant=F_const, F_reference=F,
+                                    follower_mode=follower_mode(solver))
             try:
                 r = run(domain, assembler=assembler, solver=solver, F_applied=F,
                         previous=previous)
@@ -750,7 +752,8 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
             # primera fila; la línea principal no la ve. Su VTK final y su
             # .pvd se cierran al terminar el tramo, con la base instalada.
             cb, branch = open_branch(stage['name'], i + 1, _start_of(previous),
-                                     load_at=solver.load_at)
+                                     load_at=solver.load_at,
+                                     follower_mode=follower_mode(solver))
             try:
                 r = run_transient(domain, assembler=assembler, solver=solver,
                                   previous=previous, step_callback=cb)
@@ -764,12 +767,13 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
             # salida los evalúa con su linealización (spec Quad4TL Q13).
             # La carga de cada instante la da el solver (defecto M8 del ADR 0047).
             on_stage(i + 1, None, None, linearized=fixed_stiffness(solver),
-                     load_at=solver.load_at)
+                     load_at=solver.load_at, follower_mode=follower_mode(solver))
         return run_transient(domain, assembler=assembler, solver=solver, previous=previous,
                              step_callback=step_callback)
     if kind == "thermal_transient":
         if on_stage is not None:
-            on_stage(i + 1, None, None, load_at=solver.load_at)
+            on_stage(i + 1, None, None, load_at=solver.load_at,
+                     follower_mode=follower_mode(solver))
         return run_thermal_transient(domain, assembler=assembler, solver=solver,
                                      previous=previous, step_callback=step_callback)
     if kind in ("modal", "harmonic", "spectrum"):
@@ -1011,7 +1015,8 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
             parser.get_external_forces(), False,
             distributed_loads=parser.has_distributed_loads(),
             linearized=pipeline_kind == "transient" and fixed_stiffness(solver),
-            load_at=solver.load_at if in_time else None)
+            load_at=solver.load_at if in_time else None,
+            follower_mode=follower_mode(solver))
 
     if pipeline_kind == "modal":
         return run_modal(domain, assembler=assembler, solver=solver)
@@ -1040,7 +1045,7 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     if make_writer is not None:
         # Sin convertir: un LoadVector lleva las cargas equivalentes por
         # elemento que descuentan las fuerzas internas de la historia.
-        step_callback, _ = make_writer(F_ext, True)
+        step_callback, _ = make_writer(F_ext, True, follower_mode=follower_mode(solver))
     return run(
         domain,
         assembler=assembler,

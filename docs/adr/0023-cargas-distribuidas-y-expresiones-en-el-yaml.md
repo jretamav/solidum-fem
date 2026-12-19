@@ -83,7 +83,7 @@ Antes, un `boundary_flux` sin `edge` ni `face` sólo fallaba al ensamblar.
   - todos los errores.
 - **Limitaciones:**
   - sin cargas que varían en el tiempo (variable `t`) en el YAML;
-  - sin presión seguidora;
+  - sin presión seguidora (la añadió el ADR 0047 en los sólidos de Lagrangiano total; en el YAML, el 2026-12-18);
   - `tractions_by_group` sólo en 2D, porque `GmshParser` sólo importa mallas 2D lineales; en 3D se declara cara por cara;
 - **Ejemplo de Kirsch** (el mismo día): el capítulo 2 del manual de ejemplos carga ahora con `tractions_by_group` en `Borde_Carga`, como el planteamiento de Kirsch. El estudio de refinamiento separa la discretización (junto al agujero, baja a la mitad al refinar) del error de modelo de la placa finita (lejos, en torno al 1.4 %, cuatro veces menor con una placa del doble), que con la carga por desplazamiento quedaba confundido con el efecto de las mordazas.
 

@@ -637,7 +637,25 @@ Cada entrada lleva **una** de dos formas:
 - `t`: el vector de tracción en ejes globales, con 2 ó 3 componentes según la dimensión del elemento.
 - `pressure`: la presión $p$, normal al contorno. **Convención de signo** (Reglas §5): $p > 0$ es **compresión**, la presión empuja hacia el interior del cuerpo, $\mathbf t = -p\,\mathbf n$ con $\mathbf n$ la normal exterior. Una succión se declara con $p < 0$. Es el convenio de Abaqus y ANSYS.
 
-La carga es **muerta**: actúa sobre la geometría de referencia y no sigue la deformación. Sobre las caras de los sólidos de desplazamientos grandes (`<Padre>TL`) la presión es **seguidora por omisión** (actúa sobre la cara deformada, Reglas §5); mientras no esté disponible, una `pressure` sobre esas caras es un error salvo con `follower: false`, que la declara muerta (sobre la cara sin deformar, con su normal inicial). `follower: true` sobre un elemento de cinemática lineal es un error: ahí la presión es siempre muerta. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
+La carga es **muerta**: actúa sobre la geometría de referencia y no sigue la deformación. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
+
+**Presión seguidora.** Sobre las caras de los sólidos de desplazamientos grandes (`<Padre>TL`) la presión es **seguidora por omisión** (Reglas §5, ADR 0047): actúa sobre la cara **deformada**, con su normal y su área actuales, como el agua sobre una pared que se inclina o el gas dentro de un recipiente que se infla.
+
+```yaml
+mesh_kinematics: total_lagrangian
+tractions_by_group:
+  techo: {pressure: 6.0}                  # sigue a la cara deformada
+  muro: {pressure: "9.81e3*(10 - y)"}     # p de la posición inicial (x, y, z)
+  tapa: {pressure: 2.0, follower: false}  # presión muerta
+```
+
+- `follower: false` la declara **muerta**: sobre la cara sin deformar, con su normal inicial. Una carga de dirección fija se declara con `t`.
+- La expresión de una presión seguidora es de la **posición inicial** del punto (`x`, `y`, `z`): la presión de cada punto material no cambia al moverse. No admite la normal (`nx`, `ny`, `nz`): la normal cambia al deformarse la cara, y no está definido si sería la inicial o la actual; el error lo dice y propone una expresión de la posición o `follower: false`.
+- La presión seguidora tiene su propia rigidez (la **rigidez de carga**), que Newton incluye en la tangente: con una cara abierta la tangente deja de ser simétrica, y Solidum cambia solo a la factorización no simétrica; con una superficie cerrada presurizada sigue siendo simétrica.
+- **Qué análisis la admiten**: los estáticos no lineales (`NonlinearSolver`, `ArcLengthSolver`, `IndirectDisplacementSolver`) la siguen a la cara; el análisis lineal (`LinearSolver`) la aplica sobre la geometría inicial, como presión muerta (su linealización). Los demás todavía no: un transitorio, un armónico con presión seguidora, o un análisis de rigidez fija (lineal, modal, espectral, armónico, integrador lineal) que continúe una etapa no lineal con presión seguidora son un error que lo explica.
+- En las etapas, la presión de una etapa sigue siendo seguidora en las siguientes. Una etapa no lineal que continúa una lineal con presión seguidora avisa que su primer paso reequilibra: la presión actuó sobre la geometría inicial y ahora sigue a la cara.
+- En la salida, `External_Forces` y las reacciones de la historia usan la presión sobre la cara deformada de cada paso (sobre la inicial en el análisis lineal); el preproceso y el archivo de cargas de la figura `mesh`, sobre la geometría inicial.
+- `follower: true` sobre un elemento de cinemática lineal es un error: ahí la presión es siempre muerta. Un grupo con caras de los dos tipos de elemento (TL y de cinemática lineal) necesita `follower: false`, o separarse en dos grupos: si no, es un error.
 
 ## Cargas por Unidad de Longitud en Barras y Marcos: `line_loads`
 

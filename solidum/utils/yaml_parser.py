@@ -9,6 +9,7 @@ from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.domain import Domain
 from solidum.core.element import Element
+from solidum.core.load_vector import has_load
 from solidum.autodiscover import initialize as _ensure_registries_initialized
 from solidum.logging import get_logger
 from solidum.math.assembly import _constraint_cycles
@@ -2054,8 +2055,13 @@ class YamlParser:
             )
         return arr
         
-    def get_external_forces(self) -> np.ndarray:
-        """Construye el vector de fuerzas externas global F_ext."""
+    def get_external_forces(self) -> "np.ndarray | FollowerLoad":
+        """Fuerzas externas del archivo: cargas nodales, tracciones y presiones.
+
+        Un vector global ``(ndof,)``; con alguna presión **seguidora** (sobre
+        las caras de los sólidos TL, ADR 0047), una ``FollowerLoad``: la parte
+        fija más la presión, que el análisis evalúa sobre la cara deformada.
+        No es un arreglo: se combina con las demás cargas con ``+``."""
         F_ext = np.zeros(self.domain.total_dofs)
         
         for load in (self.point_loads or []) + (self.point_loads_by_node or []):
@@ -2082,12 +2088,19 @@ class YamlParser:
                     if dof != 'group_name':
                         self._add_nodal_load(F_ext, node, dof, value, 'point_loads_by_group')
 
-        # Tracciones y presiones (ADR 0023): integradas sobre la geometría
-        # real del borde o de la cara.
+        # Tracciones y presiones muertas (ADR 0023): integradas sobre la
+        # geometría real del borde o de la cara. Las seguidoras (ADR 0047),
+        # aparte: las evalúa el análisis en cada estado.
+        follower = []
         for load in self.surface_loads:
+            if load.follower:
+                follower.append((load.element, load.kind, load.index, load.value))
+                continue
             f_e = getattr(load.element, load.method)(load.index, load.value)
             F_ext[load.element.get_global_dof_indices()] += f_e
-
+        if follower:
+            from solidum.math.follower_pressure import build_follower_load
+            return build_follower_load(self.domain, follower) + F_ext
         return F_ext
 
     def get_body_load(self, assembler) -> np.ndarray:
@@ -2197,7 +2210,9 @@ class YamlParser:
         if (getattr(solver_cls, 'PIPELINE_KIND', None) == 'transient'
                 and 'F_func' in accepted and 'F_func' not in kwargs):
             F_const = self.get_external_forces() + self.get_distributed_loads(assembler)
-            if np.any(F_const):
+            # «¿Hay carga?», también con presión seguidora (ADR 0047): el
+            # transitorio la rechaza con su texto al pedir la carga del instante.
+            if has_load(F_const):
                 _log.info(
                     f"solver {s_type}: las cargas del YAML se aplican como escalón "
                     f"constante en el tiempo (F_func = cte)."
@@ -2234,7 +2249,7 @@ class YamlParser:
         if (getattr(solver_cls, 'PIPELINE_KIND', None) == 'thermal_transient'
                 and 'F_func' not in kwargs):
             F_termico = self.get_thermal_loads() + self.get_external_forces()
-            if np.any(F_termico):
+            if has_load(F_termico):
                 kwargs['F_func'] = lambda t, _F=F_termico: _F
 
         return SolverRegistry.create(s_type, assembler=assembler, **kwargs)

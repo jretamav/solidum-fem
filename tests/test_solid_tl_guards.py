@@ -187,7 +187,9 @@ def test_ningun_elemento_mecanico_queda_en_pequenos_desplazamientos_en_silencio(
 
 
 # ---------------------------------------------------------------------------
-# Presión sobre caras TL (hasta el paso 4): error salvo follower: false
+# Presión sobre caras TL: seguidora por omisión desde el paso 2b del ADR 0047
+# (antes, error salvo follower: false); el resto, en
+# test_follower_pressure_yaml.py
 # ---------------------------------------------------------------------------
 
 def _con_presion(extra: str) -> str:
@@ -195,9 +197,10 @@ def _con_presion(extra: str) -> str:
             + "solver: {type: NonlinearSolver, num_steps: 1}\n")
 
 
-def test_presion_sobre_cara_tl_sin_follower_es_error(tmp_path):
-    with pytest.raises(Exception, match="seguidora por omisión"):
-        solidum.run_yaml(_write(tmp_path, _con_presion("")))
+def test_presion_sobre_cara_tl_sin_follower_es_seguidora(tmp_path):
+    from solidum.core.follower_load import FollowerLoad
+    r = solidum.run_yaml(_write(tmp_path, _con_presion("")))
+    assert r.converged and isinstance(r.F_applied, FollowerLoad)
 
 
 def test_presion_muerta_explicita_sobre_cara_tl_se_admite(tmp_path):

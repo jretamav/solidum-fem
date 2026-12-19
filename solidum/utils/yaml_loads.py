@@ -13,7 +13,10 @@ juntos:
 
 Los valores son números o expresiones (:mod:`solidum.utils.expressions`) de
 ``x``, ``y``, ``z`` y, en las de contorno, de la normal exterior ``nx``,
-``ny``, ``nz``.
+``ny``, ``nz``. La presión sobre las caras de los sólidos de desplazamientos
+grandes (TL) es **seguidora** por omisión (actúa sobre la cara deformada;
+ADR 0047): su expresión es de la posición de referencia ``x``, ``y``, ``z``,
+sin la normal.
 """
 from __future__ import annotations
 
@@ -25,12 +28,18 @@ from solidum.utils.expressions import ExpressionError, load_field
 
 
 class BoundaryLoad(NamedTuple):
-    """Carga sobre la entidad ``index`` (borde o cara) de ``element``: se
-    aplica con ``getattr(element, method)(index, value)``."""
+    """Carga sobre la entidad ``index`` (borde o cara, ``kind``) de
+    ``element``. Muerta (``follower`` falso): se aplica con
+    ``getattr(element, method)(index, value)``, con ``value`` la tracción
+    ``t(x, n)``. Presión seguidora (ADR 0047): ``value`` es la presión
+    ``p(X)`` de la posición de referencia (o constante), que reúne
+    ``build_follower_load``."""
     element: object
     method: str
     index: int
     value: object
+    kind: str = ""
+    follower: bool = False
 
 
 # Por familia: métodos del elemento por tipo de entidad, claves del valor y
@@ -52,8 +61,29 @@ def _dimension(element) -> int:
     return 3 if "uz" in getattr(element, "DOF_NAMES", ()) else 2
 
 
+def _follower_value(spec: dict, context: str):
+    """Presión seguidora de ``spec``: constante o campo ``p(X)`` de la
+    posición de referencia (Q1 del ADR 0047). La normal no se admite: cambia
+    al deformarse la cara, y no está definido si sería la inicial o la actual
+    (texto E1)."""
+    try:
+        return load_field(spec["pressure"], 1, normal=False, context=context)
+    except ExpressionError as without_normal:
+        try:
+            load_field(spec["pressure"], 1, normal=True, context=context)
+        except ExpressionError:
+            # Tampoco con la normal: el error de la expresión, con los
+            # nombres que admite la presión seguidora.
+            raise without_normal from None
+        raise ExpressionError(
+            f"{context}: la presión seguidora no admite 'nx', 'ny' ni 'nz' en su expresión: la "
+            "normal cambia al deformarse la cara, y no está definido si se refiere a la inicial "
+            "o a la actual. Use una expresión de 'x', 'y', 'z' (posición inicial) o declare "
+            "follower: false para una presión muerta.") from None
+
+
 def _value(spec: dict, family: str, element, context: str):
-    """Campo de la carga de contorno de ``spec`` para ``element``."""
+    """Campo de la carga de contorno muerta de ``spec`` para ``element``."""
     if family == "thermal":
         q = spec["q"] if "q" in spec else spec["value"]
         return load_field(q, 1, normal=True, context=context)
@@ -86,32 +116,57 @@ def _value_keys_ok(spec: dict, family: str, context: str, errors: list) -> bool:
     return True
 
 
-def _follower_ok(spec: dict, element, context: str, errors: list) -> bool:
-    """La presión sobre ``element`` es admisible tal como se declaró.
+def _pressure_follows(spec: dict, elements, context: str, errors: list, group=None):
+    """¿Sigue a la cara deformada la presión de ``spec`` sobre ``elements``
+    (los de una entrada, o los de las caras de un grupo)? Única regla del
+    YAML (ADR 0047, punto 10; quién la admite lo decide
+    ``supports_follower_pressure``, P12): sobre los sólidos de
+    desplazamientos grandes (TL) es seguidora por omisión (Reglas §5) y
+    ``follower: false`` da la muerta; en cinemática lineal es siempre muerta,
+    y ``follower: true`` es error. Un elemento de desplazamientos grandes que
+    no ofrece la presión seguidora (uno N+1 sin datos de cara) es error salvo
+    ``follower: false``, nunca una presión muerta sin aviso (revisión del diff
+    del paso 2b, H2). Sin ``follower``, un grupo con caras TL y de cinemática
+    lineal es error (texto E2): una sola declaración no puede ser seguidora en
+    unas y muerta en otras sin que se note.
 
-    Con elementos de cinemática no lineal (``GEOMETRICALLY_NONLINEAR``) la
-    presión es seguidora por omisión (Reglas §5); hasta que exista (ADR 0046,
-    paso 4) es error salvo ``follower: false``. En un elemento de cinemática
-    lineal la presión es siempre muerta: ``follower: true`` es error."""
+    Devuelve ``True`` (seguidora), ``False`` (muerta o sin presión) o
+    ``None`` (error, añadido a ``errors``)."""
     if "pressure" not in spec:
-        return True
+        return False
+    from solidum.math.follower_pressure import supports_follower_pressure
     follower = spec.get("follower")
-    large = bool(getattr(element, "GEOMETRICALLY_NONLINEAR", False))
-    name = type(element).__name__
-    if follower is True and not large:
-        errors.append(f"{context}: follower: true sobre el elemento {element.id} ({name}), de "
-                      "cinemática lineal: la presión que sigue a la cara deformada sólo existe "
-                      "en los elementos de desplazamientos grandes (los TL). En cinemática "
-                      "lineal la presión es siempre muerta; quite 'follower'.")
+    if follower is False:
         return False
-    if large and follower is not False:
-        errors.append(f"{context}: la presión sobre el elemento {element.id} ({name}), de "
-                      "desplazamientos grandes, es seguidora por omisión (actúa sobre la cara "
-                      "deformada), y la presión seguidora todavía no está disponible. Declare "
-                      "follower: false para una presión muerta (sobre la cara sin deformar, con "
-                      "su normal inicial) o una tracción 't' de dirección fija.")
+    admits = [supports_follower_pressure(el) for el in elements]
+    for el, ok in zip(elements, admits):
+        if not ok and getattr(el, "GEOMETRICALLY_NONLINEAR", False):
+            errors.append(f"{context}: la presión sobre el elemento {el.id} "
+                          f"({type(el).__name__}), de desplazamientos grandes, es seguidora por "
+                          "omisión (actúa sobre la cara deformada), y este elemento no ofrece la "
+                          "presión seguidora. Declare follower: false para una presión muerta "
+                          "(sobre la cara sin deformar, con su normal inicial) o una tracción "
+                          "'t' de dirección fija.")
+            return None
+    if follower is True:
+        for el, ok in zip(elements, admits):
+            if not ok:
+                errors.append(f"{context}: follower: true sobre el elemento {el.id} "
+                              f"({type(el).__name__}), de cinemática lineal: la presión que "
+                              "sigue a la cara deformada sólo existe en los elementos de "
+                              "desplazamientos grandes (los TL). En cinemática lineal la "
+                              "presión es siempre muerta; quite 'follower'.")
+                return None
+        return True
+    if all(admits):
+        return bool(admits)
+    if not any(admits):
         return False
-    return True
+    errors.append(f"{context}: el grupo {group!r} tiene caras de elementos de desplazamientos "
+                  "grandes (TL), donde la presión sigue a la cara deformada, y de cinemática "
+                  "lineal, donde no la sigue. Declare follower: false (presión muerta en todo el "
+                  "grupo) o separe el grupo.")
+    return None
 
 
 def _entity_index(domain, family: str) -> dict:
@@ -226,10 +281,12 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
             continue
         if not _value_keys_ok(spec, family, ctx, errors):
             continue
-        if not _follower_ok(spec, el, ctx, errors):
+        follows = _pressure_follows(spec, [el], ctx, errors)
+        if follows is None:
             continue
         try:
-            loads.append(BoundaryLoad(el, method, k, _value(spec, family, el, ctx)))
+            value = _follower_value(spec, ctx) if follows else _value(spec, family, el, ctx)
+            loads.append(BoundaryLoad(el, method, k, value, kind, follows))
         except ExpressionError as exc:
             errors.append(str(exc))
     for spec in _group_specs(by_group, names[1], errors):
@@ -243,13 +300,16 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
         if not _value_keys_ok(spec, family, ctx, errors):
             continue
         entities = _group_entities(domain, group, family, ctx, errors)
-        # Una sola vez por grupo: el primer elemento que no la admite.
-        if not all(_follower_ok(spec, el, ctx, errors) for el, _, _ in entities):
+        # Una sola vez por grupo: la regla mira todas sus caras.
+        follows = _pressure_follows(spec, [el for el, _, _ in entities], ctx, errors, group)
+        if follows is None:
             continue
         try:
+            if follows:
+                p = _follower_value(spec, ctx)
             for el, kind, k in entities:
-                loads.append(BoundaryLoad(el, fam["methods"][kind], k,
-                                          _value(spec, family, el, ctx)))
+                value = p if follows else _value(spec, family, el, ctx)
+                loads.append(BoundaryLoad(el, fam["methods"][kind], k, value, kind, follows))
         except ExpressionError as exc:
             errors.append(str(exc))
     return loads, errors

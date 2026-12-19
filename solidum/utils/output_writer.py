@@ -71,6 +71,7 @@ import numpy as np
 
 from solidum.core.element_forces import ElementForces
 from solidum.core.interface_material import all_component_names
+from solidum.core.load_vector import is_follower_load
 from solidum.core.point_quantity import (
     JUMP,
     STRAIN,
@@ -158,6 +159,34 @@ class _StaticBranchBase:
     #: (``LinearizationBase.axes_field``): el de la base capturada o, con la
     #: virgen, ``U = 0``, como ``SolveResult.internal_forces_along``.
     U_axes: np.ndarray
+
+
+#: ``follower_mode`` no recibido (distinto de ``None``, «el análisis no la
+#: admite»): con presión seguidora, error interno (revisión del diff del paso
+#: 2b, H3).
+_MODE_UNSET = object()
+
+
+def _load_definition(F, n: int):
+    """Carga de un análisis tal como la guarda el escritor: ceros si no hay;
+    la definición si tiene presión seguidora (``FollowerLoad``, que no es un
+    arreglo: se evalúa en cada instante con el modo del análisis, ADR 0047);
+    si no, el arreglo de siempre (bit a bit)."""
+    if F is None:
+        return np.zeros(n)
+    if is_follower_load(F):
+        return F
+    return np.asarray(F, dtype=float)
+
+
+def _undeformed(F, domain):
+    """``F`` sobre la geometría inicial: con presión seguidora, ``f(0)``
+    (preproceso y archivo de cargas, revisión del plan del ADR 0047, B3); si
+    no, ``F`` tal cual."""
+    from solidum.math.follower_pressure import evaluate_load
+    if not is_follower_load(F):
+        return F
+    return evaluate_load(F, np.zeros(domain.total_dofs), domain)
 
 
 def branch_file_name(stage_name: str) -> str:
@@ -478,8 +507,10 @@ class OutputWriter:
     yaml_path : str | Path
         Archivo del modelo: los resultados van a su carpeta, con
         ``output.file_name`` (por omisión, el nombre del YAML) como base.
-    F_ext : ndarray
+    F_ext : ndarray, LoadVector or FollowerLoad
         Carga de referencia del análisis (la que escala el factor de carga).
+        Con presión seguidora es su definición (``FollowerLoad``), que el
+        escritor evalúa en cada instante con ``follower_mode``.
     static : bool
         ``True`` si el análisis es estático (las reacciones de la historia
         sólo se definen ahí); con etapas, si ninguna es en el tiempo.
@@ -507,6 +538,15 @@ class OutputWriter:
         recibe ``t`` donde un estático recibe el factor de carga: sin ella, la
         carga sería ``t·F_ext`` (defecto M8 del ADR 0047). Con etapas, lo da
         :meth:`begin_stage` para cada una.
+    follower_mode : str, optional
+        Cómo trata el análisis una presión seguidora (``follower_mode`` del
+        solver, ADR 0047 punto 6): la carga del instante se evalúa con
+        ``applied_load`` en su modo, sobre la cara deformada si la sigue y
+        sobre la inicial si es de rigidez fija (revisión del plan del paso 2,
+        P1: el modo explícito, nunca deducido). Con etapas, lo da
+        :meth:`begin_stage` para cada una. Sin presión seguidora no importa;
+        con ella y sin modo, error interno (no el de un análisis que no la
+        admite; revisión del diff del paso 2b, H3).
     branch : str, optional
         Nombre de la etapa de una perturbación (ADR 0048 punto 10): un
         integrador lineal sobre una etapa no lineal o un ``LinearSolver`` sobre
@@ -534,7 +574,7 @@ class OutputWriter:
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
                  stage_distributed_loads: bool = False, distributed_loads: bool = False,
                  linearized: bool = False, load_at=None, branch: str | None = None,
-                 parent: "OutputWriter | None" = None):
+                 parent: "OutputWriter | None" = None, follower_mode=_MODE_UNSET):
         self.domain, self.assembler = domain, assembler
         cfg = output_config or {}
         self._cfg, self._yaml_path = cfg, yaml_path
@@ -552,13 +592,20 @@ class OutputWriter:
         self._pending_start = None
         from solidum.core.load_vector import equivalent_loads_of
         self.equivalent_loads = equivalent_loads_of(F_ext)
-        self.F_ext = np.zeros(domain.total_dofs) if F_ext is None else np.asarray(F_ext, dtype=float)
+        self.F_ext = _load_definition(F_ext, domain.total_dofs)
         # Carga aplicada de un paso: F_const + factor·F_ext (ADR 0026); sin
         # etapas, F_const = 0. Cargas equivalentes por elemento de cada parte
         # (ADR 0027), para las fuerzas internas de la historia.
         self.F_const = np.zeros(domain.total_dofs)
         # En el tiempo, la carga del instante la da el solver (ver load_at).
         self._load_at = load_at
+        # Modo de la presión seguidora (ver la clase). La carga de un instante
+        # queda atada a él (``_instant_load``, que fija ``step``) y se evalúa
+        # una vez (P16): ``finish`` la lee del último instante escrito, aunque
+        # después empiece otra etapa (revisión del diff del paso 2b, H1).
+        self._follower_mode = follower_mode
+        self._instant_load = None
+        self._applied_now = None
         self._eq_const = None
         self._eq_ref = self.equivalent_loads
         # Cargas nominales del archivo de cargas (ADR 0039 §8): las de la
@@ -682,7 +729,7 @@ class OutputWriter:
         self._history_header_pending = False
 
     def begin_stage(self, number: int, F_constant=None, F_reference=None, *,
-                    linearized: bool = False, load_at=None) -> None:
+                    linearized: bool = False, load_at=None, follower_mode) -> None:
         """Empieza la etapa ``number`` (desde 1) de un análisis por etapas.
 
         En una etapa estática la carga aplicada de un paso es ``F_constant +
@@ -693,15 +740,19 @@ class OutputWriter:
         solver (ver la clase). El trabajo externo y las energías siguen
         acumulándose de una etapa a otra: la regla del trapecio usa ``F_int``,
         que no depende de cómo se reparta la carga. ``linearized``: la etapa
-        es un integrador lineal en el tiempo (ver la clase)."""
+        es un integrador lineal en el tiempo (ver la clase). ``follower_mode``:
+        el de su solver (ver la clase), obligatorio (revisión del diff del paso
+        2b, H3). La carga del último instante escrito no cambia: la lee
+        ``finish`` (H1)."""
         from solidum.core.load_vector import equivalent_loads_of
         n = self.domain.total_dofs
         self.stage = int(number)
         self._linearized = self._read_trial = bool(linearized)
         self._load_at = load_at
+        self._follower_mode = follower_mode
         self._linearized_step = None
-        self.F_const = np.zeros(n) if F_constant is None else np.asarray(F_constant, dtype=float)
-        self.F_ext = np.zeros(n) if F_reference is None else np.asarray(F_reference, dtype=float)
+        self.F_const = _load_definition(F_constant, n)
+        self.F_ext = _load_definition(F_reference, n)
         self._eq_const = equivalent_loads_of(F_constant)
         self._eq_ref = equivalent_loads_of(F_reference)
         self._samples_const = None if self._eq_const is None else self._eq_const.samples
@@ -712,7 +763,8 @@ class OutputWriter:
         self._stage_static = F_reference is not None
 
     def open_branch(self, stage_name: str, number: int, start, *, static: bool = False,
-                    F_constant=None, F_reference=None, load_at=None) -> "OutputWriter":
+                    F_constant=None, F_reference=None, load_at=None,
+                    follower_mode) -> "OutputWriter":
         """Escritor hijo de la perturbación de la etapa ``number``
         (``stage_name``), que no cambia el estado (Q16 (b) y (g), ADR 0048
         punto 10; revisión del plan del paso B, hallazgo 4): un tramo de un
@@ -739,7 +791,8 @@ class OutputWriter:
         instante. Los acumuladores de este escritor (la línea principal) no
         ven la rama: la etapa siguiente continúa la base. Lo cierra quien lo
         abre (``finish`` al terminar, con la base aún instalada, o
-        ``finish_stopped`` si se detiene)."""
+        ``finish_stopped`` si se detiene). ``follower_mode``: el del solver
+        de la rama (ver la clase), obligatorio."""
         from solidum.post.plots import stage_figures
         child = OutputWriter(self.domain, self.assembler, self._cfg, self._yaml_path, None,
                              static=self.static, staged=self.staged,
@@ -751,7 +804,8 @@ class OutputWriter:
         instants = {float(v) for p in figures if p.get("type") == "deformed"
                     for v in p.get("at", ["final"]) if v != "final"}
         if static:
-            child.begin_stage(number, F_constant, F_reference, linearized=True)
+            child.begin_stage(number, F_constant, F_reference, linearized=True,
+                              follower_mode=follower_mode)
             child._static_branch_pending = True
             # Los factores 'at' de la línea principal no son los de la rama.
             child._at_pending = sorted(instants)
@@ -762,7 +816,8 @@ class OutputWriter:
             child.diagram_at = at
             child._diagram_pending = sorted({float(v) for v in at if v != "final"})
         else:
-            child.begin_stage(number, None, None, linearized=True, load_at=load_at)
+            child.begin_stage(number, None, None, linearized=True, load_at=load_at,
+                              follower_mode=follower_mode)
             child._at_pending = sorted(set(child._at_pending) | instants)
         U0, t0 = start
         child._pending_start = (np.array(U0, dtype=float, copy=True), float(t0))
@@ -924,7 +979,12 @@ class OutputWriter:
                      and (part := channel(eq, eid)) is not None]
             return sum(np.asarray(p, dtype=float) for p in parts) if parts else None
 
-        F = np.asarray(F_c, dtype=float) + np.asarray(F_r, dtype=float)
+        if is_follower_load(F_c) or is_follower_load(F_r):
+            # La presión seguidora, sobre la geometría inicial (revisión del
+            # plan del ADR 0047, B3): la figura dibuja el modelo sin deformar.
+            F = np.array(_undeformed(F_c + F_r, self.domain), dtype=float)
+        else:
+            F = np.asarray(F_c, dtype=float) + np.asarray(F_r, dtype=float)
         removed = np.zeros_like(F)
         xi = np.linspace(0.0, 1.0, LOAD_STATIONS)
         line_rows = []
@@ -982,12 +1042,37 @@ class OutputWriter:
                     c: np.full(2, np.nan) for c in ef.components})
         return out
 
-    def _applied(self, factor: float) -> np.ndarray:
-        """Carga aplicada del paso: ``F_const + factor·F_ext``; en el tiempo
-        (``factor`` es el instante), la que aplica el solver en ese instante."""
-        if self._load_at is not None:
-            return np.asarray(self._load_at(factor), dtype=float).reshape(self.domain.total_dofs)
-        return self.F_const + factor * self.F_ext
+    def _applied(self, factor: float, U) -> np.ndarray:
+        """Carga aplicada del paso en el estado ``U``: ``F_const +
+        factor·F_ext``; en el tiempo (``factor`` es el instante), la que
+        aplica el solver en ese instante. Con presión seguidora, evaluada en el
+        modo del análisis (``applied_load``, la única evaluación de la carga
+        aplicada; ADR 0047 puntos 7 y 9): en ``U`` si la sigue, sobre la
+        geometría inicial si es de rigidez fija. Una vez por instante (P16):
+        la usan el VTK, la historia y la salida de texto. Con la carga del
+        instante (``_instant_load``): la de la etapa en que se escribió, también
+        en ``finish`` si después empezó otra (revisión del diff del paso 2b,
+        H1)."""
+        if self._applied_now is not None:
+            return self._applied_now
+        F_const, F_ext, load_at, mode = self._instant_load
+        if load_at is not None:
+            F = load_at(factor)
+        else:
+            F = F_const + factor * F_ext
+        if is_follower_load(F):
+            if mode is _MODE_UNSET:
+                raise RuntimeError(
+                    "OutputWriter: la carga tiene presión seguidora y el escritor no recibió el "
+                    "modo del análisis (follower_mode). Es un error de programación de Solidum, "
+                    "no del modelo: quien crea el escritor o empieza la etapa debe pasar "
+                    "follower_mode(solver).")
+            from solidum.math.solvers._shared import applied_load
+            F = applied_load(F, U, self.assembler, mode)
+        if load_at is not None or is_follower_load(F_const) or is_follower_load(F_ext):
+            F = np.asarray(F, dtype=float).reshape(self.domain.total_dofs)
+        self._applied_now = F
+        return F
 
     def element_equivalent_load(self, element_id: int, factor: float):
         """Carga equivalente de la carga distribuida del elemento en el paso
@@ -1187,8 +1272,10 @@ class OutputWriter:
         if self.pre:
             from solidum.utils.vtk_exporter import VtkExporter
             ruta = self.base + "_pre_proceso.vtu"
-            VtkExporter(self.domain).export(ruta, U=None, F_ext=self.F_ext, nodal_vars=self.n_vars,
-                                            elem_vars=self.e_vars)
+            # Modelo sin deformar: la presión seguidora, sobre la geometría
+            # inicial (B3).
+            VtkExporter(self.domain).export(ruta, U=None, F_ext=_undeformed(self.F_ext, self.domain),
+                                            nodal_vars=self.n_vars, elem_vars=self.e_vars)
             _log.info(f"Modelo sin deformar exportado a {ruta}")
 
     def _want_vtk(self, step, factor) -> bool:
@@ -1224,6 +1311,9 @@ class OutputWriter:
         factor = float(factor)
         self.last = (n, np.array(U, copy=True), factor)
         self._forces_now = None            # las del instante se calculan una vez
+        # También la carga aplicada (P16), atada a este instante (H1).
+        self._applied_now = None
+        self._instant_load = (self.F_const, self.F_ext, self._load_at, self._follower_mode)
         if self._static_branch_pending:
             # Primera fila de una rama estática: su estado base, el que leen
             # los diagramas de la perturbación (ejes, fuerzas de extremo y
@@ -1245,7 +1335,7 @@ class OutputWriter:
         if want_vtk:
             from solidum.utils.vtk_exporter import VtkExporter
             name = f"{self.base_name}_{n:04d}.vtu"
-            VtkExporter(self.domain).export(str(self.base_dir / name), U, self._applied(factor),
+            VtkExporter(self.domain).export(str(self.base_dir / name), U, self._applied(factor, U),
                                             self.n_vars, self.e_vars,
                                             element_forces=self._vtk_forces(U, factor),
                                             trial=self._read_trial)
@@ -1278,7 +1368,7 @@ class OutputWriter:
                 # La F_int del paso confirmado, sin reensamblar (ADR 0040).
                 F_int = self.assembler.internal_forces_at(U)
             energies = self._energies(U, F_int) if self._F_prev is not None else None
-            F_applied = self._applied(factor)
+            F_applied = self._applied(factor, U)
             for c in self.columns:
                 if c["kind"] == "displacement":
                     val = c["reduce"](U[c["dofs"]])
@@ -1407,7 +1497,7 @@ class OutputWriter:
             _write_pvd(self.base + ".pvd", self.pvd)
         if self.pvd_points:
             _write_pvd(self.base + "_puntos.pvd", self.pvd_points)
-        VtkExporter(self.domain).export(self.base + "_final.vtu", U, self._applied(factor),
+        VtkExporter(self.domain).export(self.base + "_final.vtu", U, self._applied(factor, U),
                                         self.n_vars, self.e_vars,
                                         element_forces=self._vtk_forces(U, factor),
                                         trial=self._read_trial)
@@ -1449,7 +1539,7 @@ class OutputWriter:
         from solidum.utils.vtk_exporter import element_average_stress, von_mises
         n_vars = self.text_cfg.get("nodal_results", [])
         e_vars = self.text_cfg.get("element_results", [])
-        F = self._applied(factor)
+        F = self._applied(factor, U)
         nodes = {}
         for nid in self._sel("nodes", self.domain.nodes):
             node = self.domain.nodes.get(nid)
