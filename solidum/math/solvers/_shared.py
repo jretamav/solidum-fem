@@ -25,6 +25,7 @@ from solidum.core.load_vector import (LoadVector, as_load_vector, equivalent_loa
                                       is_follower_load)
 from solidum.logging import get_logger
 from solidum.math.convergence import roundoff_vector
+from solidum.math.linalg import IterativeNotConvergedError
 from solidum.math.linalg.eigen import massless_dofs
 from solidum.math.solvers.diagnostics import MasslessDofsError, Termination
 
@@ -1067,9 +1068,13 @@ def solve_mass_system(M_solver, M_red, rhs, solver_name: str, *, domain=None,
     Para una ``M_red`` con masa en todos los grados de libertad (los que no
     la tienen los trata :func:`initial_acceleration`). Una ``M_red`` singular
     por otra causa da ``ValueError`` en vez de propagar ``NaN`` en silencio.
+    La falta de convergencia del solver iterativo no es una masa singular:
+    sigue su curso con su propio mensaje (y la marca del análisis detenido).
     """
     try:
         x = M_solver.solve(M_red, rhs)
+    except IterativeNotConvergedError:
+        raise
     except RuntimeError as exc:
         raise ValueError(
             f"{solver_name}: la matriz de masa reducida es singular "

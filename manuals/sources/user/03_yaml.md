@@ -850,7 +850,7 @@ Con al menos un instante escrito se genera además un archivo maestro `.pvd` (el
 
 `integration_points: true` escribe también, en los mismos instantes, `<file_name>_puntos_NNNN.vtu`, `<file_name>_puntos_final.vtu` y `<file_name>_puntos.pvd`: los valores en cada punto de integración, sin promediar (incluido el ángulo de una grieta fija).
 
-**Análisis detenido.** Si el análisis se detiene (no converge, mecanismo, grados de libertad sin masa, o una etapa pide algo que Solidum todavía no hace con ese modelo, como un modal sobre una etapa con presión seguidora) después de algún paso convergido, Solidum escribe igualmente el VTK final, el `.pvd`, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila), explica la causa y termina con error: `python -m solidum` devuelve el código 3.
+**Análisis detenido.** Si el análisis se detiene con una explicación (no converge, mecanismo, grados de libertad sin masa, el solver iterativo no converge, o el análisis pedido no admite algo del modelo, como un modal sobre una etapa con presión seguidora o un estático lineal con contacto), `python -m solidum` explica la causa sin traza de Python y devuelve el código 3. Si ya había algún paso convergido, escribe además el VTK final, el `.pvd`, la salida de texto y las figuras con el último paso convergido (la historia ya está escrita fila a fila).
 
 ### Historia de la respuesta: `history`
 

@@ -254,12 +254,13 @@ def ensure_no_own_state_elements(domain, solver: str, kind: str | None = None) -
             found.setdefault(cls.__name__, []).append(el.id)
     if not found:
         return
+    from solidum.math.solvers.diagnostics import NonlinearAnalysisRequiredError
     from solidum.math.solvers.model_checks import nonlinear_alternatives
     names = ", ".join(f"{n} (elementos {ids[:5]}{' …' if len(ids) > 5 else ''})"
                       for n, ids in sorted(found.items()))
     alt = nonlinear_alternatives(kind)
     tail = f" Use un análisis no lineal ({alt})." if alt else " Use un análisis no lineal."
-    raise ValueError(
+    raise NonlinearAnalysisRequiredError(
         f"{solver}: el modelo tiene elementos con estado propio fuera de los puntos de "
         f"integración ({names}). Un análisis de rigidez fija desde el estado virgen es la "
         f"linealización del modelo en u = 0, y la de estos elementos no se puede formar "

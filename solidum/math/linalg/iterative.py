@@ -69,6 +69,7 @@ from solidum.constants import (
     ITERATIVE_MAX_RESTARTS,
     ITERATIVE_RTOL,
 )
+from solidum.core.errors import AnalysisStoppedError
 from solidum.logging import get_logger
 
 # Dependencia opcional (pip install solidum-fem[iterative]). Se captura
@@ -101,13 +102,18 @@ PRECONDITIONERS: tuple[str, ...] = ("auto", "amg", "jacobi", "none")
 _JACOBI_FLOOR_REL = 1.0e-8
 
 
-class IterativeNotConvergedError(RuntimeError):
+class IterativeNotConvergedError(AnalysisStoppedError, RuntimeError):
     """El método de Krylov no alcanzó la tolerancia.
 
     Es ``RuntimeError`` para que los solvers la traten como cualquier fallo
     del sistema lineal (el Newton abandona el paso), pero con su propio tipo
     y mensaje, para que el diagnóstico no la confunda con una tangente
     singular: el corrector la registra aparte (ADR 0018 §5).
+
+    Lleva la marca del análisis detenido (``AnalysisStoppedError``, ADR 0036
+    punto 6): en un análisis de rigidez fija, que no tiene paso que
+    abandonar, detiene el análisis, y ``python -m solidum`` la explica sin
+    traza con el código 3. La marca no cambia la captura del Newton.
     """
 
     def __init__(self, *, method: str, preconditioner: str, iterations: int,

@@ -89,7 +89,11 @@ from solidum.math.solvers._shared import (  # noqa: F401 (reexportadas, ADR 0048
     fixed_stiffness_option,
     solver_fixed_stiffness,
 )
-from solidum.math.solvers.diagnostics import IllPosedSystemError, MechanismError
+from solidum.math.solvers.diagnostics import (
+    IllPosedSystemError,
+    MechanismError,
+    NonlinearAnalysisRequiredError,
+)
 
 _AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
 _AXIS_NAME = ("x", "y", "z")
@@ -773,8 +777,8 @@ def ensure_no_unilateral_interfaces(domain, solver: str, kind: str | None = None
 
     Raises
     ------
-    ValueError
-        Con las leyes y los primeros elementos que las usan.
+    NonlinearAnalysisRequiredError
+        (``ValueError``) Con las leyes y los primeros elementos que las usan.
     """
     from solidum.core.interface_material import InterfaceMaterial
     laws: set[str] = set()
@@ -789,7 +793,7 @@ def ensure_no_unilateral_interfaces(domain, solver: str, kind: str | None = None
         return
     shown = ", ".join(str(i) for i in ids[:5]) + (", …" if len(ids) > 5 else "")
     alternatives = nonlinear_alternatives(kind)
-    raise ValueError(
+    raise NonlinearAnalysisRequiredError(
         f"{solver}: el contacto requiere un análisis no lineal. La ley de interfaz "
         f"{', '.join(sorted(laws))} de {len(ids)} elemento(s) (ids {shown}) es unilateral: "
         f"su rigidez depende de si la interfaz está abierta o cerrada, y este análisis usa "

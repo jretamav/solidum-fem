@@ -8,7 +8,9 @@ texto. Equivale a ``solidum.run_yaml(ruta, write_output=True)``.
 
 Si el análisis se detiene con una explicación para el usuario (no converge,
 mecanismo, sistema mal planteado, grados de libertad sin masa, análisis que
-todavía no admite la carga del modelo: todo ``AnalysisStoppedError``),
+todavía no admite la carga o los componentes del modelo, control indirecto
+sin respuesta, solver iterativo sin convergencia: todo
+``AnalysisStoppedError``),
 escribe los resultados del último paso convergido, explica la causa y
 termina con el código 3. Un error sin la marca sale con su traza.
 """

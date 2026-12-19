@@ -8,7 +8,17 @@ explicación salían como traza de Python con el código 1 (*medido*): el de una
 etapa modal sobre una etapa con presión seguidora (validación N1.3) y el de un
 modal sin masa. Ahora el comando reconoce la marca, y los barridos de abajo
 vigilan quién la lleva, sacados del código y no de una lista a mano.
+
+Segunda tanda (2026-12-19): el contacto y los elementos con estado propio en
+un análisis de rigidez fija, el control indirecto cuya magnitud no crece o no
+responde a la carga y el solver iterativo sin convergencia salían también con
+traza y código 1 (*medido*). La prueba del elemento con estado propio está en
+``tests/user/discontinuities/test_disc_analisis_detenido.py``: el único que lo
+declara es del módulo de usuario.
 """
+import functools
+
+import numpy as np
 import pytest
 
 from solidum.core.errors import AnalysisStoppedError
@@ -117,3 +127,164 @@ def test_los_errores_de_presion_seguidora_no_admitida_llevan_la_marca():
         assert isinstance(exc, AnalysisStoppedError), f.__name__
         assert isinstance(exc, FollowerLoadError), f.__name__
     assert not issubclass(FollowerLoadError, AnalysisStoppedError)
+
+
+# --- Segunda tanda (2026-12-19) ----------------------------------------------
+
+CONTACTO_LINEAL = """\
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.0}
+interface_materials:
+  - {id: 1, type: ContactPenalty, K_n: 1.0e5}
+mesh_element: Quad4
+mesh:
+  structured:
+    blocks:
+      - {name: abajo, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+      - {name: arriba, material: 1, origin: [0, 1.1], x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+interfaces:
+  - {name: junta, pair: [abajo.ymax, arriba.ymin], material: 1}
+boundary_conditions_by_group:
+  abajo.ymin: {ux: 0.0, uy: 0.0}
+  arriba.ymax: {ux: 0.0, uy: -0.2}
+solver: {type: LinearSolver}
+output:
+  file_name: contacto
+  log_level: ERROR
+"""
+
+CONTROL_QUE_NO_CRECE = """\
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [0.5, 0.0]}
+  - {id: 3, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 1000.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+  - {id: 2, type: Truss2D, material: 1, A: 1.0, nodes: [2, 3]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 3, ux: 10.0}
+solver:
+  type: IndirectDisplacementSolver
+  initial_dlambda: 0.5
+  control:
+    - {node: 3, dof: ux, coef: -1.0}
+output:
+  file_name: indirecto
+  log_level: ERROR
+"""
+
+LINEAL_ITERATIVO = """\
+mesh_element: Quad4
+mesh_material: 1
+mesh_thickness: 1.0
+mesh:
+  structured:
+    blocks:
+      - {name: b, x: {length: 4.0, n: 8}, y: {length: 1.0, n: 2}}
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2, hypothesis: plane_stress}
+boundary_conditions_by_group:
+  b.xmin: {ux: 0.0, uy: 0.0}
+tractions_by_group:
+  b.xmax: {t: [0.0, -1.0]}
+solver: {type: LinearSolver, linear_algebra: "iterative:none"}
+output:
+  file_name: iterativo
+  log_level: ERROR
+"""
+
+
+def test_python_m_solidum_explica_el_contacto_en_un_analisis_de_rigidez_fija(
+        tmp_path, capsys):
+    assert _main(tmp_path, "contacto.yaml", CONTACTO_LINEAL) == 3
+    err = capsys.readouterr().err
+    assert "El análisis se detuvo" in err
+    assert "LinearSolver: el contacto requiere un análisis no lineal" in err
+
+
+def test_python_m_solidum_explica_un_control_indirecto_cuya_magnitud_no_crece(
+        tmp_path, capsys):
+    assert _main(tmp_path, "indirecto.yaml", CONTROL_QUE_NO_CRECE) == 3
+    err = capsys.readouterr().err
+    assert "El análisis se detuvo" in err
+    assert "la magnitud controlada no crece" in err
+
+
+def test_python_m_solidum_explica_el_solver_iterativo_que_no_converge(
+        tmp_path, capsys, monkeypatch):
+    """Con un presupuesto de una iteración: ningún modelo pequeño agota de
+    forma reproducible las del valor por omisión (``ITERATIVE_MAX_ITER``)."""
+    from solidum.math.linalg import dispatcher
+    from solidum.math.linalg.iterative import IterativeSolver
+    monkeypatch.setattr(dispatcher, "IterativeSolver",
+                        functools.partial(IterativeSolver, max_iter=1))
+    assert _main(tmp_path, "iterativo.yaml", LINEAL_ITERATIVO) == 3
+    err = capsys.readouterr().err
+    assert "El análisis se detuvo" in err
+    assert "Solver iterativo (CG, precondicionador 'none') sin convergencia" in err
+
+
+def test_el_control_indirecto_que_no_responde_a_la_carga_lleva_la_marca():
+    """La magnitud controlada deja de responder a la carga a mitad del
+    trazado (cᵀ·du_t ≈ 0 en el predictor de un paso). Ningún YAML pequeño
+    llega ahí de forma reproducible (en el primer paso, cᵀ·du_t = 0 es el
+    error de la magnitud que no crece), así que se prueba sobre el predictor.
+    Sigue siendo ``RuntimeError``."""
+    from solidum.math.solvers import IndirectDisplacementSolver
+    solver = IndirectDisplacementSolver.__new__(IndirectDisplacementSolver)
+    solver._c = np.array([1.0, 0.0])
+    with pytest.raises(RuntimeError, match="no responde a la carga") as info:
+        solver._predictor_dlambda(np.array([0.0, 1.0]), 1.0, 0.1)
+    assert isinstance(info.value, AnalysisStoppedError)
+
+
+def test_el_solver_iterativo_sin_convergencia_lleva_la_marca_y_sigue_siendo_runtime_error():
+    """El corrector del Newton lo captura como ``IterativeNotConvergedError``
+    y abandona el paso (ADR 0018 §5); la marca no cambia esa captura."""
+    from solidum.math.linalg import IterativeNotConvergedError
+    assert issubclass(IterativeNotConvergedError, AnalysisStoppedError)
+    assert issubclass(IterativeNotConvergedError, RuntimeError)
+
+
+NEWMARK_ITERATIVO = """\
+mesh_element: Quad4
+mesh_material: 1
+mesh_thickness: 1.0
+mesh:
+  structured:
+    blocks:
+      - {name: b, x: {length: 4.0, n: 8}, y: {length: 1.0, n: 2}}
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2, hypothesis: plane_stress, density: 1.0}
+boundary_conditions_by_group:
+  b.xmin: {ux: 0.0, uy: 0.0}
+tractions_by_group:
+  b.xmax: {t: [0.0, -1.0]}
+solver: {type: NewmarkSolver, dt: 0.01, t_end: 0.05, linear_algebra: "iterative:none"}
+output:
+  file_name: newmark
+  log_level: ERROR
+"""
+
+
+def test_el_solver_iterativo_sin_convergencia_en_la_masa_no_se_diagnostica_como_masa_singular(
+        tmp_path, capsys, monkeypatch):
+    """Hasta el 2026-12-19 la resolución con la masa (aceleración inicial)
+    convertía todo ``RuntimeError`` en «la matriz de masa reducida es
+    singular… algún DOF libre carece de masa», también la falta de
+    convergencia del solver iterativo con masa en todos los grados de
+    libertad (*medido*), y salía con traza y código 1."""
+    from solidum.math.linalg import dispatcher
+    from solidum.math.linalg.iterative import IterativeSolver
+    monkeypatch.setattr(dispatcher, "IterativeSolver",
+                        functools.partial(IterativeSolver, max_iter=1))
+    assert _main(tmp_path, "newmark.yaml", NEWMARK_ITERATIVO) == 3
+    err = capsys.readouterr().err
+    assert "Solver iterativo (CG, precondicionador 'none') sin convergencia" in err
+    assert "masa reducida es singular" not in err

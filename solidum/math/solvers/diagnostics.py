@@ -560,6 +560,37 @@ class MasslessDofsError(AnalysisStoppedError, SemidefiniteMassError):
                          n_mass=n_mass)
 
 
+class NonlinearAnalysisRequiredError(AnalysisStoppedError, ValueError):
+    """El modelo tiene componentes que un análisis de rigidez fija no puede
+    representar, y el mensaje nombra los análisis no lineales que sí pueden.
+
+    - Contacto: una ley de interfaz unilateral (``IS_UNILATERAL``) cambia de
+      rigidez al abrirse o cerrarse la interfaz
+      (:func:`~solidum.math.solvers.model_checks.ensure_no_unilateral_interfaces`).
+    - Elementos con estado propio (``OWN_STATE``) desde el estado virgen: su
+      linealización en u = 0 no se puede formar (ADR 0048, punto 4;
+      :func:`~solidum.math.solvers.linearization.ensure_no_own_state_elements`).
+
+    Es un error del análisis pedido para ese modelo (``ValueError``); el
+    texto lo arma quien lo detecta."""
+
+
+class ControlDirectionError(AnalysisStoppedError, ValueError):
+    """Control indirecto de desplazamientos: con la carga de referencia, la
+    magnitud controlada no crece (``cᵀ·K⁻¹·F_ref ≤ 0`` en el primer paso),
+    y el control exige una magnitud que aumente al cargar
+    (``IndirectDisplacementSolver``). Es un error de los coeficientes de
+    ``control`` (``ValueError``)."""
+
+
+class InsensitiveControlError(AnalysisStoppedError, RuntimeError):
+    """Control indirecto de desplazamientos: a mitad del trazado, la magnitud
+    controlada deja de responder a la carga (``cᵀ·du_t ≈ 0`` en el predictor
+    de un paso), y el paso no determina el incremento del factor de carga
+    (``IndirectDisplacementSolver``). Es una condición del estado del modelo
+    (``RuntimeError``)."""
+
+
 def _lista(lineas: list[str]) -> str:
     return "\n".join(f"  - {linea}" for linea in lineas)
 

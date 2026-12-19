@@ -10,7 +10,9 @@ class AnalysisStoppedError(Exception):
     """El análisis se detiene por una causa del modelo o del análisis pedido,
     y el mensaje dice cuál y qué hacer: no converge, mecanismo, sistema mal
     planteado, grados de libertad sin masa, análisis que todavía no admite la
-    carga del modelo.
+    carga o los componentes del modelo (presión seguidora, contacto, elementos
+    con estado propio), control indirecto sin respuesta, solver iterativo sin
+    convergencia. Los errores de uso del API desde un guion no la llevan.
 
     ``python -m solidum`` explica estos errores sin traza de Python y termina
     con el código 3 (ADR 0036, punto 6); un error sin la marca sale con su

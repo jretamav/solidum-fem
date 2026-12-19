@@ -36,6 +36,7 @@ from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
 from solidum.math.convergence import ConvergenceCriterion
 from solidum.math.solvers._shared import _log
 from solidum.math.solvers.arclength import _INSENSITIVE_RTOL, ArcLengthSolver, _ArcProblem
+from solidum.math.solvers.diagnostics import ControlDirectionError, InsensitiveControlError
 from solidum.registry import SolverRegistry
 
 
@@ -137,7 +138,7 @@ class IndirectDisplacementSolver(ArcLengthSolver):
         # mientras la magnitud controlada sigue creciendo).
         m = self._control_measure(du_t)
         if abs(m) <= _INSENSITIVE_RTOL * np.linalg.norm(self._c) * np.linalg.norm(du_t):
-            raise RuntimeError(
+            raise InsensitiveControlError(
                 "IndirectDisplacementSolver: la magnitud controlada no responde a "
                 "la carga en el estado actual (cᵀ·K⁻¹·F_ref ≈ 0). Elegir una "
                 "combinación de grados de libertad que cambie con la carga.")
@@ -167,7 +168,7 @@ class IndirectDisplacementSolver(ArcLengthSolver):
             self.dl_reference = float(dl)
             return float(dl)
         if not (np.isfinite(m) and m > 0.0):
-            raise ValueError(
+            raise ControlDirectionError(
                 f"IndirectDisplacementSolver: con la carga de referencia la "
                 f"magnitud controlada no crece (cᵀ·K⁻¹·F_ref = {m:.3e}). El control "
                 f"exige una magnitud que aumente al cargar: invertir el signo de "
