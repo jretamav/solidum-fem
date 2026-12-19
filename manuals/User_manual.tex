@@ -1067,7 +1067,28 @@ Cada entrada lleva \textbf{una} de dos formas:
   \item \texttt{pressure}: la presión $p$, normal al contorno. \textbf{Convención de signo} (Reglas §5): $p > 0$ es \textbf{compresión}, la presión empuja hacia el interior del cuerpo, $\mathbf t = -p\,\mathbf n$ con $\mathbf n$ la normal exterior. Una succión se declara con $p < 0$. Es el convenio de Abaqus y ANSYS.
 \end{itemize}
 
-La carga es \textbf{muerta}: actúa sobre la geometría de referencia y no sigue la deformación. Sobre las caras de los sólidos de desplazamientos grandes (\texttt{\textless{}Padre\textgreater{}TL}) la presión es \textbf{seguidora por omisión} (actúa sobre la cara deformada, Reglas §5); mientras no esté disponible, una \texttt{pressure} sobre esas caras es un error salvo con \texttt{follower: false}, que la declara muerta (sobre la cara sin deformar, con su normal inicial). \texttt{follower: true} sobre un elemento de cinemática lineal es un error: ahí la presión es siempre muerta. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
+La tracción \texttt{t} es siempre \textbf{muerta}: actúa sobre la geometría de referencia y no sigue la deformación. La presión también lo es en los elementos de cinemática lineal; en los de desplazamientos grandes, ver «Presión seguidora» más abajo. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
+
+\textbf{Presión seguidora.} Sobre las caras de los sólidos de desplazamientos grandes (\texttt{\textless{}Padre\textgreater{}TL}) la presión es \textbf{seguidora por omisión} (Reglas §5, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0047-presion-seguidora.md}{ADR 0047}): actúa sobre la cara \textbf{deformada}, con su normal y su área actuales, como el agua sobre una pared que se inclina o el gas dentro de un recipiente que se infla.
+
+\begin{lstlisting}[language=yaml]
+mesh_kinematics: total_lagrangian
+tractions_by_group:
+  techo: {pressure: 6.0}                  # sigue a la cara deformada
+  muro: {pressure: "9.81e3*(10 - y)"}     # p de la posición inicial (x, y, z)
+  tapa: {pressure: 2.0, follower: false}  # presión muerta
+
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{follower: false} la declara \textbf{muerta}: sobre la cara sin deformar, con su normal inicial. Una carga de dirección fija se declara con \texttt{t}.
+  \item La expresión de una presión seguidora es de la \textbf{posición inicial} del punto (\texttt{x}, \texttt{y}, \texttt{z}): la presión de cada punto material no cambia al moverse. No admite la normal (\texttt{nx}, \texttt{ny}, \texttt{nz}): la normal cambia al deformarse la cara, y no está definido si sería la inicial o la actual; el error lo dice y propone una expresión de la posición o \texttt{follower: false}.
+  \item La presión seguidora tiene su propia rigidez (la \textbf{rigidez de carga}), que Newton incluye en la tangente: con una cara abierta la tangente deja de ser simétrica, y Solidum cambia solo a la factorización no simétrica; con una superficie cerrada presurizada sigue siendo simétrica.
+  \item \textbf{Qué análisis la admiten}: los estáticos no lineales (\texttt{NonlinearSolver}, \texttt{ArcLengthSolver}, \texttt{IndirectDisplacementSolver}) la siguen a la cara; el análisis lineal (\texttt{LinearSolver}) la aplica sobre la geometría inicial, como presión muerta (su linealización). Los demás todavía no: un transitorio, un armónico con presión seguidora, o un análisis de rigidez fija (lineal, modal, espectral, armónico, integrador lineal) que continúe una etapa no lineal con presión seguidora son un error que lo explica.
+  \item En las etapas, la presión de una etapa sigue siendo seguidora en las siguientes. Una etapa no lineal que continúa una lineal con presión seguidora avisa que su primer paso reequilibra: la presión actuó sobre la geometría inicial y ahora sigue a la cara.
+  \item En la salida, \texttt{External\_Forces} y las reacciones de la historia usan la presión sobre la cara deformada de cada paso (sobre la inicial en el análisis lineal); el preproceso y el archivo de cargas de la figura \texttt{mesh}, sobre la geometría inicial.
+  \item \texttt{follower: true} sobre un elemento de cinemática lineal es un error: ahí la presión es siempre muerta. Un grupo con caras de los dos tipos de elemento (TL y de cinemática lineal) necesita \texttt{follower: false}, o separarse en dos grupos: si no, es un error.
+\end{itemize}
 
 \section{Cargas por Unidad de Longitud en Barras y Marcos: \texttt{line\_loads}}
 
@@ -1800,7 +1821,8 @@ elements:
   \item \textbf{Rango de validez}: el aviso de rango (capítulo de solvers, \texttt{small\_\allowbreak{}strain\_\allowbreak{}limit}, 1 \% por omisión) vigila la mayor deformación principal de Green-Lagrange de cada elemento; en esfuerzo plano incluye $|E_{33}|$ cuando el material la da (\texttt{Elastic2D} y \texttt{VonMises2D}; con los demás materiales, sólo las del plano).
   \item \textbf{Salida}: \texttt{Sigma\_*} y \texttt{Von\_Mises} son el esfuerzo de Cauchy, en ejes globales de la configuración deformada; \texttt{S\_*} y \texttt{Von\_Mises\_S}, el PK2, en ejes de la configuración inicial (en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\sigma}). En la historia, \texttt{var: stress} (Cauchy) con \texttt{var: strain} (Almansi), y \texttt{var: pk2\_stress} con \texttt{var: green\_\allowbreak{}lagrange\_\allowbreak{}strain}; en el VTK y en la nube de puntos, \texttt{Epsilon\_*} y \texttt{Gamma\_*} (Almansi, en ejes globales de la deformada) y \texttt{E\_*} y \texttt{E\_Gamma\_*} (Green-Lagrange, en ejes de la configuración inicial; en los sólidos de cinemática lineal del mismo modelo valen \ensuremath{\varepsilon}), cada una con su principal mayor. En esfuerzo plano, \texttt{E\_ZZ} es la $E_{33}$ que da el material y \texttt{Epsilon\_ZZ} vale lo mismo (espesor constante). El ángulo de la grieta fija se escribe en los dos ejes: \texttt{theta} (el del material, en la configuración inicial) y \texttt{theta\_current} (el de la deformada). La deformada se dibuja a escala real con \texttt{scale: auto}.
   \item \textbf{Rendimiento}: los TL se ensamblan por lotes, como sus padres, y cuestan casi lo mismo (4096 \texttt{Quad4TL}: 1,3 ms por ensamblaje frente a 1,0 ms del \texttt{Quad4}). Su salida (VTK, nube de puntos, historia), su energía y su aviso de rango también se calculan por familias (10 000 \texttt{Hex8TL}: la energía de una fila de la historia, 9 ms; el VTK por celda, con las deformaciones, 0,33 s).
-  \item \textbf{Todavía no disponible}: la presión seguidora desde el YAML (una \texttt{pressure} sobre una cara TL es error salvo \texttt{follower: false}, la presión muerta; desde Python ya existe, \texttt{Assembler.\allowbreak{}follower\_\allowbreak{}pressure}, con los análisis estáticos: capítulo de la API), el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, y la combinación con interfaces o adherencia. Cada caso da un error con su explicación. Las energías por zona sí admiten los TL (capítulo de la salida YAML).
+  \item \textbf{Presión}: sobre sus caras, una \texttt{pressure} es \textbf{seguidora} por omisión (actúa sobre la cara deformada; \texttt{follower: false} para la muerta), en el YAML y desde Python (\texttt{Assembler.\allowbreak{}follower\_\allowbreak{}pressure}). La admiten los análisis estáticos; en los transitorios y sobre una etapa con presión seguidora, todavía no (capítulo del YAML, «Presión seguidora»).
+  \item \textbf{Todavía no disponible}: el amortiguamiento de Rayleigh con \ensuremath{\beta} en dinámica, y la combinación con interfaces o adherencia. Cada caso da un error con su explicación. Las energías por zona sí admiten los TL (capítulo de la salida YAML).
 \end{itemize}
 
 \begin{lstlisting}[language=yaml]
@@ -3991,7 +4013,7 @@ r.applied_forces  # sobre la cara deformada del estado final
 
 \end{lstlisting}
 
-\texttt{p} es un número o un campo \texttt{p(X)} de la posición \textbf{inicial} del punto. La carga es una \texttt{FollowerLoad}: no es un arreglo, y usarla como tal (\texttt{F[i]}, \texttt{np.asarray(F)}) da un error que pide evaluarla en un estado (\texttt{F.\allowbreak{}evaluate(U, domain)}) o tomar su parte fija (\texttt{F.fixed}); la carga que aplicó un análisis está en \texttt{resultado.\allowbreak{}applied\_\allowbreak{}forces}. La siguen a la cara \texttt{NonlinearSolver}, \texttt{ArcLengthSolver} e \texttt{IndirectDisplacementSolver}, con su rigidez de carga en la tangente (no simétrica en general: Solidum lo decide por la geometría de las caras cargadas y los apoyos, y elige el resolvedor); \texttt{LinearSolver} la aplica sobre la geometría inicial, como presión muerta. Los análisis en el tiempo, el modal, el armónico y el espectral todavía no la admiten y lo dicen con un error. Una presión \textbf{muerta} sobre un TL es la tracción \texttt{t = −p\ensuremath{\cdot}n} de \texttt{compute\_\allowbreak{}edge\_\allowbreak{}traction}/\texttt{compute\_\allowbreak{}face\_\allowbreak{}traction}.
+\texttt{p} es un número o un campo \texttt{p(X)} de la posición \textbf{inicial} del punto. La carga es una \texttt{FollowerLoad}: no es un arreglo, y usarla como tal (\texttt{F[i]}, \texttt{np.asarray(F)}) da un error que pide evaluarla en un estado (\texttt{F.\allowbreak{}evaluate(U, domain)}) o tomar su parte fija (\texttt{F.fixed}); la carga que aplicó un análisis está en \texttt{resultado.\allowbreak{}applied\_\allowbreak{}forces}. La siguen a la cara \texttt{NonlinearSolver}, \texttt{ArcLengthSolver} e \texttt{IndirectDisplacementSolver}, con su rigidez de carga en la tangente (no simétrica en general: Solidum lo decide por la geometría de las caras cargadas y los apoyos, y elige el resolvedor); \texttt{LinearSolver} la aplica sobre la geometría inicial, como presión muerta. Los análisis en el tiempo, el modal, el armónico y el espectral todavía no la admiten y lo dicen con un error. Una presión \textbf{muerta} sobre un TL es la tracción \texttt{t = −p\ensuremath{\cdot}n} de \texttt{compute\_\allowbreak{}edge\_\allowbreak{}traction}/\texttt{compute\_\allowbreak{}face\_\allowbreak{}traction}. En el YAML, \texttt{pressure} sobre las caras TL es seguidora por omisión (capítulo del YAML); con ella, \texttt{modelo.\allowbreak{}parser.\allowbreak{}get\_\allowbreak{}external\_\allowbreak{}forces()} devuelve una \texttt{FollowerLoad}.
 
 \section{Cargas distribuidas y sus cargas equivalentes}
 
@@ -4354,8 +4376,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 18 de diciembre de 2026, 16:50\\[0.5em]
-Commit Git: \texttt{20523d5}\\[1em]
+Compilado el 18 de diciembre de 2026, 20:14\\[0.5em]
+Commit Git: \texttt{5956413}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
