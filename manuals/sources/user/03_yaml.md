@@ -637,7 +637,7 @@ Cada entrada lleva **una** de dos formas:
 - `t`: el vector de tracción en ejes globales, con 2 ó 3 componentes según la dimensión del elemento.
 - `pressure`: la presión $p$, normal al contorno. **Convención de signo** (Reglas §5): $p > 0$ es **compresión**, la presión empuja hacia el interior del cuerpo, $\mathbf t = -p\,\mathbf n$ con $\mathbf n$ la normal exterior. Una succión se declara con $p < 0$. Es el convenio de Abaqus y ANSYS.
 
-La carga es **muerta**: actúa sobre la geometría de referencia y no sigue la deformación. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
+La tracción `t` es siempre **muerta**: actúa sobre la geometría de referencia y no sigue la deformación. La presión también lo es en los elementos de cinemática lineal; en los de desplazamientos grandes, ver «Presión seguidora» más abajo. Un grupo que no sea de contorno (por ejemplo, una superficie de la malla) o un borde compartido por dos elementos se rechazan al leer el archivo.
 
 **Presión seguidora.** Sobre las caras de los sólidos de desplazamientos grandes (`<Padre>TL`) la presión es **seguidora por omisión** (Reglas §5, ADR 0047): actúa sobre la cara **deformada**, con su normal y su área actuales, como el agua sobre una pared que se inclina o el gas dentro de un recipiente que se infla.
 
