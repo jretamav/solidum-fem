@@ -90,10 +90,13 @@ class BatchMaterialHooks:
         (ADR 0049, punto 11), sin elemento: lo ubica el ensamblaje. La lanza
         ``compute_state`` y la usa la familia para la marca ``flag = 2`` del
         kernel por lotes. Un material que la señale sobreescribe este método
-        con el texto de su causa."""
+        con el texto de su causa (en el programa principal, lo exige
+        ``tests/test_inadmissible_iterate.py``). El texto por omisión, que
+        sólo verá quien use un material de un módulo de usuario que no la
+        describe, lo dice (decisión del usuario del 2026-12-20)."""
         return InadmissibleIterateError(
             f"con {type(self).__name__}: un punto no tiene respuesta admisible del "
-            f"material para la deformación del iterado.")
+            f"material para la deformación del iterado. El material no describe la causa.")
 
     def batch_out_of_plane_stress(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
         """``σ_zz`` de ``P`` puntos a la vez: ``(P,)`` a partir de los

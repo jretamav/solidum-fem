@@ -22,7 +22,10 @@ Modelo del ápice: el mínimo de la consulta del ápice del teórico
 Quad4 en deformación plana bajo tracción biaxial uniforme, estáticamente
 determinado (σ = [σxx, σyy, ·] en todo punto).
 """
+import inspect
 import logging
+import re
+import sys
 
 import numpy as np
 import pytest
@@ -286,6 +289,56 @@ def test_python_m_solidum_explica_el_apice_en_la_diferencia_central(tmp_path, ca
     assert "Quad4(id=1) con DruckerPrager2D y ψ = 0" in err
     assert "unstable_time_integration" not in err
     assert "Traceback" not in err
+
+
+# --- Causa declarada por el material ------------------------------------------
+
+# Un material señala un punto no admisible lanzando ``InadmissibleIterateError``
+# (o su ``inadmissible_iterate_error()``) desde ``compute_state``, o con la marca
+# ``flag = 2`` de su kernel por lotes.
+_SENAL_NO_ADMISIBLE = re.compile(
+    r"InadmissibleIterateError|inadmissible_iterate_error\(\)|FLAG_INADMISSIBLE"
+    r"|\bflag\s*\[[^\]]*\]\s*=\s*2\b")
+
+
+def test_todo_material_del_programa_principal_que_senala_un_punto_no_admisible_describe_su_causa():
+    """Decisión del usuario del 2026-12-20: el texto por omisión dice que el
+    material no describe la causa, y sólo puede verlo quien use un material de
+    un módulo de usuario. Barrido derivado de los registros: toda clase
+    registrada con el contrato de ``BatchMaterialHooks`` (mecánica, térmica o
+    la que venga) cuyo módulo contiene la señal redefine
+    ``inadmissible_iterate_error``."""
+    from solidum.core.material import BatchMaterialHooks
+    from solidum.registry import Registry
+    from solidum.user import user_module_of
+
+    clases = {cls for registro in Registry.__subclasses__()
+              for cls in (registro.get(n) for n in registro.names())
+              if isinstance(cls, type) and issubclass(cls, BatchMaterialHooks)}
+    assert len(clases) > 19     # mecánicos y térmicos (19 mecánicos el 2026-12-20)
+    sin_causa, con_senal = [], []
+    for cls in sorted(clases, key=lambda c: c.__name__):
+        nombre = cls.__name__
+        if user_module_of(cls) is not None:
+            continue
+        fuente = inspect.getsource(sys.modules[cls.__module__])
+        if not _SENAL_NO_ADMISIBLE.search(fuente):
+            continue
+        con_senal.append(nombre)
+        if cls.inadmissible_iterate_error is BatchMaterialHooks.inadmissible_iterate_error:
+            sin_causa.append(nombre)
+    assert {"DruckerPrager2D", "DruckerPrager3D"} <= set(con_senal)
+    assert not sin_causa, (
+        f"Señalan un punto no admisible sin describir la causa: {sin_causa}. "
+        f"Redefinir inadmissible_iterate_error() con el texto de la causa.")
+
+
+def test_el_texto_por_omision_dice_que_el_material_no_describe_la_causa():
+    exc = Elastic1D(E=1000.0).inadmissible_iterate_error()
+    exc.locate(3, "Truss2D")
+    assert str(exc) == ("Truss2D(id=3) con Elastic1D: un punto no tiene respuesta admisible "
+                        "del material para la deformación del iterado. El material no "
+                        "describe la causa.")
 
 
 # --- Longitud actual nula de los corrotacionales -------------------------------
