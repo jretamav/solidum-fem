@@ -25,8 +25,13 @@ cinemáticas por lotes **no lanzan**: devuelven ``det J ≤ 0`` cuando el
 jacobiano degenera, y el kernel marca ``flags[fila] = -1`` y salta ese
 punto. Quien llama (``Family.evaluate``) convierte la marca en el
 ``ValueError`` de siempre, con el id del elemento. Las incidencias del
-material (Newton local sin converger) usan ``flags[fila] = 1``. Ambas
-variantes, serie y paralela, siguen este protocolo para comportarse igual.
+material usan ``flags[fila] = 1`` (avisos o un error que el material explica
+en ``batch_report``, p. ej. el Newton local sin converger) y
+``flags[fila] = 2`` (``FLAG_INADMISSIBLE``: el punto no tiene respuesta
+admisible en el iterado; la familia lanza la
+``InadmissibleIterateError`` del material, ubicada en su elemento, y el
+corrector abandona el paso; ADR 0049, punto 11). Ambas variantes, serie y
+paralela, siguen este protocolo para comportarse igual.
 
 Aritmética con bucles explícitos en vez de ``np.dot``: para matrices de
 ``3×8`` a ``6×81`` la llamada a BLAS cuesta más que la operación, y
@@ -52,8 +57,13 @@ from solidum.math.batch.signatures import CAPTURE_SIG, FAMILY_SIG, GAUSS_SIG, RE
 PARALLEL_BLOCK = 32
 
 # Marca de jacobiano degenerado en ``flags`` (las incidencias del material
-# usan +1).
+# usan +1 y +2).
 FLAG_BAD_JACOBIAN = -1
+# Marca del material: punto sin respuesta admisible en el iterado (ADR 0049,
+# punto 11). La familia la convierte en ``material.inadmissible_iterate_error()``
+# ubicada en su elemento; el corrector abandona el paso. El kernel del
+# material escribe el literal 2 (como el 1 de ``batch_report``).
+FLAG_INADMISSIBLE = 2
 
 
 @njit(cache=True)

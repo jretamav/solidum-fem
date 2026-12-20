@@ -10,7 +10,7 @@ from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.section import Section
-from solidum.elements._corot import CorotLinearizationMixin
+from solidum.elements._corot import CorotLinearizationMixin, zero_length_error
 from solidum.elements.frame._section import DEFAULT_N_IP, FrameSectionMixin
 from solidum.math.geometry import chord_stretch
 from solidum.elements.frame._shared import (
@@ -132,7 +132,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         du_x, du_y = u_e[3] - u_e[0], u_e[4] - u_e[1]
         (dx, dy), l, elongation = chord_stretch(self._dX, self.L0, (du_x, du_y))
         if l == 0.0:
-            raise ValueError("Longitud corriente nula en Frame2DEulerCorot.")
+            raise zero_length_error(self)
         dX, dY = self._dX
         alpha_e = math.atan2(dX * du_y - dY * du_x, dX * dx + dY * dy)
         return l, dx / l, dy / l, alpha_e, elongation

@@ -62,7 +62,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from solidum.constants import LUMPED_MASS_OFF_DIAGONAL_RTOL
-from solidum.core.element import ElementInversionError
+from solidum.core.errors import InadmissibleIterateError
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.damping import (
     reject_stiffness_damping_with_large_rotations,
@@ -417,12 +417,13 @@ class CentralDifferenceSolver(TransientTerminationMixin):
             # u_{n+1} = u_n + Δt·v_{n+1/2}.
             u_free = u_free + dt * v_half
 
-            # F_int(u_{n+1}). Un elemento invertido (det F ≤ 0) detiene el
+            # F_int(u_{n+1}). Un iterado no admisible (elemento invertido,
+            # det F ≤ 0, y los demás casos del ADR 0049 punto 11) detiene el
             # análisis con el historial hasta el último instante (ADR 0046
             # punto 4): sin corrector no hay intento que repetir.
             try:
                 F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
-            except ElementInversionError as exc:
+            except InadmissibleIterateError as exc:
                 raise trace.fail(TimeIntegrationInstabilityError(
                     time=t_next, solution_norm=float(np.linalg.norm(u_free)),
                     threshold=threshold,

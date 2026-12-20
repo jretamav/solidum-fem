@@ -7,6 +7,8 @@ from typing import Callable, Protocol, runtime_checkable
 import numpy as np
 import scipy.sparse as sp
 
+from solidum.core.errors import AnalysisStoppedError
+
 
 @dataclass(frozen=True)
 class StiffnessProperties:
@@ -131,12 +133,19 @@ def pivot_ratios(pivots: np.ndarray, diag: np.ndarray, rows: np.ndarray,
         return np.where(ref > 0.0, p / np.where(ref > 0.0, ref, 1.0), 0.0)
 
 
-def out_of_memory_error(n: int, backend: str) -> MemoryError:
+class OutOfMemoryError(AnalysisStoppedError, MemoryError):
+    """Memoria insuficiente para factorizar el sistema con el solver directo:
+    el análisis se detiene con la salida para el usuario (ADR 0019; marca
+    del análisis detenido, ADR 0049 punto 11). Sigue siendo ``MemoryError``,
+    que es lo que capturan los guiones y las comprobaciones del modelo."""
+
+
+def out_of_memory_error(n: int, backend: str) -> OutOfMemoryError:
     """Error de memoria del solver directo con la salida para el usuario
     (ADR 0019). La memoria de un directo crece más deprisa que el modelo
     (relleno de los factores: ×14 sobre ``K`` a 26k DOF, ×25 a 200k); la de
     un iterativo es un múltiplo fijo de ``K`` (ADR 0018)."""
-    return MemoryError(
+    return OutOfMemoryError(
         f"Memoria insuficiente para factorizar el sistema de {n} incógnitas "
         f"con el solver directo ({backend}). La memoria de un solver directo "
         f"crece más deprisa que el tamaño del modelo. Para modelos grandes "

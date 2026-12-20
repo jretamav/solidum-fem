@@ -50,6 +50,7 @@ from solidum.math.modal_response import (
 )
 from solidum.math.rigid_body import dof_unit_vector
 from solidum.math.solvers._shared import LinearizedStateMixin, _log
+from solidum.math.solvers.diagnostics import UnstableStateError
 from solidum.math.solvers.modal import ModalSolver
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
@@ -319,7 +320,7 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
         modal._given_base = self.linearization
         modal_result = modal.solve()
         if modal_result.unstable_modes.size:
-            raise ValueError(
+            raise UnstableStateError(
                 "ResponseSpectrumSolver: el estado sobre el que se calcula tiene modos "
                 f"inestables (autovalores negativos en los modos "
                 f"{[int(i) + 1 for i in modal_result.unstable_modes]}): no hay respuesta "

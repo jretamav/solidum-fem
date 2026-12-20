@@ -221,6 +221,22 @@ class StepRevisionError(SolverDivergedError):
     )
 
 
+class InadmissibleIterateStopError(SolverDivergedError):
+    """El último intento del paso llegó a un iterado que el modelo no admite
+    (:class:`~solidum.core.errors.InadmissibleIterateError`, ADR 0049 punto
+    11: un elemento invertido, un corrotacional de longitud nula, el ápice
+    de Drucker-Prager con ψ = 0) y el solver ya no puede repetirlo más corto
+    (piso de la bisección o ``adaptive=False``). La causa, con el elemento,
+    va en el ``Detalle`` del mensaje.
+    """
+
+    mode = "inadmissible_iterate"
+    hint = (
+        "El último intento del paso llegó a un estado que el modelo no admite "
+        "(la causa, en «Detalle»), y el paso no se pudo repetir más corto."
+    )
+
+
 class TimeIntegrationInstabilityError(SolverDivergedError):
     """La integración en el tiempo se volvió inestable (ADR 0025).
 
@@ -581,6 +597,22 @@ class ControlDirectionError(AnalysisStoppedError, ValueError):
     y el control exige una magnitud que aumente al cargar
     (``IndirectDisplacementSolver``). Es un error de los coeficientes de
     ``control`` (``ValueError``)."""
+
+
+class SingularMassError(AnalysisStoppedError, ValueError):
+    """La matriz de masa reducida es singular al resolver ``M·x = b``
+    (:func:`~solidum.math.solvers._shared.solve_mass_system`): algún grado de
+    libertad libre carece de masa por una causa que el diagnóstico previo de
+    los grados de libertad sin masa no ve. Es un error del modelo para ese
+    análisis (``ValueError``); el texto lo arma quien lo detecta (ADR 0049,
+    punto 11)."""
+
+
+class UnstableStateError(AnalysisStoppedError, ValueError):
+    """El estado sobre el que se pide un análisis espectral tiene modos
+    inestables (autovalores negativos de la rigidez del estado): no hay
+    respuesta espectral (``ResponseSpectrumSolver``). Es un error del
+    análisis pedido para ese estado (``ValueError``; ADR 0049, punto 11)."""
 
 
 class InsensitiveControlError(AnalysisStoppedError, RuntimeError):

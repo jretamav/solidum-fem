@@ -126,6 +126,10 @@ class {{Name}}(Material):
         # 1) Recuperar variables internas del state_vars (con defaults si es None).
         # 2) Calcular trial elástico.
         # 3) Aplicar criterio (fluencia, daño, etc.) y corregir si toca.
+        #    Si para este strain no hay respuesta válida (p. ej. un ápice sin
+        #    retorno), raise self.inadmissible_iterate_error() —sobreescrito
+        #    con el texto de la causa—, nunca ValueError; el kernel por lotes
+        #    marca flag[0] = 2 sin lanzar (ADR 0049, punto 11).
         # 4) Devolver (stress, tangent, new_state_vars).
         raise NotImplementedError
 ```

@@ -7,6 +7,7 @@ from typing import Callable, ClassVar
 import numpy as np
 
 from solidum.constants import ADMISSIBILITY_TOL_ABS, ADMISSIBILITY_TOL_REL
+from solidum.core.errors import InadmissibleIterateError
 
 
 class BatchMaterialHooks:
@@ -35,7 +36,19 @@ class BatchMaterialHooks:
     documenta), :meth:`batch_matrix` (la matriz ``C`` del material) e
     :meth:`initial_state` (valores iniciales de las variables internas,
     p. ej. ``κ = κ₀`` en daño). :meth:`batch_report` recibe el número de
-    puntos que el kernel marcó con ``flag = 1`` tras cada evaluación.
+    puntos que el kernel marcó con ``flag = 1`` tras cada evaluación (avisos,
+    o un error del modelo que el material explica).
+
+    **Iterado no admisible** (ADR 0049, punto 11): si en un punto no hay una
+    respuesta válida del material para la deformación del iterado (p. ej. el
+    ápice de Drucker-Prager con ψ = 0), el camino por elemento lanza
+    :meth:`inadmissible_iterate_error` desde ``compute_state`` (nunca un
+    ``ValueError``: no es un error de entrada) y el kernel por lotes marca el
+    punto con ``flag = 2`` (``FLAG_INADMISSIBLE`` de
+    ``solidum.math.batch.kernels``) sin lanzar, porque una excepción dentro
+    del kernel paralelo llega como ``SystemError`` de Numba. La familia
+    convierte la marca en la misma excepción y el ensamblaje la ubica en su
+    elemento; el corrector abandona el paso y el solver lo repite más corto.
     """
 
     STATE_SCHEMA: ClassVar[dict | None] = None
@@ -66,8 +79,21 @@ class BatchMaterialHooks:
         return out
 
     def batch_report(self, n_flagged: int) -> None:
-        """Hook tras cada evaluación por lotes con puntos marcados."""
+        """Hook tras cada evaluación por lotes con puntos marcados con
+        ``flag = 1`` (avisos o un error del modelo que el material explica).
+        La marca ``flag = 2`` no llega aquí: es el iterado no admisible
+        (:meth:`inadmissible_iterate_error`)."""
         return None
+
+    def inadmissible_iterate_error(self) -> InadmissibleIterateError:
+        """La causa de un iterado no admisible en un punto de este material
+        (ADR 0049, punto 11), sin elemento: lo ubica el ensamblaje. La lanza
+        ``compute_state`` y la usa la familia para la marca ``flag = 2`` del
+        kernel por lotes. Un material que la señale sobreescribe este método
+        con el texto de su causa."""
+        return InadmissibleIterateError(
+            f"con {type(self).__name__}: un punto no tiene respuesta admisible del "
+            f"material para la deformación del iterado.")
 
     def batch_out_of_plane_stress(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
         """``σ_zz`` de ``P`` puntos a la vez: ``(P,)`` a partir de los
@@ -290,6 +316,15 @@ class Material(BatchMaterialHooks, ABC):
         (stress, tangent_modulus, new_state_vars)
             ``new_state_vars`` es **trial**; el solver decide cuándo
             promoverlo a committed.
+
+        Raises
+        ------
+        InadmissibleIterateError
+            Si no hay respuesta válida del material para ``strain`` (ADR 0049,
+            punto 11): lanzar :meth:`inadmissible_iterate_error`, nunca un
+            ``ValueError``. El corrector abandona el paso y el solver lo
+            repite más corto; el kernel por lotes marca el punto con
+            ``flag = 2`` (ver :class:`BatchMaterialHooks`).
         """
         pass
 

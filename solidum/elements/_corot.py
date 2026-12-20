@@ -7,7 +7,19 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.core.element_forces import axial_end_forces
+from solidum.core.errors import InadmissibleIterateError
 from solidum.math.geometry import chord_direction_rate
+
+
+def zero_length_error(element) -> InadmissibleIterateError:
+    """Longitud actual nula de un elemento corrotacional en un iterado: sin
+    cuerda no hay marco corrotacional; es ``det F = 0`` del elemento de
+    línea y tiene la misma salida que ``det F ≤ 0`` de los sólidos (spec
+    ``Quad4TL`` §13): el paso se repite más corto (ADR 0049 punto 11)."""
+    return InadmissibleIterateError(
+        "con longitud actual nula: sus dos nodos coinciden en el iterado. "
+        "La configuración del iterado no es admisible.",
+        element_id=element.id, element_type=type(element).__name__)
 
 
 class CorotLinearizationMixin:

@@ -10,6 +10,7 @@ import numpy as np
 
 from solidum.core.element_forces import ElementForces
 from solidum.core.element_state import ElementState
+from solidum.core.errors import InadmissibleIterateError
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.logging import get_logger
@@ -197,24 +198,24 @@ def missing_output_linearization(element) -> list[str]:
     return missing
 
 
-class ElementInversionError(Exception):
+class ElementInversionError(InadmissibleIterateError):
     """Un elemento de cinemática no lineal se invirtió: ``det F ≤ 0`` en un
     punto de integración (spec ``Quad4TL`` §13, ADR 0046 punto 4).
 
     No es un error del modelo (no deriva de ``ValueError``): la configuración
-    del iterado no es admisible. El corrector la trata como un intento no
-    convergido y biseca el paso; la búsqueda en línea, como residuo infinito.
-    El ``det J₀`` de la referencia no la detecta: ése es un error de malla.
+    del iterado no es admisible (:class:`InadmissibleIterateError`, ADR 0049
+    punto 11). El corrector la trata como un intento no convergido y biseca
+    el paso; la búsqueda en línea, como residuo infinito. El ``det J₀`` de la
+    referencia no la detecta: ése es un error de malla.
     """
 
     def __init__(self, element_id, element_type: str, point: int, det_F: float):
-        self.element_id = element_id
-        self.element_type = element_type
         self.point = point
         self.det_F = float(det_F)
         super().__init__(
-            f"{element_type}(id={element_id}) invertido: det F = {self.det_F:.4g} ≤ 0 en su "
-            f"punto de integración {point}. La configuración del iterado no es admisible.")
+            f"invertido: det F = {self.det_F:.4g} ≤ 0 en su punto de integración {point}. "
+            f"La configuración del iterado no es admisible.",
+            element_id=element_id, element_type=element_type)
 
 
 class Element(ABC):
@@ -863,6 +864,16 @@ class Element(ABC):
         -------
         K_e      : ndarray (ndof_e × ndof_e)
         F_int_e  : ndarray (ndof_e,)
+
+        Raises
+        ------
+        InadmissibleIterateError
+            Si ``u_e`` no es una configuración admisible del elemento (ADR
+            0049, punto 11): invertido (:class:`ElementInversionError`),
+            longitud actual nula de un corrotacional, o la causa que lance su
+            material. Nunca un ``ValueError``: el corrector abandona el paso y
+            el solver lo repite más corto. Si el elemento no conoce la causa
+            de su material, el ensamblaje la ubica en él.
         """
 
     def compute_linearized_state(self, u_e: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:

@@ -1,7 +1,10 @@
 """Regresiones del lote de materiales de la auditoría 2026-09-22.
 
-- Drucker-Prager con ψ = 0 y H = 0: el retorno al ápice no tiene solución
-  y se rechaza con ``ValueError`` (antes: α ≈ 1e30 y σ inconsistente).
+- Drucker-Prager con ψ = 0: un punto más allá del ápice no tiene esfuerzo
+  admisible (antes: α ≈ 1e30 y σ inconsistente). Desde el 2026-12-19 es un
+  iterado no admisible, ``InadmissibleIterateError`` (ADR 0049 punto 11; el
+  paso se repite más corto: ``tests/test_inadmissible_iterate.py``); hasta
+  entonces, ``ValueError``.
 - J2 plane stress: el Newton local converge también con predictores muy
   lejanos (warm start + tolerancia relativa a ``R_curr``).
 - Timoshenko con material inelástico: desde el ADR 0021 se rechaza al
@@ -14,6 +17,7 @@ import numpy as np
 
 import solidum  # noqa: F401
 from solidum.core.domain import Domain
+from solidum.core.errors import InadmissibleIterateError
 from solidum.elements.frame import Frame2DTimoshenko
 from solidum.materials.drucker_prager_2d import DruckerPrager2D
 from solidum.materials.drucker_prager_3d import DruckerPrager3D
@@ -26,10 +30,10 @@ class TestDruckerPragerApex(unittest.TestCase):
     def test_psi_zero_h_zero_apex_raises(self):
         with self.assertLogs("solidum.materials", level=logging.WARNING):
             m2 = DruckerPrager2D(E=200.0, nu=0.3, cohesion=1.0, phi_deg=30.0, psi_deg=0.0, H=0.0)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(InadmissibleIterateError):
             m2.compute_state(np.array([0.03, 0.03, 0.0]))
         m3 = DruckerPrager3D(E=200.0, nu=0.3, cohesion=1.0, phi_deg=30.0, psi_deg=0.0, H=0.0)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(InadmissibleIterateError):
             m3.compute_state(np.array([0.03, 0.03, 0.03, 0.0, 0.0, 0.0]))
 
     def test_psi_zero_h_zero_still_works_in_compression(self):
@@ -39,10 +43,14 @@ class TestDruckerPragerApex(unittest.TestCase):
         self.assertLess(st["alpha"], 1.0)
 
     def test_psi_zero_apex_raises_even_with_hardening(self):
-        # Con ψ = 0 y H > 0 la versión anterior devolvía el σ del ápice sin la
-        # ε^p volumétrica que lo justifica (σ ≠ C_e:(ε − ε^p)).
+        # Con ψ = 0 y H > 0 la versión anterior a 2026-09-22 devolvía el σ del
+        # ápice sin la ε^p volumétrica que lo justifica (σ ≠ C_e:(ε − ε^p)).
+        # Con H > 0 existe la solución formal Δγ = (η_f·I₁ᵗʳ − k_n)/H_k con
+        # s = 0, físicamente degenerada (la cohesión se endurece casi sin
+        # deformación plástica; consulta del ápice del teórico, 2026-12-19), que no
+        # se adopta: el iterado no es admisible, como con H = 0.
         m2 = DruckerPrager2D(E=200.0, nu=0.3, cohesion=1.0, phi_deg=30.0, psi_deg=0.0, H=10.0)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(InadmissibleIterateError):
             m2.compute_state(np.array([0.03, 0.03, 0.0]))
 
     def test_apex_with_dilatancy_stays_consistent(self):

@@ -500,6 +500,18 @@ El contacto con pares conocidos y las grietas discretas con trayectoria conocida
 
 **Consecuencia (paso B-ii).** Sin carga nueva el integrador se queda en reposo sobre la etapa (antes de la base, una barra que fluyó a 8 mm se iba 120 mm); su frecuencia es la del modal sobre la misma etapa; un escalón con amortiguamiento supercrítico llega a la perturbación estática. Donde no hay rama, los resultados no cambian (bit a bit). Coste: una factorización $LDL^	op$ más por base para el aviso (en la diferencia central lineal, la única).
 
+## ADR 0049 — Errores de entrada al leer el YAML
+
+**Fecha**: 2026-12-19 · **Estado**: propuesto, revisado dos veces por el arquitecto; paso 1 (iterado no admisible y análisis detenidos sin la marca) implementado el 2026-12-20; pasos 2 a 6, pendientes.
+
+**Contexto.** `python -m solidum` tiene tres salidas para un error: código 2 si el lector lo rechaza, código 3 si lleva la marca del análisis detenido y la traza con código 1 para lo demás, que debería ser sólo un fallo de Solidum. El inventario de los errores que se alcanzan desde el YAML halló 368 con la salida equivocada, y casos peores que una traza (`Truss2D` con `A: -1` corre y da el desplazamiento al revés). La causa de fondo: la salida dependía del camino que construye el objeto (cinco caminos construyen elementos), no del error.
+
+**Decisión.** Regla de tres clases: (A) entrada inválida, al leer, acumulada, código 2; (B) análisis detenido, con la marca, código 3; (C) error de programación, con traza. Marcas de entrada `ModelInputError` e `InvalidParameterError`; la comprobación de los escalares vive en la clase, con un gancho del registro sobre el `__init__` efectivo y los marcadores `Positive` y `NonNegative`; el lector por fases con barreras; los solvers y las comprobaciones con el modelo y el plan de etapas, al leer, con las mismas funciones del cálculo; un solo resolutor de selectores; la salida validada al leer. Decisiones del usuario: magnitudes geométricas no positivas y parámetros no finitos se rechazan al leer (D1); figuras mal declaradas, al leer (D2); combinaciones no admitidas, al leer (D3); el ápice de Drucker-Prager con ψ = 0 repite el paso más corto (D4); enteros escritos con decimales (H12).
+
+**Decisión implementada (paso 1).** `InadmissibleIterateError` (`core/errors.py`), base de `ElementInversionError`: un iterado sin respuesta válida en un punto, con la causa y el elemento; el ensamblaje la ubica (sueltos y familias), el corrector abandona el paso y, en el piso de la bisección, `InadmissibleIterateStopError` lleva la marca y la causa. Por lotes, el material marca el punto con su propio código (`FLAG_INADMISSIBLE = 2`) y declara la causa con `inadmissible_iterate_error()`. Casos: el ápice de Drucker-Prager con ψ = 0 y la longitud nula de los corrotacionales. Con la marca: masa singular, ARPACK sin modos, modos inestables del espectral, memoria insuficiente.
+
+**Consecuencia (paso 1).** El Quad4 de la consulta del ápice en un solo paso converge con 5 bisecciones al estado de 40 pasos (antes, traza por elemento y `SystemError` de Numba por lotes); Drucker-Prager da los mismos resultados bit a bit en todas las demás ramas (verificado por el teórico); sin costo medible.
+
 ## Evolución de esta lista
 
 Cada decisión de arquitectura de gran calado — refactor transversal, subsistema nuevo, ruptura de contratos — produce un ADR adicional. Los siguientes ADR se prevén en las fases de diseño futuras:

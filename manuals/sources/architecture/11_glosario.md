@@ -66,6 +66,8 @@ Términos técnicos centrales de Solidum FEM, ordenados alfabéticamente. Cada e
 
 **`IS_LINEAR_ELASTIC`**. Atributo de clase de cada material (`False` por defecto) que declara que su respuesta es lineal y sin historia: `True` en `Elastic1D`, `Elastic2D`, `Elastic3D` y `Orthotropic2D`. Los marcos lo exigen en su camino de forma cerrada (`material` + propiedades geométricas) y rechazan al construir cualquier otro material; la no linealidad material de un marco entra por su sección. Ver capítulo 5 y ADR 0021.
 
+**Iterado no admisible**. Configuración de un iterado de Newton para la que un punto no tiene respuesta válida: un elemento invertido (`det F ≤ 0`), un corrotacional de longitud nula, el ápice de Drucker-Prager con ψ = 0. El elemento o el material lanza `InadmissibleIterateError` con la causa (por lotes, la marca `FLAG_INADMISSIBLE`), el ensamblaje la ubica en su elemento y el corrector repite el paso más corto; no es un error de entrada (ADR 0049, punto 11). Ver capítulo 5.
+
 **`LoadVector`**. Vector de cargas que lleva consigo las cargas equivalentes por elemento de su parte distribuida y las combina linealmente con la carga (`F_a ± F_b`, `a·F`). Así las fuerzas internas de los elementos cargados son correctas con varias cargas, casos o etapas. ADR 0027.
 
 **Localización de puntos**. Búsqueda del elemento sólido que contiene un punto y de sus coordenadas naturales, por inversión del mapeo isoparamétrico con Newton a partir de lo que el elemento declara (`REFERENCE_CELL`, funciones de forma), sin código por tipo de elemento (`solidum/mesh/point_location.py`). La usan los generadores de restricciones. ADR 0032.

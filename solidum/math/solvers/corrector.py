@@ -49,13 +49,14 @@ from solidum.constants import (
     LINE_SEARCH_RHO,
     MAX_STEP_REVISIONS,
 )
-from solidum.core.element import ElementInversionError
+from solidum.core.errors import InadmissibleIterateError
 from solidum.math.convergence import ConvergenceCriterion, ConvergenceState
 from solidum.core.load_vector import is_follower_load
 from solidum.math.linalg import IterativeNotConvergedError, StiffnessProperties, select_solver
 from solidum.math.solvers._shared import CholeskyNotPositiveDefiniteError, _log
 from solidum.math.solvers.diagnostics import (
     IllPosedSystemError,
+    InadmissibleIterateStopError,
     SolverDivergedError,
     StepConstraintError,
     StepRevisionError,
@@ -267,10 +268,12 @@ class CorrectorResult:
     # un esfuerzo válido (p. ej. su problema local no convergió, spec de
     # FixedSmearedCrack2D §8b). El intento se abandona sin resolver con él.
     nonfinite_residual: bool = False
-    # Un elemento de cinemática no lineal se invirtió (det F ≤ 0) en un
-    # iterado (spec Quad4TL §13, ADR 0046 punto 4): el mensaje que lo nombra.
-    # El intento se abandona y el solver que llama biseca el paso.
-    inverted_element: str = ""
+    # El iterado no es admisible en un punto (ADR 0049 punto 11): un elemento
+    # de cinemática no lineal invertido (det F ≤ 0, spec Quad4TL §13), un
+    # corrotacional de longitud nula, el ápice de Drucker-Prager con ψ = 0.
+    # El mensaje que nombra la causa; el intento se abandona y el solver que
+    # llama biseca el paso, y en el piso lo lleva su error tipado.
+    inadmissible_iterate: str = ""
 
     def revision_note(self) -> str:
         """Fragmento para la línea INFO del paso del solver (ADR 0025): las
@@ -286,8 +289,8 @@ class CorrectorResult:
                     f"las decisiones de revise_step no se estabilizaron en el paso")
         if self.aborted:
             return self.abort_reason or "la restricción del paso no tiene solución"
-        if self.inverted_element:
-            return self.inverted_element
+        if self.inadmissible_iterate:
+            return self.inadmissible_iterate
         if self.nonfinite_residual:
             return ("el residuo no es finito: algún punto material no devolvió un "
                     "esfuerzo válido (su problema local no convergió)")
@@ -322,13 +325,24 @@ class CorrectorResult:
                 n_bisections=n_bisections,
                 extra_message=(f"{extra_message}; " if extra_message else "") + reason,
             )
+        if self.inadmissible_iterate:
+            # El último intento llegó a un iterado no admisible (ADR 0049
+            # punto 11): la causa es ésa, no un modo de divergencia de Newton.
+            return InadmissibleIterateStopError(
+                last_residual=self.last_residual,
+                last_delta=self.last_delta,
+                last_load_factor=last_load_factor,
+                n_bisections=n_bisections,
+                extra_message=(f"{extra_message}; " if extra_message else "")
+                + self.inadmissible_iterate,
+            )
         bad_linear = self.max_linear_residual > EQUILIBRIUM_RTOL
         err_cls = classify_divergence(
             self.residual_history, self.delta_history,
             singular_tangent_detected=self.singular_tangent or bad_linear,
         )
         note = self.linear_solver_note
-        if (self.nonfinite_residual or self.inverted_element) and not note:
+        if self.nonfinite_residual and not note:
             note = self.failure_reason()
         if bad_linear and not note:
             note = (f"el sistema tangente no se pudo resolver con precisión "
@@ -720,13 +734,13 @@ class NewtonCorrector:
         x = x0
         try:
             state = problem.assemble(x)
-        except ElementInversionError as exc:
-            # El iterado inicial ya invierte un elemento: el intento fracasa
-            # (el solver biseca el paso).
+        except InadmissibleIterateError as exc:
+            # El iterado inicial ya no es admisible (p. ej. invierte un
+            # elemento): el intento fracasa (el solver biseca el paso).
             _log.debug(str(exc))
             self.reset_step()
             return CorrectorResult(converged=False, x=x, state=None, n_solves=0,
-                                   inverted_element=str(exc))
+                                   inadmissible_iterate=str(exc))
         result = CorrectorResult(converged=False, x=x, state=state, n_solves=0)
         self._max_linear_residual = 0.0
         delta_norm = float(initial_delta_norm)
@@ -812,9 +826,9 @@ class NewtonCorrector:
                     x = x0
                     try:
                         state = problem.assemble(x)
-                    except ElementInversionError as exc:
+                    except InadmissibleIterateError as exc:
                         _log.debug(str(exc))
-                        result.inverted_element = str(exc)
+                        result.inadmissible_iterate = str(exc)
                         break
                     delta_norm = float(initial_delta_norm)
                     result.n_solves = 0
@@ -873,12 +887,12 @@ class NewtonCorrector:
 
             try:
                 alpha, x, state, delta_norm = self.line_search_step(problem, x, dx, R_norm)
-            except ElementInversionError as exc:
-                # La corrección invierte un elemento (y, con line search,
-                # también todos los retrocesos): el intento fracasa y el
-                # solver biseca el paso (spec Quad4TL §13).
+            except InadmissibleIterateError as exc:
+                # La corrección lleva a un iterado no admisible (y, con line
+                # search, también todos los retrocesos): el intento fracasa y
+                # el solver biseca el paso (spec Quad4TL §13; ADR 0049 punto 11).
                 _log.debug(str(exc))
-                result.inverted_element = str(exc)
+                result.inadmissible_iterate = str(exc)
                 break
             result.last_alpha = alpha
             iteration += 1
@@ -901,9 +915,10 @@ class NewtonCorrector:
         El estado devuelto es siempre el del ensamblaje en el punto
         aceptado: no hay reensamblaje redundante.
 
-        Un punto que invierte un elemento (:class:`ElementInversionError`,
-        spec Quad4TL §13) cuenta como residuo infinito: se retrocede. Si
-        ningún punto es admisible, se propaga la excepción del último.
+        Un punto no admisible (:class:`InadmissibleIterateError`: un
+        elemento invertido, spec Quad4TL §13, o los demás casos del ADR 0049
+        punto 11) cuenta como residuo infinito: se retrocede. Si ningún punto
+        es admisible, se propaga la excepción del último.
         """
         if not self.line_search:
             x_new, delta_norm = problem.apply(x, dx, 1.0)
@@ -911,12 +926,12 @@ class NewtonCorrector:
 
         alpha = 1.0
         last = None         # último punto admisible probado: (α, x, estado, ‖Δ‖)
-        inverted = None     # excepción del último ensamblaje, si invirtió
+        inverted = None     # excepción del último ensamblaje, si no fue admisible
         for _ in range(LINE_SEARCH_MAX_BACKTRACKS + 1):
             x_trial, delta_norm = problem.apply(x, dx, alpha)
             try:
                 state = problem.assemble(x_trial)
-            except ElementInversionError as exc:
+            except InadmissibleIterateError as exc:
                 inverted = exc
                 alpha *= LINE_SEARCH_RHO
                 continue
@@ -929,7 +944,7 @@ class NewtonCorrector:
         if last is None:
             raise inverted
         if inverted is not None:
-            # El último ensamblaje fue el de un punto invertido, que dejó a
+            # El último ensamblaje fue el de un punto no admisible, que dejó a
             # medias el estado de prueba de los elementos: se vuelve a
             # ensamblar en el último punto admisible.
             a, x_ok, _, d_ok = last

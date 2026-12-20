@@ -10,6 +10,7 @@ from solidum.bc.constraints import ConstraintSet, reduce_matrix
 from solidum.constants import BATCH_ASSEMBLY_DEFAULT, BATCH_PARALLEL_DEFAULT
 from solidum.core.domain import Domain
 from solidum.core.element import Element
+from solidum.core.errors import InadmissibleIterateError
 from solidum.core.load_vector import (EquivalentLoadLayout, EquivalentLoads, LoadSamples,
                                       LoadVector, is_follower_load)
 from solidum.logging import get_logger
@@ -563,10 +564,15 @@ class Assembler:
             global_indices = self._elem_dof_indices[pos]
             u_local = U_current[global_indices]
 
-            if linearized:
-                K_e, F_int_e = element.linearized_response(u_local)
-            else:
-                K_e, F_int_e = element.compute_element_state(u_local)
+            try:
+                if linearized:
+                    K_e, F_int_e = element.linearized_response(u_local)
+                else:
+                    K_e, F_int_e = element.compute_element_state(u_local)
+            except InadmissibleIterateError as exc:
+                # La causa de un material no conoce su elemento (ADR 0049
+                # punto 11): se ubica aquí, una vez para todos los elementos.
+                raise exc.locate(element.id, type(element).__name__)
 
             F_int_global[global_indices] += F_int_e
             if _forces_of is not None and pos in _forces_of:

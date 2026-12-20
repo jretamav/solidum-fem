@@ -36,10 +36,12 @@ from solidum.core.element import (
     ElementInversionError,
     converts_own_state,
 )
+from solidum.core.errors import InadmissibleIterateError
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.logging import get_logger
 from solidum.math.batch.kernels import (
     FLAG_BAD_JACOBIAN,
+    FLAG_INADMISSIBLE,
     solid_family_capture_kernel,
     solid_family_capture_kernel_parallel,
     solid_family_gauss_kernel,
@@ -757,10 +759,26 @@ class Family:
         det_F = self._kernels.det_F(self.kin_fn, self.gp_points[g], self.X[e], u[e])
         raise ElementInversionError(self.elements[e].id, self.element_class.__name__, g, det_F)
 
-    def _report_material_flags(self, flags: np.ndarray) -> None:
-        n_flagged = int(np.count_nonzero(flags > 0))
-        if n_flagged:
-            self.material.batch_report(n_flagged)
+    def _report_material_flags(self, flags: np.ndarray, rows: np.ndarray | None = None) -> None:
+        """Las marcas del material. ``flag = 2`` (``FLAG_INADMISSIBLE``): el
+        punto no tiene respuesta admisible en el iterado (ADR 0049 punto 11);
+        se lanza ``material.inadmissible_iterate_error()`` ubicada en el
+        elemento del primer punto marcado, como en el camino por elemento.
+        ``flag = 1``: van a ``batch_report``. ``rows``: filas de punto de la
+        familia (``elemento·n_gp + punto``) de cada entrada de ``flags``
+        (``None``: todas, en orden)."""
+        positive = flags > 0
+        if not positive.any():
+            return
+        inadmissible = np.flatnonzero(flags == FLAG_INADMISSIBLE)
+        if inadmissible.size:
+            r = int(inadmissible[0])
+            if rows is not None:
+                r = int(rows[r])
+            e = r // self.n_gp
+            raise self.material.inadmissible_iterate_error().locate(
+                self.elements[e].id, self.element_class.__name__)
+        self.material.batch_report(int(np.count_nonzero(positive)))
 
     def _raise_point_flags(self, flags: np.ndarray, elements: np.ndarray,
                            u: np.ndarray) -> None:
@@ -813,7 +831,7 @@ class Family:
             np.ascontiguousarray(S_in[rows]), np.zeros((rows.size, S_out.shape[1])),
             self.mat_params, self.C, K, F, sig, flags)
         self._raise_point_flags(flags, elements, u_b)
-        self._report_material_flags(flags)
+        self._report_material_flags(flags, rows)
         return K, F
 
     # ------------------------------------------------------------------
@@ -937,7 +955,7 @@ class Family:
             full = np.zeros(self.n_elements * n_gp, dtype=np.int8)
             full[rows[flags == FLAG_BAD_JACOBIAN]] = FLAG_BAD_JACOBIAN
             self._raise_if_bad_jacobian(full)
-        self._report_material_flags(flags)
+        self._report_material_flags(flags, None if elements is None else rows)
         return eps, sig
 
     @property

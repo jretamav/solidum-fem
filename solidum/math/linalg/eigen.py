@@ -24,9 +24,17 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from solidum.core.errors import AnalysisStoppedError
 from solidum.logging import get_logger
 
 _log = get_logger("linalg.eigen")
+
+
+class EigenNotConvergedError(AnalysisStoppedError, RuntimeError):
+    """ARPACK no convergió ningún modo del problema ``K·φ = λ·M·φ``: el
+    análisis se detiene con el mensaje (marca del análisis detenido, ADR
+    0049 punto 11). Sigue siendo ``RuntimeError``. Si convergió alguno, el
+    solver devuelve los convergidos con ``converged=False`` y un aviso."""
 
 
 class SemidefiniteMassError(ValueError):
@@ -177,6 +185,10 @@ class EigenSolver:
         sigma = self.sigma
         try:
             eigenvalues, eigenvectors = self._eigsh(K, M, n_modes, sigma)
+        except EigenNotConvergedError:
+            # ARPACK no convergió: no es la ``K`` singular de abajo, y repetir
+            # con otro desplazamiento daría un aviso equivocado.
+            raise
         except RuntimeError as exc:
             # ``sigma = 0`` sobre ``K`` singular (estructura free-free con modos
             # rígidos): SuperLU no puede factorizar ``K − 0·M``. Que ocurra o
@@ -338,7 +350,7 @@ class EigenSolver:
         except spla.ArpackNoConvergence as exc:
             n_ok = int(np.size(exc.eigenvalues))
             if n_ok == 0:
-                raise RuntimeError(
+                raise EigenNotConvergedError(
                     "EigenSolver: ARPACK no convergió ningún modo. Revise la "
                     "matriz de masa (¿DOF sin masa?) o aumente la tolerancia."
                 ) from exc

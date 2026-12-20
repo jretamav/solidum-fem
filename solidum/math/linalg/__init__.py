@@ -8,10 +8,11 @@ elige solver algebraico desde el YAML como decisión obligatoria.
 from solidum.math.linalg.base import (
     FactorizedSolver,
     LinearAlgebraSolver,
+    OutOfMemoryError,
     StiffnessProperties,
 )
 from solidum.math.linalg.dispatcher import select_solver
-from solidum.math.linalg.eigen import EigenSolver
+from solidum.math.linalg.eigen import EigenNotConvergedError, EigenSolver
 from solidum.math.linalg.iterative import IterativeNotConvergedError, IterativeSolver
 from solidum.math.linalg.nullspace import rigid_body_modes
 from solidum.math.linalg.ldlt import LDLTFactorized, LDLTSolver
@@ -48,8 +49,10 @@ __all__ = [
     "LDLTSolver",
     "LDLTFactorized",
     "EigenSolver",
+    "EigenNotConvergedError",
     "IterativeSolver",
     "IterativeNotConvergedError",
+    "OutOfMemoryError",
     "rigid_body_modes",
 ]
 if _HAS_CHOLESKY:

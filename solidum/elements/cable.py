@@ -12,7 +12,7 @@ from typing import List
 import numpy as np
 
 from solidum.core.element import Element, validate_lumping_kwarg
-from solidum.elements._corot import CorotAxialMixin
+from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.math.geometry import chord_stretch, perpendicular_projector
@@ -106,7 +106,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         (dx, dy), l, elongation = chord_stretch(
             self._dX, self._L_geo, (u_e[2] - u_e[0], u_e[3] - u_e[1]))
         if l == 0.0:
-            raise ValueError("Longitud corriente nula en Cable2DCorot.")
+            raise zero_length_error(self)
         return l, dx / l, dy / l, elongation + self._initial_elongation
 
     def _evaluate_state(self, u_e: np.ndarray):
@@ -299,7 +299,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         (dx, dy, dz), l, elongation = chord_stretch(
             self._dX, self._L_geo, (u_e[3] - u_e[0], u_e[4] - u_e[1], u_e[5] - u_e[2]))
         if l == 0.0:
-            raise ValueError("Longitud corriente nula en Cable3DCorot.")
+            raise zero_length_error(self)
         return l, dx / l, dy / l, dz / l, elongation + self._initial_elongation
 
     def _evaluate_state(self, u_e: np.ndarray):

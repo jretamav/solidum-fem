@@ -6,7 +6,7 @@ from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.core.material import linear_tangent
 from solidum.elements._line import LineElementMixin
-from solidum.elements._corot import CorotAxialMixin
+from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
@@ -311,7 +311,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
         (dx, dy), l, elongation = chord_stretch(
             self._dX, self.L0, (u_e[2] - u_e[0], u_e[3] - u_e[1]))
         if l == 0.0:
-            raise ValueError("Longitud corriente nula en Truss2DCorot.")
+            raise zero_length_error(self)
         return l, dx / l, dy / l, elongation
 
     def _evaluate_state(self, u_e: np.ndarray):
@@ -545,7 +545,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
         (dx, dy, dz), l, elongation = chord_stretch(
             self._dX, self.L0, (u_e[3] - u_e[0], u_e[4] - u_e[1], u_e[5] - u_e[2]))
         if l == 0.0:
-            raise ValueError("Longitud corriente nula en Truss3DCorot.")
+            raise zero_length_error(self)
         return l, dx / l, dy / l, dz / l, elongation
 
     def _evaluate_state(self, u_e: np.ndarray):

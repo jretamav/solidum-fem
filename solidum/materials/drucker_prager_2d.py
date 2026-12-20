@@ -22,7 +22,9 @@ import numpy as np
 from numba import njit
 
 from solidum.constants import ADMISSIBILITY_TOL_ABS, ADMISSIBILITY_TOL_REL
+from solidum.core.errors import InadmissibleIterateError
 from solidum.core.material import Material
+from solidum.logging import get_logger
 from solidum.materials._plane_strain import sigma_zz_plane_strain
 from solidum.registry import MaterialRegistry
 
@@ -160,19 +162,19 @@ def _compute_drucker_prager_plane_strain(strain, eps_p_old, alpha_old,
     # Intento 2: return al ápice
     A_apex = 9.0 * K * eta_f * eta_g + Hk
     if eta_g <= 0.0 or A_apex <= 0.0:
-        # eta_g = 0: el flujo no tiene componente volumetrica, asi que la
-        # presion no puede relajarse plasticamente y el retorno al apice NO
-        # tiene solucion consistente con sigma = C_e:(eps - eps_p). Con H = 0
-        # la version anterior clampaba A_apex a 1e-30 (delta_gamma ~ 1e30);
-        # con H > 0 devolvia el sigma del apice sin la eps_p volumetrica que
-        # lo justifica (auditoria 2026-09-22). Fallar es lo unico honesto; el
-        # constructor avisa de que el apice es inalcanzable con psi = 0.
-        raise ValueError(
-            "DruckerPrager: estado de traccion hidrostatica mas alla del apice "
-            "con psi = 0 (flujo sin componente volumetrica): el retorno al "
-            "apice no tiene solucion. Use psi > 0 o revise las cargas de "
-            "traccion del modelo."
-        )
+        # η_g = 0: el flujo no tiene componente volumétrica y la presión no
+        # puede relajarse plásticamente. Con H = 0 no hay esfuerzo admisible;
+        # con H > 0 existe la solución formal Δγ = (η_f·I₁ᵗʳ − k_n)/H_k con
+        # s = 0, físicamente degenerada (la cohesión se endurece casi sin
+        # deformación plástica; consulta del ápice del teórico, 2026-12-19), que no
+        # se adopta. El iterado no es admisible (ADR 0049 punto 11; decisión
+        # del usuario del 2026-12-19, Diálogo de la spec): rama -1, σ no
+        # finito y el estado sin cambios; ``compute_state`` lanza
+        # ``InadmissibleIterateError`` y el adaptador por lotes marca el
+        # punto (una excepción dentro del kernel paralelo llega como
+        # ``SystemError`` de Numba).
+        sigma = np.full(3, np.nan)
+        return sigma, C_e.copy(), eps_p_old.copy(), alpha_old, -1   # rama=-1 no admisible
 
     delta_gamma_apex = (I1_trial * eta_f - k_curr) / A_apex
     if delta_gamma_apex < 0.0:
@@ -210,7 +212,7 @@ def _compute_drucker_prager_plane_strain(strain, eps_p_old, alpha_old,
     # Actúa en todo retorno al ápice con Hk = 0 (perfectamente plástico, el
     # caso más común, donde la tangente exacta K·Hk/A_apex es nula) y, en
     # general, siempre que Hk/A_apex < 1e-6; con η_g = 0 no se llega aquí
-    # (ValueError arriba). Es una regularización de la tangente, no la
+    # (rama -1 arriba). Es una regularización de la tangente, no la
     # tangente consistente: no cambia σ ni el estado, sólo la convergencia.
     if K_apex_eff < K * 1.0e-6:
         C_alg = (K * 1.0e-6) * np.outer(v, v)
@@ -222,15 +224,19 @@ def _compute_drucker_prager_plane_strain(strain, eps_p_old, alpha_old,
 def _dp_plane_strain_batch(strain, S_old, S_new, params, C, sigma, C_out, flag):
     """Adaptador por lotes (ADR 0014). ``params = [η_f, η_g, k_0, H, K, G,
     tol_abs, tol_rel]``; ``C`` = ``C_e``. Tolerancia como ``admissibility_tol``
-    (escala ``k(α) = k_0 + H·α``)."""
+    (escala ``k(α) = k_0 + H·α``). Marca
+    ``flag = 2`` (``FLAG_INADMISSIBLE``) en un iterado no admisible (ápice
+    con ψ = 0); la familia lanza ``inadmissible_iterate_error()``."""
     k0 = params[2]
     Hk = params[3]
     alpha_old = S_old[4]
     yield_tol = params[6] + params[7] * (k0 + Hk * alpha_old)
-    sig, C_alg, eps_p_new, alpha_new, _branch = _compute_drucker_prager_plane_strain(
+    sig, C_alg, eps_p_new, alpha_new, branch = _compute_drucker_prager_plane_strain(
         strain, S_old[0:4], alpha_old,
         params[0], params[1], k0, Hk, params[4], params[5], C, yield_tol,
     )
+    if branch < 0:
+        flag[0] = 2     # FLAG_INADMISSIBLE: iterado no admisible (inadmissible_iterate_error)
     for i in range(3):
         sigma[i] = sig[i]
     for i in range(4):
@@ -269,6 +275,28 @@ def _calibrate_drucker_prager(c0: float, phi_rad: float, psi_rad: float, variant
             f"'plane_strain_matched', 'outer_cone' o 'inner_cone'."
         )
     return eta_f, k0, eta_g
+
+
+# Textos para quien usa el modelo (Reglas §3, segunda pregunta), aprobados
+# por el usuario el 2026-12-20 sin recomendar «use ψ > 0»: cambiar ψ cambia la
+# física en todo el material (Diálogo de las specs DruckerPrager2D y 3D).
+def _apex_without_dilatancy(name: str) -> InadmissibleIterateError:
+    """La causa del iterado no admisible con ψ = 0 (ADR 0049 punto 11): sin
+    elemento; el ensamblaje la ubica."""
+    return InadmissibleIterateError(
+        f"con {name} y ψ = 0: un punto en tracción hidrostática más allá del ápice "
+        f"del cono no tiene esfuerzo admisible (sin dilatancia, la presión no puede "
+        f"relajarse plásticamente). Si el paso más corto no lo evita, el modelo pide "
+        f"a ese material una tracción que no resiste: revise las cargas o los apoyos "
+        f"que traccionan esa zona.")
+
+
+def _warn_psi_zero(name: str) -> None:
+    """Aviso al construir con ψ = 0."""
+    get_logger("materials").warning(
+        f"{name}: con ψ = 0 (flujo sin dilatancia), un punto en tracción hidrostática "
+        f"más allá del ápice del cono no tiene esfuerzo admisible; si un iterado lo "
+        f"alcanza, el paso se repite más corto, y si no basta, el análisis se detiene.")
 
 
 @MaterialRegistry.register
@@ -395,13 +423,7 @@ class DruckerPrager2D(Material):
         self.xi = self.k0 / cohesion
         self.Hk = self.xi ** 2 * self.H
         if self.eta_g == 0.0:
-            from solidum.logging import get_logger
-            get_logger("materials").warning(
-                f"{type(self).__name__}: con psi = 0 (flujo sin componente "
-                f"volumetrica) el retorno al apice no tiene solucion; un estado de "
-                f"traccion hidrostatica mas alla del apice lanzara ValueError "
-                f"durante el analisis."
-            )
+            _warn_psi_zero(type(self).__name__)
         # ¿asociada? — útil de exponer para inspección/tests
         self.associated = (psi_deg == phi_deg)
         # Override por instancia (ADR 0003): la tangente algorítmica del
@@ -425,17 +447,24 @@ class DruckerPrager2D(Material):
 
         yield_tol = self.admissibility_tol({'alpha': alpha_old})
 
-        sigma, C_alg, eps_p_new, alpha_new, _branch = _compute_drucker_prager_plane_strain(
+        sigma, C_alg, eps_p_new, alpha_new, branch = _compute_drucker_prager_plane_strain(
             strain, eps_p_old, alpha_old,
             self.eta_f, self.eta_g, self.k0, self.Hk,
             self.K, self.G, self.C_e, yield_tol,
         )
+        if branch < 0:
+            raise self.inadmissible_iterate_error()
 
         new_state = {'eps_p': eps_p_new, 'alpha': alpha_new}
         return sigma, C_alg, new_state
 
     # Camino por lotes (ADR 0014)
     BATCH_KERNEL = _dp_plane_strain_batch
+
+    def inadmissible_iterate_error(self):
+        """El ápice con ψ = 0 (ADR 0049 punto 11), por los dos caminos:
+        ``compute_state`` y la marca ``flag = 2`` del kernel por lotes."""
+        return _apex_without_dilatancy(type(self).__name__)
 
     def batch_params(self) -> np.ndarray:
         return np.array([self.eta_f, self.eta_g, self.k0, self.Hk, self.K, self.G,

@@ -27,6 +27,7 @@ import numpy as np
 
 import solidum
 from solidum import Assembler, Domain
+from solidum.core.errors import AnalysisStoppedError
 from solidum.elements.frame import Frame2DEuler, Frame2DEulerCorot
 from solidum.materials.elastic import Elastic1D
 from solidum.materials.plastic_1d import Elastoplastic1D
@@ -139,10 +140,12 @@ class TestInestable(unittest.TestCase):
         self.assertTrue(math.isnan(res.frequencies_rad[0]))
         self.assertTrue(math.isnan(res.periods[0]))
         np.testing.assert_array_equal(res.unstable_modes, [0])
-        with self.assertRaisesRegex(ValueError, "modos inestables"):
+        with self.assertRaisesRegex(ValueError, "modos inestables") as ctx:
             solidum.run_response_spectrum(dom, assembler=asm, solver=ResponseSpectrumSolver(
                 asm, n_modes=1, direction={"dof_name": "ux"},
                 spectrum={"type": "constant_acceleration", "Sa": 1.0}), previous=r)
+        # Detiene el análisis con la marca: código 3 sin traza (ADR 0049 punto 11).
+        self.assertIsInstance(ctx.exception, AnalysisStoppedError)
 
 
 def steel_cantilever():

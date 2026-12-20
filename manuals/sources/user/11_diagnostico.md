@@ -30,6 +30,9 @@
 - **`StepRevisionError`**
   El Newton del paso convergía, pero cada vez que el paso convergido se revisaba algún elemento cambiaba una decisión discreta (por ejemplo, activar una grieta) y el paso se repitió más de 50 veces (`MAX_STEP_REVISIONS`, ADR 0041). Con decisiones irreversibles cada repetición añade al menos un elemento: indica que en un mismo paso entran muchísimos elementos o un elemento de usuario cuyo `revise_step` no es idempotente. La línea de cada paso en el registro dice cuántas revisiones tuvo (`| n revisión(es)`).
 
+- **`InadmissibleIterateStopError` (`[inadmissible_iterate]`)**
+  El último intento del paso llegó a un estado que el modelo no admite, y repetirlo más corto no lo evitó. El «Detalle» del mensaje nombra el elemento y la causa. Un elemento de cinemática no lineal *invertido* (`det F ≤ 0`): la malla es demasiado gruesa para la deformación o la carga lo aplasta; refinar la malla o revisar la carga. Una barra, cable o marco corrotacional *con longitud actual nula*: sus dos nodos coinciden, lo que indica una carga o un desplazamiento impuesto que lleva un nodo sobre el otro. Un material Drucker-Prager con ψ = 0 en *tracción hidrostática más allá del ápice del cono*: sin dilatancia el material no tiene esfuerzo admisible para esa tracción; revisar las cargas o los apoyos que traccionan esa zona. Mientras el paso más corto sí lo evita, el análisis sigue sin error: la línea del paso en el registro dice que se repitió.
+
 - **Aviso:** *trazado detenido en λ=… < max_lambda=… tras agotar max_steps*
   El trazado no terminó: el resultado es el del último paso convergido y `solver.termination` vale `"max_steps"` (`SolveResult.converged` es `False`). Aumentar `max_steps` o el tamaño del paso.
 

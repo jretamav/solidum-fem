@@ -142,7 +142,7 @@ class TotalLagrangianOutput:
         self._material_kernel(fam.mat_fn, np.ascontiguousarray(E, dtype=np.float64),
                               np.ascontiguousarray(S_in), np.zeros((P, width)),
                               fam.mat_params, fam.C, sig, flags)
-        fam._report_material_flags(flags)
+        fam._report_material_flags(flags, rows)
         return sig
 
     def _out_of_plane(self, S, rows, trial: bool = False):
