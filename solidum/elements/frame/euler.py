@@ -1,12 +1,13 @@
 """``Frame2DEuler`` — viga 2D basada en Euler-Bernoulli (vigas esbeltas).
 """
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
 from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.core.section import Section
 from solidum.elements.frame._section import (
     DEFAULT_N_IP,
@@ -75,7 +76,8 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
     SECTION_RESPONSE = "response_2d"
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material | None = None,
-                 A: float | None = None, I: float | None = None, *,
+                 A: Annotated[float, Positive] | None = None,
+                 I: Annotated[float, Positive] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
         if len(nodes) != 2:
             raise ValueError("El elemento Frame2DEuler requiere exactamente 2 nodos.")

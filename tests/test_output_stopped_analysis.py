@@ -148,3 +148,72 @@ def test_la_nota_tambien_se_anota_sin_add_note(tmp_path):
     exc = SinAddNote()
     OutputWriter.finish_stopped(w, exc)
     assert len(exc.__notes__) == 1 and "paso 7" in exc.__notes__[0]
+
+
+# --- Dato inválido descubierto al calcular (ADR 0049 punto 2; H13 y P6) -----
+
+ETAPAS = """\
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastoplastic1D, E: 200.0e9, sigma_y: 250.0e6, H: 10.0e9}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 0.01, nodes: [1, 2]}
+boundary_conditions:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+output:
+  file_name: et
+  log_level: ERROR
+  results: {frequency: all_steps}
+stages:
+  - name: uno
+    loads: {point_loads: [{node_id: 2, ux: 1.0e6}]}
+    solver: {type: NonlinearSolver, num_steps: 2, max_iter: 15}
+  - name: dos
+    loads: {point_loads: [{node_id: 2, ux: 1.0e6}]}
+    solver: {type: NonlinearSolver, num_steps: 2, max_iter: .nan}
+"""
+
+
+def test_un_dato_invalido_descubierto_al_calcular_no_escribe_el_resultado_final(tmp_path, capsys):
+    """El solver de la etapa 2 se construye hoy al calcularla, después de la
+    etapa 1: su parámetro inválido sale con el código 2 y sin el VTK final ni
+    la nota de resultados (antes, con traza y con ``et_final.vtu`` escrito por
+    ``finish_stopped``). El paso 4 del ADR 0049 construirá los solvers al leer
+    y esta prueba pasará a ser la de un caso de red tardío."""
+    from solidum.__main__ import main
+    ruta = tmp_path / "et.yaml"
+    ruta.write_text(ETAPAS, encoding="utf-8")
+    assert main([str(ruta)]) == 2
+    err = capsys.readouterr().err
+    assert "El modelo tiene errores" in err
+    assert "[1] NonlinearSolver: max_iter debe ser un número finito (se recibió nan)." in err
+    assert "Resultados escritos" not in err
+    assert not (tmp_path / "et_final.vtu").exists()
+
+
+@pytest.mark.parametrize("rama", [None, "uno"])
+def test_finish_stopped_no_escribe_con_un_dato_invalido_y_si_con_un_analisis_detenido(
+        tmp_path, rama):
+    """Prueba directa de la regla de ``finish_stopped`` (P6): con la marca de
+    entrada no se cierra la salida ni se anota nada; con la del análisis
+    detenido, sí. En la línea principal y en una rama."""
+    from solidum.core.errors import InvalidParameterError
+    from solidum.utils.output_writer import OutputWriter
+    escritos = []
+    w = OutputWriter.__new__(OutputWriter)
+    w.last, w.base_dir, w.base_name, w.branch, w.stage = (3, None, 0.5), tmp_path, "m", rama, 2
+    w._branch_static = True
+    w.finish = lambda U_final=None: escritos.append(True)
+    invalido = InvalidParameterError("X: a debe ser positivo (se recibió -1).")
+    OutputWriter.finish_stopped(w, invalido)
+    assert escritos == [] and not getattr(invalido, "__notes__", None)
+    from solidum.core.errors import AnalysisStoppedError
+
+    class Detenido(AnalysisStoppedError, RuntimeError):
+        pass
+    detenido = Detenido("no converge")
+    OutputWriter.finish_stopped(w, detenido)
+    assert escritos == [True] and len(detenido.__notes__) == 1

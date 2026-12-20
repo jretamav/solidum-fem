@@ -49,6 +49,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
   general_codes:
     - code_aster: "QUAD9 en las modelizaciones D_PLAN / C_PLAN"
 
+parameters:
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: quadrature, type: "str | tuple", required: false, default: "3x3" }
+
 acceptance:
   verification:
     - name: soluciones manufacturadas (ADR 0022)                   # 2026-10-27

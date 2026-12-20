@@ -72,7 +72,7 @@ class _ThermalSolid(Element):
         element_id: int,
         nodes: List[Node],
         material: ThermalMaterial,
-        quadrature: str | None = None,
+        quadrature: str | tuple | None = None,
     ):
         from solidum.registry import QuadratureRegistry
 

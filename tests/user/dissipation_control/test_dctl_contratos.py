@@ -42,6 +42,7 @@ sys.path.insert(0, _TESTS)
 import test_solver_contract_sweep as barrido  # noqa: E402
 
 import solidum  # noqa: E402
+from solidum.core.errors import InvalidParameterError
 from solidum.core.domain import Domain  # noqa: E402
 from solidum.elements.truss import Truss2D  # noqa: E402
 from solidum.materials.elastic import Elastic1D  # noqa: E402
@@ -156,7 +157,8 @@ class TestDctlParametros(unittest.TestCase):
 
     def test_initial_tau_obligatorio_y_positivo(self):
         dom, _, _, _ = _barra()
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    "falta el parámetro obligatorio initial_tau"):
             DissipationArcLengthSolver(Assembler(dom))
         for tau in (0.0, -1.0e-3):
             with self.subTest(initial_tau=tau), self.assertRaises(ValueError):

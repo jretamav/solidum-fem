@@ -99,11 +99,13 @@ class IndirectDisplacementSolver(ArcLengthSolver):
     FOLLOWER_LOADS = True
 
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None,
-                 max_iter=20, max_lambda=1.0, initial_dl: float | None = None,
-                 max_steps=100, dl_grow_factor=1.5, dl_max_factor=1.0,
-                 dl_shrink_factor=0.6, dl_grow_iter_threshold=4,
-                 dl_shrink_iter_threshold=8, linear_algebra: str = "auto", *,
-                 control, initial_dlambda: float | None = None,
+                 max_iter: int = 20, max_lambda: float = 1.0,
+                 initial_dl: float | None = None,
+                 max_steps: int = 100, dl_grow_factor: float = 1.5,
+                 dl_max_factor: float = 1.0,
+                 dl_shrink_factor: float = 0.6, dl_grow_iter_threshold: int = 4,
+                 dl_shrink_iter_threshold: int = 8, linear_algebra: str = "auto", *,
+                 control: dict, initial_dlambda: float | None = None,
                  control_target: float | None = None,
                  small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT):
         super().__init__(

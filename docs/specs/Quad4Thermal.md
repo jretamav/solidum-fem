@@ -141,7 +141,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "PLANE55"
 
 parameters:
-  - { name: thickness,  type: float, required: false, default: 1.0,
+  - { name: thickness,  type: float, domain: positive, required: false, default: 1.0,
       desc: "Espesor de la rebanada plana [m]; el flujo total escala con él" }
   - { name: quadrature, type: str,   required: false, default: "2x2",
       desc: "Regla desde QuadratureRegistry. 1x1 disponible pero introduce

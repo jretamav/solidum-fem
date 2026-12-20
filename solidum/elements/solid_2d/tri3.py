@@ -1,11 +1,12 @@
 """``Tri3`` — triángulo lineal 2D de deformación constante (CST)."""
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.elements.solid_2d._shared import (
     _PlaneSolidLoads,
     _batch_kin_tri3,
@@ -41,7 +42,7 @@ class Tri3(_PlaneSolidLoads, Element):
     REFERENCE_NODES = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 thickness: float = 1.0):
+                 thickness: Annotated[float, Positive] = 1.0):
         self.thickness = thickness
         # Regla de un punto (centroide, peso = área del triángulo de
         # referencia). El elemento la usa implícitamente; se materializa para

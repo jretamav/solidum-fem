@@ -173,7 +173,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "SOLID185/PLANE182: rigidez de carga de la presión; matriz no simétrica con NROPT,UNSYM"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
   - { name: quadrature, type: tuple, required: false, default: "2x2" }
 
 material_contract:

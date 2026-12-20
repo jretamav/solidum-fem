@@ -1437,7 +1437,21 @@ class OutputWriter:
         paso convergido: VTK final, ``.pvd``, texto y figuras. La historia ya
         está escrita fila a fila. Si escribe, lo anota en ``exc`` (nota de
         PEP 678, que muestran la traza y ``python -m solidum``). No lanza: un
-        fallo aquí se registra y no tapa el error que detuvo el análisis."""
+        fallo aquí se registra y no tapa el error que detuvo el análisis.
+
+        Con un dato inválido (``ModelInputError``, ADR 0049 punto 2) no
+        escribe nada: no hay resultado que conservar. Sólo lo registra, con
+        el aviso de que pueden quedar los archivos ya escritos paso a paso."""
+        from solidum.core.errors import ModelInputError
+        if isinstance(exc, ModelInputError):
+            what = (f"La perturbación de la etapa {self.stage}" if self.branch
+                    else "El análisis")
+            _log.warning(f"{what} se detuvo por un dato inválido del modelo "
+                         f"({type(exc).__name__}): no se escriben los resultados finales. "
+                         f"Pueden quedar en {self.base_dir} los archivos que ya se escribieron "
+                         f"paso a paso (historia y VTK de los pasos calculados) y los resultados "
+                         f"finales de una corrida anterior.")
+            return
         if self.last is None:
             if self.branch:
                 # La rama escribe su primera fila (la base) con su primer resultado.

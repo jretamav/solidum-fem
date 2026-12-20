@@ -9,6 +9,16 @@ Las specs del programa principal (``docs/specs/``) declaran además el bloque
 con sus referencias en las listas cerradas de textos y de códigos generales.
 Las de un módulo de usuario (``docs/user/<módulo>/specs/``, ADR 0020) no están
 obligadas a declararlo.
+
+Un parámetro de ``parameters`` puede declarar su dominio con ``domain``
+(``positive``, ``nonnegative``: los marcadores de
+:mod:`solidum.core.parameters`, ADR 0049 punto 4); los primitivos que no se
+registran y que construye el componente (parches y fibras de una sección,
+el mapa ``bond`` del refuerzo) declaran los suyos en ``primitives``
+(``{Clase: [parámetros]}``). Una prueba exige que coincidan con los
+marcadores de la firma, en los dos sentidos. ``min``/``max`` de un parámetro
+son informativos: los rangos que no son un marcador los comprueba el
+constructor.
 """
 from __future__ import annotations
 
@@ -185,6 +195,46 @@ def validate_schema(spec: Spec, *, main_program: Optional[bool] = None) -> None:
 
     if c["kind"] == "element":
         _validate_element_interface(spec)
+    parameter_domains(spec)
+    primitive_domains(spec)
+
+
+def _domains_of(entries, where: str) -> Dict[str, str]:
+    from solidum.core.parameters import DOMAINS
+    if entries is None:
+        return {}
+    if not isinstance(entries, list):
+        raise SpecError(f"{where} debe ser una lista de parámetros")
+    out: Dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or "name" not in entry:
+            raise SpecError(f"{where}: entrada {entry!r} sin 'name'")
+        domain = entry.get("domain")
+        if domain is None:
+            continue
+        if domain not in DOMAINS:
+            raise SpecError(
+                f"{where}: domain={domain!r} de '{entry['name']}' no es un marcador de "
+                f"solidum.core.parameters (válidos: {sorted(DOMAINS)})")
+        out[entry["name"]] = domain
+    return out
+
+
+def parameter_domains(spec: Spec) -> Dict[str, str]:
+    """``{parámetro: dominio}`` de los parámetros de ``parameters`` que lo
+    declaran; lanza :class:`SpecError` si un dominio no es un marcador."""
+    return _domains_of(spec.contract.get("parameters"), f"{spec.path}: parameters")
+
+
+def primitive_domains(spec: Spec) -> Dict[str, Dict[str, str]]:
+    """``{clase: {parámetro: dominio}}`` del bloque ``primitives``."""
+    block = spec.contract.get("primitives")
+    if block is None:
+        return {}
+    if not isinstance(block, dict):
+        raise SpecError(f"{spec.path}: primitives debe ser un mapping {{Clase: [parámetros]}}")
+    return {cls: _domains_of(entries, f"{spec.path}: primitives.{cls}")
+            for cls, entries in block.items()}
 
 
 def admission_entries(spec: Spec) -> Dict[str, List[Tuple[str, Optional[str]]]]:

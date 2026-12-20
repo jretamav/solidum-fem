@@ -8,13 +8,14 @@ nodo solitario lo dicta la trayectoria (seguimiento de grieta, spec
 """
 from __future__ import annotations
 
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
 from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.logging import get_logger
 from solidum.elements.solid_2d import compute_integrands, compute_kinematics_tri3
 from solidum.math.distributed_loads import edge_load
@@ -110,7 +111,7 @@ class CST_Embedded2D(Element):
 
     def __init__(self, element_id: int, nodes: List[Node],
                  material: Material, cohesive_material: InterfaceMaterial,
-                 thickness: float = 1.0,
+                 thickness: Annotated[float, Positive] = 1.0,
                  crack_tracker: CrackTracking | None = None):
         # Validación de bulk (fase 1)
         bulk_name = type(material).__name__

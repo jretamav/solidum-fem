@@ -103,7 +103,7 @@ def test_rechazos():
         Truss2D3(1, [a, b, Node(3, [1.0, 1e-3])], mat, A)
     with pytest.raises(ValueError, match="punto medio"):
         Truss2D3(1, [a, b, Node(3, [0.7, 0.0])], mat, A)
-    with pytest.raises(ValueError, match="área"):
+    with pytest.raises(ValueError, match="A debe ser positivo"):
         Truss2D3(1, [a, b, Node(3, [1.0, 0.0])], mat, 0.0)
 
 

@@ -29,13 +29,19 @@ from __future__ import annotations
 
 from typing import Any, Callable, ClassVar, Dict, Type
 
+from solidum.core.parameters import install as _install_parameter_check
+
 
 def _store(items: Dict[str, Type], name: str, klass: Type, label: str) -> None:
-    """Inscribe ``klass`` bajo ``name`` avisando si pisa a otra clase distinta.
+    """Inscribe ``klass`` bajo ``name`` avisando si pisa a otra clase distinta,
+    y envuelve su ``__init__`` efectivo con la comprobación de su firma
+    anotada (ADR 0049, punto 4: :func:`solidum.core.parameters.install`), la
+    misma por cualquier camino que construya el objeto (YAML o guion).
 
     Con el descubrimiento recursivo el ganador de una colisión dependía del
     orden de importación, en silencio. Re-registrar el mismo objeto (p. ej.
     un módulo recargado) no avisa."""
+    _install_parameter_check(klass)
     previous = items.get(name)
     if previous is not None and previous is not klass:
         from solidum.logging import get_logger

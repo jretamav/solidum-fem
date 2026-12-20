@@ -913,7 +913,7 @@ class _HigherOrderSolid3D(_SolidLoads3D, Element):
     FACE_NODES: tuple = ()
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 quadrature=None):
+                 quadrature: str | tuple | None = None):
         self.points, self.weights, self.quadrature_key = resolve_quadrature(
             quadrature, self._DEFAULT_QUADRATURE, family=self._QUADRATURE_FAMILY,
         )

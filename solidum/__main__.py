@@ -6,13 +6,16 @@ declarado y escribe junto al YAML lo que pide su bloque ``output`` (ADR 0036):
 VTK según ``results.frequency``, la historia ``history`` en CSV y la salida de
 texto. Equivale a ``solidum.run_yaml(ruta, write_output=True)``.
 
-Si el análisis se detiene con una explicación para el usuario (no converge,
-mecanismo, sistema mal planteado, grados de libertad sin masa, análisis que
-todavía no admite la carga o los componentes del modelo, control indirecto
-sin respuesta, solver iterativo sin convergencia: todo
-``AnalysisStoppedError``),
-escribe los resultados del último paso convergido, explica la causa y
-termina con el código 3. Un error sin la marca sale con su traza.
+Códigos de salida (ADR 0036 punto 6, ADR 0049 punto 2): 0 si el análisis
+termina; 2 si el modelo tiene datos inválidos (todo ``ModelInputError``: los
+errores del archivo, juntos, y el parámetro inválido de un componente), sin
+escribir los resultados finales; 3 si el análisis se detiene con una explicación para el
+usuario (no converge, mecanismo, sistema mal planteado, grados de libertad
+sin masa, análisis que todavía no admite la carga o los componentes del
+modelo, control indirecto sin respuesta, solver iterativo sin convergencia:
+todo ``AnalysisStoppedError``), con los resultados del último paso
+convergido. Un error sin ninguna de las dos marcas es un fallo de Solidum y
+sale con su traza (código 1).
 """
 from __future__ import annotations
 
@@ -33,12 +36,11 @@ def main(argv=None) -> int:
         print(f"[!] No se encontró el archivo {ruta}", file=sys.stderr)
         return 1
     import solidum
-    from solidum.core.errors import AnalysisStoppedError
-    from solidum.utils.yaml_parser import YamlValidationError
+    from solidum.core.errors import AnalysisStoppedError, ModelInputError
     try:
         resultado = solidum.run_yaml(ruta, write_output=True)
-    except YamlValidationError as exc:
-        print(f"[!] El modelo tiene errores:\n{exc}", file=sys.stderr)
+    except ModelInputError as exc:
+        print(f"[!] El modelo tiene errores:\n{_input_errors_text(exc)}", file=sys.stderr)
         return 2
     except AnalysisStoppedError as exc:
         # La nota la añade la salida sólo si escribió los resultados.
@@ -47,6 +49,17 @@ def main(argv=None) -> int:
         return 3
     print(f"Análisis completado ({type(resultado).__name__}); resultados en {ruta.resolve().parent}")
     return 0
+
+
+def _input_errors_text(exc) -> str:
+    """Texto de un error de entrada: el de ``YamlValidationError`` ya trae su
+    lista numerada; los demás (``InvalidParameterError`` de un constructor)
+    se numeran igual, uno por problema."""
+    from solidum.utils.yaml_parser import YamlValidationError
+    if isinstance(exc, YamlValidationError):
+        return str(exc)
+    problems = getattr(exc, "problems", None) or [str(exc)]
+    return "\n".join(f"  [{i}] {p}" for i, p in enumerate(problems, start=1))
 
 
 if __name__ == "__main__":

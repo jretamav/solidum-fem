@@ -28,7 +28,7 @@ para elementos de usuario (ADR 0020, P6) y se definen aquí porque las
 comparten Tri3 y Quad4; su ruta pública es ``solidum.elements.solid_2d``, no
 este módulo.
 """
-from typing import List
+from typing import Annotated, List
 
 import math
 
@@ -39,6 +39,7 @@ from solidum.constants import JACOBIAN_RTOL
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.math.distributed_loads import body_load, edge_load
 from solidum.math.integration import resolve_quadrature
 from solidum.math.mass_lumping import lump_hrz
@@ -569,7 +570,8 @@ class _HigherOrderSolid2D(_PlaneSolidLoads, Element):
     _MASS_QUADRATURE: str | None = None
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 thickness: float = 1.0, quadrature: tuple = None):
+                 thickness: Annotated[float, Positive] = 1.0,
+                 quadrature: str | tuple | None = None):
         self.points, self.weights, self.quadrature_key = resolve_quadrature(
             quadrature, self._DEFAULT_QUADRATURE, family=self._QUADRATURE_FAMILY,
         )

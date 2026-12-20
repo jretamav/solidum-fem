@@ -101,7 +101,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS4 / CPE4 (integración completa)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
   - { name: quadrature, type: tuple, required: false, default: "2x2", desc: Regla de cuadratura desde QuadratureRegistry }
 
 material_contract:

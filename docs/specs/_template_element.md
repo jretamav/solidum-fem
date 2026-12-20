@@ -80,8 +80,9 @@ admission:
   general_codes:
     - <id>: ""
 
-parameters:
-  - { name: , type: , required: true, desc:  }
+parameters:                # domain: positive | nonnegative si el parámetro lo exige (marcador
+                           # de la firma, solidum.core.parameters; ADR 0049): una prueba los compara
+  - { name: , type: , domain: , required: true, desc:  }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"

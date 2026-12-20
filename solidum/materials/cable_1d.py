@@ -36,7 +36,7 @@ class CableMaterial1D(Material):
     IS_UNILATERAL = True
     STATE_SCHEMA = {}
 
-    def __init__(self, E, density: float | None = None):
+    def __init__(self, E: float, density: float | None = None):
         if E <= 0:
             raise ValueError(f"CableMaterial1D: E debe ser > 0, se recibió {E}.")
         if density is not None and density < 0.0:

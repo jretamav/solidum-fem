@@ -86,7 +86,7 @@ class Hex8Thermal(_ThermalSolid):
         element_id: int,
         nodes: List[Node],
         material: ThermalMaterial,
-        quadrature: str | None = None,
+        quadrature: str | tuple | None = None,
     ):
         # thickness = 1.0 heredado de la base: en 3D el volumen es
         # geométrico y el factor no debe intervenir.

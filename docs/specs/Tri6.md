@@ -44,6 +44,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
   general_codes:
     - abaqus: "CPS6 / CPE6"
 
+parameters:
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: quadrature, type: "str | tuple", required: false, default: "tri_3" }
+
 acceptance:
   verification:
     - name: soluciones manufacturadas (ADR 0022)                   # 2026-10-27

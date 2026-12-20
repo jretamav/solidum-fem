@@ -120,12 +120,19 @@ admission:
 
 parameters:
   - { name: points, type: "lista de puntos", required: true, desc: "Polilínea de la barra en la configuración de referencia" }
-  - { name: area, type: float, required: true, desc: "Área de la barra A_s" }
+  - { name: area, type: float, domain: positive, required: true, desc: "Área de la barra A_s" }
   - { name: material, type: "material 1D", required: true, desc: "Ley de la barra" }
   - { name: element, type: str, required: false, desc: "Elemento 1D de dos o tres nodos (Truss2D por omisión en 2D, Truss3D en 3D)" }
   - { name: hosts, type: "grupo o lista de elementos", required: false, desc: "Anfitriones admitidos (todos los sólidos por omisión)" }
   - { name: subdivisions, type: int, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
   - { name: bond, type: "mapping", required: false, desc: "Adherencia-deslizamiento (§12): {law: id en interface_materials (GEOMETRY line), diameter: d_b, perimeter: p (por omisión π·d_b), integration: nodal|gauss (nodal por omisión)}. Sin bond, adherencia perfecta." }
+
+primitives:                # mapa bond: (clase Bond, ADR 0049 punto 4)
+  Bond:
+    - { name: law, type: "id en interface_materials", required: true }
+    - { name: diameter, type: float, domain: positive, required: true, desc: "d_b: ancho de la tracción normal" }
+    - { name: perimeter, type: float, domain: positive, required: false, desc: "Por omisión π·d_b" }
+    - { name: integration, type: str, required: false, default: nodal }
 
 conventions:
   sign: "N > 0 ⇔ tracción en la barra (la del elemento 1D)"

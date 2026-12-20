@@ -174,10 +174,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "B33"
 
 parameters:
-  - { name: A,  type: float, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
-  - { name: Iy, type: float, required: false, desc: "Momento de inercia alrededor del eje local y. Obligatorio con material; no se declara con section" }
-  - { name: Iz, type: float, required: false, desc: "Momento de inercia alrededor del eje local z. Obligatorio con material; no se declara con section" }
-  - { name: J,  type: float, required: false, desc: "Constante torsional de Saint-Venant. Obligatoria con material; con section la torsión usa el GJ de la sección" }
+  - { name: A,  type: float, domain: positive, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
+  - { name: Iy, type: float, domain: positive, required: false, desc: "Momento de inercia alrededor del eje local y. Obligatorio con material; no se declara con section" }
+  - { name: Iz, type: float, domain: positive, required: false, desc: "Momento de inercia alrededor del eje local z. Obligatorio con material; no se declara con section" }
+  - { name: J,  type: float, domain: positive, required: false, desc: "Constante torsional de Saint-Venant. Obligatoria con material; con section la torsión usa el GJ de la sección" }
   - { name: nu, type: float, required: false, default: 0.3, desc: "Coeficiente de Poisson (si el material no lo expone). Sólo con material" }
   - { name: ref_vector, type: list, required: false, default: "[0, 0, 1]",
       desc: "Vector 3D de referencia que fija la orientación de los ejes locales y, z de la sección. Default: eje z global." }

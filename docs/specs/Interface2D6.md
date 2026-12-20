@@ -76,7 +76,7 @@ admission:                      # evidencia en informes/bibliotecario/busqueda_i
 parameters:
   - { name: material,    type: int,   required: true,  desc: "Id en interface_materials; ley de superficie con 2 componentes" }
   - { name: integration, type: str,   required: false, desc: "'nodal' (por omisión) | 'gauss'" }
-  - { name: thickness,   type: float, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
 
 conventions:
   node_orientation: "A = (1, 2, 5), B = (3, 4, 6) con 4 frente a 1, 3 frente a 2 y 6 frente a 5; esquinas primero (VTK 30, quad6)"

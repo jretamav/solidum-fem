@@ -16,7 +16,7 @@ punto lleva su estado y su longitud característica ``w_g·L = L/2``
 """
 from __future__ import annotations
 
-from typing import ClassVar, List
+from typing import Annotated, ClassVar, List
 
 import numpy as np
 
@@ -24,6 +24,7 @@ from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.material import linear_tangent
+from solidum.core.parameters import Positive
 from solidum.elements._line import _LINE_W, _LINE_XI, LineElementMixin
 from solidum.math.distributed_loads import field_values
 from solidum.registry import ElementRegistry
@@ -82,12 +83,11 @@ class _QuadraticTruss(LineElementMixin, Element):
                              "ejes transversales.")
         return np.array([[e[0], e[1]], [-e[1], e[0]]])
 
-    def __init__(self, element_id: int, nodes: List[Node], material: Material, A: float):
+    def __init__(self, element_id: int, nodes: List[Node], material: Material,
+                 A: Annotated[float, Positive]):
         name = type(self).__name__
         if len(nodes) != 3:
             raise ValueError(f"El elemento {name} requiere exactamente 3 nodos [i, j, m].")
-        if not A > 0.0:
-            raise ValueError(f"{name}(id={element_id}): el área A debe ser > 0 (recibido {A}).")
         self.A = A
         super().__init__(element_id, nodes, material)
 

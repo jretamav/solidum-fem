@@ -79,7 +79,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "T3D2 con NLGEOM"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"

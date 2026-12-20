@@ -1,10 +1,11 @@
 import math
 import numpy as np
-from typing import List
+from typing import Annotated, List
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.core.material import linear_tangent
+from solidum.core.parameters import Positive
 from solidum.elements._line import LineElementMixin
 from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.math.geometry import chord_stretch, perpendicular_projector
@@ -133,7 +134,7 @@ class Truss2D(_TrussLine, Element):
     N_INTEGRATION_POINTS = 1
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 A: float):
+                 A: Annotated[float, Positive]):
         if len(nodes) != 2:
             raise ValueError("El elemento Truss2D requiere exactamente 2 nodos.")
 
@@ -295,7 +296,7 @@ class Truss2DCorot(_CorotTrussLine, Truss2D):
     LINEARIZATION = "Truss2D"
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 A: float):
+                 A: Annotated[float, Positive]):
         super().__init__(element_id, nodes, material, A)
         c1, c2 = self.nodes[0].coordinates, self.nodes[1].coordinates
         self._dX = (c2[0] - c1[0], c2[1] - c1[1])
@@ -370,7 +371,8 @@ class Truss3D(_TrussLine, Element):
     # Sin sección orientada no hay ejes transversales (spec Truss3D §12).
     LINE_LOAD_LOCAL_AXES = False
 
-    def __init__(self, element_id: int, nodes: List[Node], material: Material, A: float):
+    def __init__(self, element_id: int, nodes: List[Node], material: Material,
+                 A: Annotated[float, Positive]):
         if len(nodes) != 2:
             raise ValueError("El elemento Truss3D requiere exactamente 2 nodos.")
 
@@ -527,7 +529,8 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
     GEOMETRICALLY_NONLINEAR = True
     LINEARIZATION = "Truss3D"
 
-    def __init__(self, element_id: int, nodes: List[Node], material: Material, A: float):
+    def __init__(self, element_id: int, nodes: List[Node], material: Material,
+                 A: Annotated[float, Positive]):
         super().__init__(element_id, nodes, material, A)
         c1, c2 = self.nodes[0].coordinates, self.nodes[1].coordinates
         z1 = c1[2] if len(c1) > 2 else 0.0

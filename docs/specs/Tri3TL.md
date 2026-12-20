@@ -33,7 +33,7 @@ admission:                # la de la familia (spec Quad4TL; criterio de Reglas.m
     - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
 
 material_contract:
   signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"

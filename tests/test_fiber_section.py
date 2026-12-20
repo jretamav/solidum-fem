@@ -760,10 +760,16 @@ class TestGuardas:
         with pytest.raises(ValueError, match=r"\['Iy', 'J'\]"):
             Frame3D(1, _nodos_3d(), _acero(), A=0.15, Iz=3e-3, nu=0.3)
 
-    @pytest.mark.parametrize("n_ip", [1, 0, 2.0, True, "3"])
+    @pytest.mark.parametrize("n_ip", [1, 0, 2.5, True, "3"])
     def test_n_ip_invalido(self, n_ip):
         with pytest.raises(ValueError, match="n_ip"):
             Frame2DEuler(1, _nodos_2d(), section=_seccion_elastica(), n_ip=n_ip)
+
+    def test_n_ip_con_decimales_de_valor_entero_es_ese_entero(self):
+        """Decisión del usuario H12 (ADR 0049): ``n_ip: 2.0`` es 2."""
+        e = Frame2DEuler(1, _nodos_2d(), section=_seccion_elastica(), n_ip=2.0)
+        f = Frame2DEuler(1, _nodos_2d(), section=_seccion_elastica(), n_ip=2)
+        assert e.n_ip == f.n_ip == 2 and type(e.n_ip) is int
 
     def test_n_ip_solo_con_seccion(self):
         with pytest.raises(ValueError, match="n_ip=5 sólo aplica con 'section'"):

@@ -35,6 +35,7 @@ admission:
 parameters:
   - { name: material,    type: int, required: true,  desc: "Id en interface_materials; ley de superficie con 3 componentes" }
   - { name: integration, type: str, required: false, desc: "'nodal' | 'gauss' (Diálogo Q1 de Interface2D4)" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Sin efecto en 3D (el área sale de la geometría de la cara); si se declara, debe ser positivo" }
 
 acceptance:
   verification:

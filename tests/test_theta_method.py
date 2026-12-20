@@ -23,6 +23,7 @@ import pytest
 from scipy.linalg import expm
 
 from solidum.core.domain import Domain
+from solidum.core.errors import InvalidParameterError
 from solidum.core.node import Node
 from solidum.elements.thermal.hex8_thermal import Hex8Thermal
 from solidum.elements.thermal.quad4_thermal import Quad4Thermal
@@ -1265,7 +1266,7 @@ class TestIntegracionConElProyecto:
         disipación que no corresponde a esta ecuación.
         """
         dom, _ = barra_2d(4, L=1.0, T_izq=0.0, T_der=100.0)
-        with pytest.raises(TypeError):
+        with pytest.raises(InvalidParameterError, match="parámetro desconocido rayleigh"):
             ThetaMethodSolver(
                 Assembler(dom), dt=1.0, n_steps=1, T_initial=0.0,
                 rayleigh={"alpha": 0.1, "beta": 0.0},

@@ -21,6 +21,7 @@ del concreto a lo largo de su eje.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -310,7 +311,7 @@ class BondSlipMultilinear(_BondSlipLaw):
     k_n : float
     """
 
-    def __init__(self, points, k_n: float, tau_f: float | None = None):
+    def __init__(self, points: Sequence[Sequence[float]], k_n: float, tau_f: float | None = None):
         name = "BondSlipMultilinear"
         pts = np.asarray(points, dtype=np.float64)
         if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 1:

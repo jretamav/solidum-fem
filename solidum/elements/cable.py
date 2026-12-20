@@ -7,11 +7,12 @@ deliberada: si la formulación de armaduras cambia, los cables no se ven
 arrastrados, y viceversa. Ver docs/specs/Cable2DCorot.md.
 """
 import math
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
 from solidum.core.element import Element, validate_lumping_kwarg
+from solidum.core.parameters import Positive
 from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.core.material import Material
 from solidum.core.node import Node
@@ -34,13 +35,8 @@ def _unstressed_length(type_name: str, element_id: int, L_geo: float,
         raise ValueError("La longitud del cable no puede ser cero.")
     if L0 is None:
         return L_geo
-    L0 = float(L0)
-    if not (math.isfinite(L0) and L0 > 0.0):
-        raise ValueError(
-            f"{type_name} {element_id}: la longitud sin tensión L0 debe ser "
-            f"positiva y finita (recibido {L0})."
-        )
-    return L0
+    # Positiva y finita: la comprueba la firma del constructor (ADR 0049).
+    return float(L0)
 
 
 @ElementRegistry.register
@@ -82,7 +78,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
     GEOMETRICALLY_NONLINEAR = True
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 A: float, L0: float | None = None):
+                 A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
         if len(nodes) != 2:
             raise ValueError("El elemento Cable2DCorot requiere exactamente 2 nodos.")
 
@@ -274,7 +270,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
     GEOMETRICALLY_NONLINEAR = True
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 A: float, L0: float | None = None):
+                 A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
         if len(nodes) != 2:
             raise ValueError("El elemento Cable3DCorot requiere exactamente 2 nodos.")
 

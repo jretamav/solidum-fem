@@ -59,10 +59,13 @@ from __future__ import annotations
 
 import inspect
 import math
-from typing import Tuple
+from collections.abc import Sequence
+from typing import Annotated, Tuple
 
 import numpy as np
 
+from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive, validated_init
 from solidum.core.section import Section
 from solidum.registry import MaterialRegistry, SectionRegistry
 
@@ -168,6 +171,7 @@ def _as_interval(value, name: str, where: str) -> Tuple[float, float]:
 # Primitivas de discretización
 # ---------------------------------------------------------------------------
 
+@validated_init
 class RectangularPatch:
     """Parche rectangular ``[y_min, y_max] × [z_min, z_max]`` dividido en una
     rejilla de ``ny × nz`` celdas iguales; una fibra en el centro de cada
@@ -178,7 +182,8 @@ class RectangularPatch:
     integra ``EI = E·b·h³/12·(1 − 1/n²)`` (regla del punto medio).
     """
 
-    def __init__(self, material, y, z, ny, nz):
+    def __init__(self, material: Material, y: Sequence[float], z: Sequence[float],
+                 ny: int, nz: int):
         where = "RectangularPatch"
         _check_material(material, where)
         self.material = material
@@ -199,6 +204,7 @@ class RectangularPatch:
         return Y.ravel(), Z.ravel(), np.full(n, dy * dz)
 
 
+@validated_init
 class CircularPatch:
     """Parche circular: corona ``r_inner ≤ r ≤ r_outer`` (maciza con
     ``r_inner = 0``) centrada en ``center``, dividida en ``n_rad`` anillos
@@ -211,16 +217,19 @@ class CircularPatch:
     ``+y`` local hacia ``+z``, y el primer sector empieza en el ángulo 0.
     """
 
-    def __init__(self, material, r_outer, r_inner=0.0, center=(0.0, 0.0),
-                 n_rad=None, n_circ=None):
+    def __init__(self, material: Material, r_outer: Annotated[float, Positive],
+                 r_inner: Annotated[float, NonNegative] = 0.0,
+                 center: Sequence[float] = (0.0, 0.0),
+                 n_rad: int | None = None, n_circ: int | None = None):
         where = "CircularPatch"
         _check_material(material, where)
         self.material = material
-        self.r_outer = _as_positive(r_outer, "r_outer", where)
-        self.r_inner = _as_number(r_inner, "r_inner", where)
-        if self.r_inner < 0.0 or not self.r_outer > self.r_inner:
+        # r_outer > 0 y r_inner ≥ 0 (0: sección maciza) los comprueba la firma.
+        self.r_outer = float(r_outer)
+        self.r_inner = float(r_inner)
+        if not self.r_outer > self.r_inner:
             raise ValueError(
-                f"{where}: se requiere r_outer > r_inner ≥ 0 (r_outer="
+                f"{where}: se requiere r_outer > r_inner (r_outer="
                 f"{self.r_outer}, r_inner={self.r_inner})."
             )
         self.center = _as_point(center, "center", where)
@@ -250,6 +259,7 @@ class CircularPatch:
                 A)
 
 
+@validated_init
 class BarLayer:
     """Capa de ``n`` barras iguales de área ``area`` equiespaciadas sobre el
     segmento de ``start`` a ``end``, ambos extremos incluidos. Con ``n = 1``
@@ -260,14 +270,15 @@ class BarLayer:
     de área ``−area`` con ese material, para no contar dos veces el área que
     ocupa la barra (spec §3). Por defecto ``None``: sin descuento."""
 
-    def __init__(self, material, start, end, n, area, displaces=None):
+    def __init__(self, material: Material, start: Sequence[float], end: Sequence[float],
+                 n: int, area: Annotated[float, Positive], displaces: Material | None = None):
         where = "BarLayer"
         _check_material(material, where)
         self.material = material
         self.start = _as_point(start, "start", where)
         self.end = _as_point(end, "end", where)
         self.n = _as_count(n, "n", where)
-        self.area = _as_positive(area, "area", where)
+        self.area = float(area)  # positiva: la comprueba la firma
         self.displaces = _check_displaces(displaces, material, where)
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -277,19 +288,21 @@ class BarLayer:
         return y0 + t * (y1 - y0), z0 + t * (z1 - z0), np.full(self.n, self.area)
 
 
+@validated_init
 class Fiber:
     """Fibra suelta en ``(y, z)`` con área ``area``.
 
     ``displaces`` (opcional): material que la fibra desplaza, como en
     :class:`BarLayer`."""
 
-    def __init__(self, y, z, area, material, displaces=None):
+    def __init__(self, y: float, z: float, area: Annotated[float, Positive], material: Material,
+                 displaces: Material | None = None):
         where = "Fiber"
         _check_material(material, where)
         self.material = material
         self.y = _as_number(y, "y", where)
         self.z = _as_number(z, "z", where)
-        self.area = _as_positive(area, "area", where)
+        self.area = float(area)  # positiva: la comprueba la firma
         self.displaces = _check_displaces(displaces, material, where)
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -364,7 +377,8 @@ class FiberSection(Section):
     compensación tiene su propio estado, como cualquier otra fibra.
     """
 
-    def __init__(self, patches=None, fibers=None, GJ=None):
+    def __init__(self, patches: list | None = None, fibers: list | None = None,
+                 GJ: float | None = None):
         primitives = []
         for label, group in (("patches", patches), ("fibers", fibers)):
             if group is None:

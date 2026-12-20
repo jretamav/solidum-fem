@@ -34,13 +34,14 @@ recto es lo mismo; en uno curvo es la norma del vector de área tributaria
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, ClassVar
+from typing import Annotated, Callable, ClassVar
 
 import numpy as np
 
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.element_state import ElementState
 from solidum.core.interface_material import InterfaceMaterial, component_names
+from solidum.core.parameters import Positive
 from solidum.registry import InterfaceMaterialRegistry
 
 INTEGRATIONS = ("nodal", "gauss")
@@ -352,7 +353,8 @@ class InterfaceElement(LocalJumpElement):
                             f"pero las reglas de la cara {cell!r} tienen {sorted(n_g)} puntos.")
 
     def __init__(self, element_id: int, nodes, material: InterfaceMaterial,
-                 integration: str = "nodal", thickness: float = 1.0):
+                 integration: str = "nodal",
+                 thickness: Annotated[float, Positive] = 1.0):
         name = type(self).__name__
         dim = self.JUMP_DIM
         if len(nodes) != 2 * self.N_FACE_NODES:
@@ -366,8 +368,6 @@ class InterfaceElement(LocalJumpElement):
         if integration not in INTEGRATIONS:
             raise ValueError(f"{name}(id={element_id}): integration debe ser uno de "
                              f"{INTEGRATIONS} (recibido {integration!r}).")
-        if dim == 2 and not thickness > 0.0:
-            raise ValueError(f"{name}(id={element_id}): thickness debe ser > 0.")
         self.integration = integration
         self.thickness = float(thickness) if dim == 2 else 1.0
         super().__init__(element_id, list(nodes), material)

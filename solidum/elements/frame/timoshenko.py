@@ -1,6 +1,6 @@
 """``Frame2DTimoshenko`` — viga 2D Timoshenko con deformación por cortante.
 """
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
@@ -8,6 +8,7 @@ from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.material import linear_tangent
+from solidum.core.parameters import Positive
 from solidum.elements.frame._section import FrameSectionMixin
 from solidum.elements.frame._shared import (
     Frame2DLine,
@@ -62,7 +63,8 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
     LINE_STRAINS = ("eps", "kappa_z", "gamma_y")
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 A: float, I: float, As: float, nu: float | None = None):
+                 A: Annotated[float, Positive], I: Annotated[float, Positive],
+                 As: Annotated[float, Positive], nu: float | None = None):
         if len(nodes) != 2:
             raise ValueError("El elemento Frame2DTimoshenko requiere exactamente 2 nodos.")
 

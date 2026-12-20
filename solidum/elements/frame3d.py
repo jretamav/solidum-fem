@@ -13,13 +13,14 @@ rotacional HRZ). Ver docs/specs/Frame3D.md.
 from __future__ import annotations
 
 import math
-from typing import List
+from typing import Annotated, List
 
 import numpy as np
 
 from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.core.section import Section
 from solidum.core.material import linear_tangent
 from solidum.elements._line import LineElementMixin, hermite_functions
@@ -107,8 +108,10 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
     _vertical_warning_emitted: bool = False
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material | None = None,
-                 A: float | None = None, Iy: float | None = None,
-                 Iz: float | None = None, J: float | None = None,
+                 A: Annotated[float, Positive] | None = None,
+                 Iy: Annotated[float, Positive] | None = None,
+                 Iz: Annotated[float, Positive] | None = None,
+                 J: Annotated[float, Positive] | None = None,
                  nu: float | None = None,
                  ref_vector: List[float] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):

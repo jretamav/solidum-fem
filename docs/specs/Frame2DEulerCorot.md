@@ -137,8 +137,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "elasticBeamColumn + geomTransf Corotational"
 
 parameters:
-  - { name: A, type: float, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
-  - { name: I, type: float, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano. Obligatorio con material; no se declara con section" }
+  - { name: A, type: float, domain: positive, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
+  - { name: I, type: float, domain: positive, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano. Obligatorio con material; no se declara con section" }
   - { name: section, type: "id de sections", required: false, desc: "Sección de marco (FiberSection), evaluada en el sistema básico corrotado. Excluyente con material, A e I (ADR 0021)" }
   - { name: n_ip, type: int, required: false, default: 3, desc: "Puntos de Gauss-Legendre a lo largo del elemento, ≥ 2. Sólo con section" }
 

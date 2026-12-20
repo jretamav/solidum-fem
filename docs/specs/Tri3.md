@@ -101,7 +101,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS3 / CPE3"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, C_tangent, state')"

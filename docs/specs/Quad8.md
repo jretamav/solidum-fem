@@ -84,7 +84,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS8 / CPE8"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0 }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0 }
   - { name: quadrature, type: tuple, required: false, default: "3x3" }
 
 material_contract:

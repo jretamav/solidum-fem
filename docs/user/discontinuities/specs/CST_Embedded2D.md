@@ -244,7 +244,7 @@ interface:
   n_integration_points: 1       # CST con cuadratura central
 
 parameters:
-  - { name: thickness,         type: float, required: false, default: 1.0,
+  - { name: thickness,         type: float, domain: positive, required: false, default: 1.0,
       desc: "Espesor para estado plano (idéntico a Tri3)." }
   - { name: cohesive_material, type: str,   required: true,
       desc: "Id (en interface_materials, InterfaceMaterialRegistry) del material de interfaz de superficie que gobierna Γ_d cuando se activa." }

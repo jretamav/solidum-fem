@@ -1,11 +1,47 @@
-"""Marca común de los errores que detienen un análisis con una explicación
-para quien usa el modelo (ADR 0036, punto 6) y señal del iterado no
-admisible (ADR 0049, punto 11).
+"""Marcas comunes de los errores con explicación para quien usa el modelo:
+la entrada inválida (ADR 0049, punto 2) y el análisis detenido (ADR 0036,
+punto 6); y la señal del iterado no admisible (ADR 0049, punto 11).
 
 Módulo hoja, sin dependencias, para que cualquier capa (álgebra lineal,
 cargas, solvers, materiales, elementos) marque sus errores sin ciclos de
 importación.
 """
+from __future__ import annotations
+
+
+class ModelInputError(Exception):
+    """El modelo tiene un dato inválido: lo que se decide con los datos, sin
+    calcular (clase A de la regla del ADR 0049, punto 1). Llegue por el YAML
+    o por un guion de Python, un valor inválido lleva esta marca; el mal uso
+    del API (objetos del tipo equivocado, llamadas fuera de orden) no.
+
+    ``python -m solidum`` explica estos errores sin traza de Python y termina
+    con el código 2, sin lista de tipos que ampliar a mano. Si el error se
+    descubre ya calculando (una etapa posterior), no se escriben los
+    resultados parciales (``OutputWriter.finish_stopped``): con un dato
+    inválido no hay resultado que conservar.
+
+    Gemela de :class:`AnalysisStoppedError`: un error concreto la hereda
+    **además** de la clase de Python que describe su naturaleza.
+    """
+
+
+class InvalidParameterError(ModelInputError, ValueError):
+    """Dato inválido del constructor de un componente: un parámetro fuera de
+    su dominio, de tipo equivocado, no finito, que falta o que el componente
+    no admite (lo comprueba el gancho del registro a partir de la firma
+    anotada, :mod:`solidum.core.parameters`), o una combinación que el
+    constructor rechaza (parámetros que se cruzan, material incompatible con
+    el elemento, número de nodos).
+
+    Hereda de ``ValueError`` porque es lo que capturan los guiones y las
+    pruebas de los constructores. ``problems`` es la lista de textos de la
+    llamada (uno por parámetro); ``python -m solidum`` la muestra numerada.
+    """
+
+    def __init__(self, message: str, problems: list[str] | None = None):
+        self.problems = list(problems) if problems else [message]
+        super().__init__(message)
 
 
 class AnalysisStoppedError(Exception):

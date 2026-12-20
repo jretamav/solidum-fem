@@ -33,6 +33,7 @@ Para reproducir resultados anteriores al 2026-11-19 (seguimiento global
 from __future__ import annotations
 
 import weakref
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -819,7 +820,7 @@ class PrescribedCrackPath(CrackTracking):
         Vértices de la poligonal, prolongada por sus extremos.
     """
 
-    def __init__(self, points):
+    def __init__(self, points: Sequence[Sequence[float]]):
         super().__init__()
         P = np.asarray(points, dtype=float)
         if P.ndim != 2 or P.shape[1] != 2 or len(P) < 2:

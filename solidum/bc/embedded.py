@@ -29,13 +29,15 @@ material de interfaz de línea (ADR 0033).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Optional, Sequence
+from typing import Annotated, Iterable, Optional, Sequence
 
 import numpy as np
 
 from solidum.bc.bond_interface import INTEGRATIONS, BondSlipInterface, InterfacePoint
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.core.interface_material import InterfaceMaterial
+from solidum.core.material import Material
+from solidum.core.parameters import Positive, validated_init
 from solidum.mesh.point_location import PointLocator, is_locatable, shape_values
 from solidum.registry import (
     ConstraintRegistry,
@@ -56,6 +58,7 @@ _MIN_PIECE = 1.0e-9
 _PROBE = 1.0e-6
 
 
+@validated_init
 @dataclass(frozen=True)
 class Bond:
     """Adherencia-deslizamiento de una barra embebida (spec §12).
@@ -74,8 +77,8 @@ class Bond:
         ``"nodal"`` (por omisión) o ``"gauss"``.
     """
     law: InterfaceMaterial
-    diameter: float
-    perimeter: Optional[float] = None
+    diameter: Annotated[float, Positive]
+    perimeter: Optional[Annotated[float, Positive]] = None
     integration: str = "nodal"
 
     def __post_init__(self):
@@ -83,10 +86,6 @@ class Bond:
             raise ValueError(
                 f"Bond: law debe ser un material de interfaz de línea (GEOMETRY='line'); "
                 f"recibido {type(self.law).__name__}.")
-        if not (isinstance(self.diameter, (int, float)) and self.diameter > 0):
-            raise ValueError(f"Bond: diameter debe ser > 0 (recibido {self.diameter!r}).")
-        if self.perimeter is not None and not self.perimeter > 0:
-            raise ValueError(f"Bond: perimeter debe ser > 0 (recibido {self.perimeter!r}).")
         if self.integration not in INTEGRATIONS:
             raise ValueError(
                 f"Bond: integration debe ser uno de {INTEGRATIONS} (recibido "
@@ -190,10 +189,11 @@ class EmbeddedReinforcement:
         sin él, adherencia perfecta.
     """
 
-    def __init__(self, points: Sequence[Sequence[float]], area: float, material,
+    def __init__(self, points: Sequence[Sequence[float]], area: Annotated[float, Positive],
+                 material: Material,
                  element: Optional[str] = None, hosts: Optional[Iterable[int]] = None,
                  subdivisions: int = 1, element_kwargs: Optional[dict] = None,
-                 bond=None):
+                 bond: Bond | dict | None = None):
         pts = np.asarray(points, dtype=float)
         if pts.ndim != 2 or pts.shape[0] < 2 or pts.shape[1] not in (2, 3):
             raise ValueError(
@@ -202,8 +202,6 @@ class EmbeddedReinforcement:
             )
         if np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) == 0.0):
             raise ValueError("EmbeddedReinforcement: 'points' tiene puntos consecutivos repetidos.")
-        if not (isinstance(area, (int, float)) and area > 0):
-            raise ValueError(f"EmbeddedReinforcement: 'area' debe ser positiva; se recibió {area!r}.")
         if not (isinstance(subdivisions, int) and subdivisions >= 1):
             raise ValueError(
                 f"EmbeddedReinforcement: 'subdivisions' debe ser un entero ≥ 1; se recibió "

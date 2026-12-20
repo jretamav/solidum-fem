@@ -91,8 +91,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "corotTruss + uniaxialMaterial Elastic con Eneg = 0"
 
 parameters:
-  - { name: A, type: float, required: true, desc: "Área de la sección transversal del cable" }
-  - { name: L0, type: float, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
+  - { name: A, type: float, domain: positive, required: true, desc: "Área de la sección transversal del cable" }
+  - { name: L0, type: float, domain: positive, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"

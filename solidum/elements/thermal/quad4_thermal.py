@@ -5,11 +5,12 @@ Spec: ``docs/specs/Quad4Thermal.md``. Misma geometría, funciones de forma y
 cuadratura que el ``Quad4`` mecánico; lo que cambia es el campo interpolado
 —la temperatura, un DOF escalar por nodo— y la ecuación discretizada.
 """
-from typing import ClassVar, List
+from typing import Annotated, ClassVar, List
 
 import numpy as np
 
 from solidum.core.node import Node
+from solidum.core.parameters import Positive
 from solidum.core.thermal_material import ThermalMaterial
 from solidum.elements.solid_2d._shared import (
     _batch_grad_quad4,
@@ -74,14 +75,9 @@ class Quad4Thermal(_ThermalSolid):
         element_id: int,
         nodes: List[Node],
         material: ThermalMaterial,
-        thickness: float = 1.0,
-        quadrature: str | None = None,
+        thickness: Annotated[float, Positive] = 1.0,
+        quadrature: str | tuple | None = None,
     ):
-        if thickness <= 0.0:
-            raise ValueError(
-                f"Quad4Thermal(id={element_id}): thickness={thickness} debe ser "
-                "estrictamente positivo."
-            )
         self.thickness = float(thickness)
         super().__init__(element_id, nodes, material, quadrature=quadrature)
 

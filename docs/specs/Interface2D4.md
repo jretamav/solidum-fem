@@ -145,7 +145,7 @@ admission:                      # criterio de admisión al programa principal (R
 parameters:
   - { name: material,    type: int,   required: true,  desc: "Id en interface_materials; ley de superficie con 2 componentes" }
   - { name: integration, type: str,   required: false, desc: "'nodal' (por omisión, Diálogo Q1) | 'gauss'" }
-  - { name: thickness,   type: float, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
 
 material_contract:
   signature: "compute_traction(g, estado) -> (t, T, estado')"

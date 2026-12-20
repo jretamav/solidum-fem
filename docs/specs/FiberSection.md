@@ -109,6 +109,34 @@ parameters:
   - { name: fibers, type: list, required: false, desc: "Fibras sueltas (y, z, A, material y, opcional, displaces)" }
   - { name: GJ, type: float, required: false, desc: "Rigidez torsional elástica; obligatoria si la sección la usa un Frame3D" }
 
+primitives:                # parches, capas y fibras (ADR 0049 punto 4)
+  RectangularPatch:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: y, type: "[mín, máx]", required: true }
+    - { name: z, type: "[mín, máx]", required: true }
+    - { name: ny, type: int, min: 1, required: true }
+    - { name: nz, type: int, min: 1, required: true }
+  CircularPatch:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: r_outer, type: float, domain: positive, required: true }
+    - { name: r_inner, type: float, domain: nonnegative, required: false, default: 0.0, desc: "0: sección maciza (decisión D1); r_inner < r_outer" }
+    - { name: center, type: "[y, z]", required: false, default: [0.0, 0.0] }
+    - { name: n_rad, type: int, min: 1, required: true }
+    - { name: n_circ, type: int, min: 1, required: true }
+  BarLayer:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: start, type: "[y, z]", required: true }
+    - { name: end, type: "[y, z]", required: true }
+    - { name: n, type: int, min: 1, required: true }
+    - { name: area, type: float, domain: positive, required: true }
+    - { name: displaces, type: "id de materials (1D)", required: false }
+  Fiber:
+    - { name: y, type: float, required: true }
+    - { name: z, type: float, required: true }
+    - { name: area, type: float, domain: positive, required: true }
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: displaces, type: "id de materials (1D)", required: false }
+
 element_parameters:
   - { name: section, type: "id de sections", desc: "Excluyente con material + propiedades geométricas" }
   - { name: n_ip, type: int, default: 3, min: 2, desc: "Puntos de Gauss-Legendre a lo largo del elemento" }

@@ -74,7 +74,7 @@ class Hex8(_SolidLoads3D, Element):
     )
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
-                 quadrature="hex_2x2x2"):
+                 quadrature: str | tuple | None = "hex_2x2x2"):
         self.points, self.weights, self.quadrature_key = resolve_quadrature(
             quadrature, "hex_2x2x2", family="hex",
         )

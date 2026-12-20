@@ -60,7 +60,7 @@ class ThermalConduction(ThermalMaterial):
 
     def __init__(
         self,
-        k,
+        k: float | np.ndarray | list,
         c: float | None = None,
         density: float | None = None,
         dim: int = 2,

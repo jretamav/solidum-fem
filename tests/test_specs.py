@@ -216,3 +216,30 @@ def test_admission_invalida_tambien_en_modulo_de_usuario(tmp_path):
                        "admission:\n  textbooks: [hughes]\n  general_codes: [nastran]\n")
     with pytest.raises(SpecError, match="lista cerrada"):
         validate_schema(spec)
+
+
+# ---------------------------------------------------------------------------
+# Dominio de los parámetros (ADR 0049, punto 4): sólo los marcadores de
+# solidum.core.parameters.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bloque, match", [
+    ("parameters:\n  - {name: A, type: float, domain: positiv}\n", "positiv"),
+    ("primitives:\n  P:\n    - {name: r, type: float, domain: negative}\n", "negative"),
+    ("primitives: [P]\n", "mapping"),
+], ids=["parametro", "primitivo", "forma"])
+def test_un_dominio_que_no_es_un_marcador_se_rechaza(tmp_path, bloque, match):
+    spec = _write_spec(tmp_path / "docs" / "specs", _VALID_ADMISSION + bloque)
+    with pytest.raises(SpecError, match=match):
+        validate_schema(spec)
+
+
+def test_los_dominios_validos_se_leen(tmp_path):
+    from solidum.tools.spec import parameter_domains, primitive_domains
+    spec = _write_spec(tmp_path / "docs" / "specs", _VALID_ADMISSION
+                       + "parameters:\n  - {name: A, type: float, domain: positive}\n"
+                       + "  - {name: n, type: int}\n"
+                       + "primitives:\n  P:\n    - {name: r, type: float, domain: nonnegative}\n")
+    validate_schema(spec)
+    assert parameter_domains(spec) == {"A": "positive"}
+    assert primitive_domains(spec) == {"P": {"r": "nonnegative"}}

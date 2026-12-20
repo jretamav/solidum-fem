@@ -8,6 +8,7 @@ from typing import NamedTuple
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.domain import Domain
+from solidum.core.errors import ModelInputError
 from solidum.core.element import Element
 from solidum.core.load_vector import has_load
 from solidum.autodiscover import initialize as _ensure_registries_initialized
@@ -55,11 +56,14 @@ _SolidumLoader.add_implicit_resolver(
 )
 
 
-class YamlValidationError(Exception):
+class YamlValidationError(ModelInputError):
     """Error de validación del archivo YAML de entrada.
 
     Acumula todos los problemas encontrados y los presenta juntos
-    para que el usuario pueda corregirlos en una sola pasada.
+    para que el usuario pueda corregirlos en una sola pasada. Lleva la
+    marca de entrada (``ModelInputError``, ADR 0049 punto 2) y no es
+    ``ValueError``: si lo fuera, los ``except ValueError`` del lector la
+    atraparían y aplanarían.
     """
     def __init__(self, errors: list):
         self.errors = errors
