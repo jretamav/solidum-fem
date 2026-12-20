@@ -257,7 +257,7 @@ Todos los integradores (`NewmarkSolver`, `HHTSolver`, sus variantes de Newton, `
 | `steps_done`, `t_final`, `U_final` | último paso convergido, su instante y su campo |
 | `partial_result` | si se detuvo, el resultado hasta el último paso convergido |
 
-Un análisis que se detiene registra una línea `ERROR` y lanza una `SolverDivergedError` tipada: la clasificación del Newton (ADR 0011) en los no lineales, o `TimeIntegrationInstabilityError` si el paso supera el límite de estabilidad (diferencia central, θ < 1/2). El historial calculado no se pierde:
+Un análisis que se detiene registra una línea `ERROR` y lanza una `SolverDivergedError` tipada: la clasificación del Newton (ADR 0011) en los no lineales, o `TimeIntegrationInstabilityError` si el paso supera el límite de estabilidad (diferencia central, θ < 1/2). Si un instante de la diferencia central llega a un estado que el modelo no admite (elemento invertido, barra de longitud nula, ápice de Drucker-Prager con ψ = 0), el error es `InadmissibleIterateStopError`, con la causa en su «Detalle». El historial calculado no se pierde:
 
 ```python
 try:

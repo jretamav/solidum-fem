@@ -78,7 +78,10 @@ from solidum.math.solvers._shared import (
     mechanical_trace,
     warn_initial_conditions_off_constraints,
 )
-from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError
+from solidum.math.solvers.diagnostics import (
+    ExplicitInadmissibleStateError,
+    TimeIntegrationInstabilityError,
+)
 from solidum.math.solvers.linearization import start_analysis, warn_unstable_base
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
@@ -417,16 +420,17 @@ class CentralDifferenceSolver(TransientTerminationMixin):
             # u_{n+1} = u_n + Δt·v_{n+1/2}.
             u_free = u_free + dt * v_half
 
-            # F_int(u_{n+1}). Un iterado no admisible (elemento invertido,
+            # F_int(u_{n+1}). Un estado no admisible (elemento invertido,
             # det F ≤ 0, y los demás casos del ADR 0049 punto 11) detiene el
             # análisis con el historial hasta el último instante (ADR 0046
-            # punto 4): sin corrector no hay intento que repetir.
+            # punto 4): sin corrector no hay intento que repetir. Con su propio
+            # error, no el de inestabilidad: la causa puede no ser el paso de
+            # tiempo (decisión del usuario del 2026-12-20, H10).
             try:
                 F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
             except InadmissibleIterateError as exc:
-                raise trace.fail(TimeIntegrationInstabilityError(
-                    time=t_next, solution_norm=float(np.linalg.norm(u_free)),
-                    threshold=threshold,
+                raise trace.fail(ExplicitInadmissibleStateError(
+                    time=t_next, scheme="La diferencia central",
                     extra_message=f"CentralDifferenceSolver: {exc}"), t_next) from exc
 
             # F(t_{n+1}).

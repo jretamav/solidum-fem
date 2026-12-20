@@ -237,6 +237,47 @@ class InadmissibleIterateStopError(SolverDivergedError):
     )
 
 
+class ExplicitInadmissibleStateError(InadmissibleIterateStopError):
+    """Un instante de un integrador explícito llegó a un estado que el modelo
+    no admite (:class:`~solidum.core.errors.InadmissibleIterateError`, ADR
+    0049 punto 11). Sin corrector no hay intento que repetir más corto: el
+    análisis se detiene con el historial hasta el instante anterior. Mismo
+    ``mode`` que el corte en el piso de la bisección; el Hint dice lo propio
+    del esquema explícito.
+
+    No es :class:`TimeIntegrationInstabilityError`: la causa puede no tener
+    que ver con el paso de tiempo (*medido*, ápice de Drucker-Prager con
+    ψ = 0: con un Δt diez veces menor se detiene en el mismo instante, con
+    la norma de la solución 10⁻¹² veces el umbral de divergencia). Texto del
+    Hint: decisión del usuario del 2026-12-20 (H10 de la revisión del diff
+    del paso 1); ``scheme`` lo empieza con el nombre del esquema.
+    """
+
+    def __init__(self, *, time: float, scheme: str, extra_message: str = ""):
+        self.hint = (
+            f"Un instante llegó a un estado que el modelo no admite (la causa, en "
+            f"«Detalle»). {scheme} no repite pasos: el análisis se detiene en el "
+            f"último instante calculado. Si dt está cerca del límite de "
+            f"estabilidad, una inestabilidad también puede llevar a ese estado: "
+            f"compare con un dt menor."
+        )
+        super().__init__(
+            last_residual=float("nan"), last_delta=float("nan"),
+            last_load_factor=float(time), n_bisections=0,
+            extra_message=extra_message,
+        )
+
+    def __str__(self) -> str:
+        parts = [
+            f"[{self.mode}] La integración explícita se detuvo.",
+            f"  Instante: t = {self.last_load_factor:.6g}",
+            f"  Hint: {self.hint}",
+        ]
+        if self.extra_message:
+            parts.append(f"  Detalle: {self.extra_message}")
+        return "\n".join(parts)
+
+
 class TimeIntegrationInstabilityError(SolverDivergedError):
     """La integración en el tiempo se volvió inestable (ADR 0025).
 

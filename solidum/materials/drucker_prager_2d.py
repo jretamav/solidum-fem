@@ -286,7 +286,7 @@ def _apex_without_dilatancy(name: str) -> InadmissibleIterateError:
     return InadmissibleIterateError(
         f"con {name} y ψ = 0: un punto en tracción hidrostática más allá del ápice "
         f"del cono no tiene esfuerzo admisible (sin dilatancia, la presión no puede "
-        f"relajarse plásticamente). Si el paso más corto no lo evita, el modelo pide "
+        f"relajarse plásticamente). Si el análisis se detiene por esto, el modelo pide "
         f"a ese material una tracción que no resiste: revise las cargas o los apoyos "
         f"que traccionan esa zona.")
 
@@ -296,7 +296,8 @@ def _warn_psi_zero(name: str) -> None:
     get_logger("materials").warning(
         f"{name}: con ψ = 0 (flujo sin dilatancia), un punto en tracción hidrostática "
         f"más allá del ápice del cono no tiene esfuerzo admisible; si un iterado lo "
-        f"alcanza, el paso se repite más corto, y si no basta, el análisis se detiene.")
+        f"alcanza, el paso se repite más corto cuando el solver puede hacerlo, y si no "
+        f"puede o no basta, el análisis se detiene.")
 
 
 @MaterialRegistry.register

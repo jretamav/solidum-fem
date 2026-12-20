@@ -43,7 +43,9 @@ class InadmissibleIterateError(Exception):
     el solver repite el paso más corto. Si la bisección llega a su piso, el
     error tipado del solver, que sí lleva la marca, incluye ``str(self)``
     como causa del último intento. Sin corrector (diferencia central), el
-    solver la convierte en su error de inestabilidad.
+    solver la convierte en ``ExplicitInadmissibleStateError`` (en
+    ``diagnostics``, también ``InadmissibleIterateStopError``), no en su
+    error de inestabilidad (decisión del usuario del 2026-12-20).
 
     ``cause`` es el texto de la causa; quien la lanza sin conocer el
     elemento (un material) la deja sin ubicar, y el ensamblaje la ubica con

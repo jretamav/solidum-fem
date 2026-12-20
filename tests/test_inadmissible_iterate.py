@@ -235,6 +235,59 @@ def test_python_m_solidum_explica_el_apice_sin_solucion(tmp_path, capsys):
     assert "Traceback" not in err
 
 
+# La misma geometría y carga, con la diferencia central: el esquema explícito no
+# repite pasos. Δt = 5·10⁻⁴ está muy por debajo del límite de estabilidad
+# (h/c ≈ 1.5/141 ≈ 10⁻²): se detiene en t = 0.008 con la norma de la solución
+# 10⁻¹² veces el umbral de divergencia, y con un Δt diez veces menor en el mismo
+# instante (*medido*, 2026-12-20).
+APICE_EXPLICITO = (APICE_SIN_SOLUCION.replace("H: 0.0}", "H: 0.0, density: 1.0}")
+                   .replace("solver: {type: NonlinearSolver, num_steps: 1}",
+                            "solver: {type: CentralDifferenceSolver, t_end: 0.2, dt: 0.0005, "
+                            "lumping: lumped, nonlinear: true}")
+                   .replace("file_name: apice", "file_name: apice_cd"))
+
+
+def test_la_diferencia_central_detiene_el_apice_con_su_causa_y_no_como_inestabilidad(tmp_path):
+    """Decisión del usuario del 2026-12-20 (H10): el estado no admisible en un
+    esquema explícito es su propio error, no el de inestabilidad, cuyo Hint
+    («reduzca dt») apunta a otra causa; conserva el historial hasta el instante
+    anterior."""
+    from solidum.math.solvers.diagnostics import (
+        ExplicitInadmissibleStateError,
+        TimeIntegrationInstabilityError,
+    )
+    ruta = tmp_path / "apice_cd.yaml"
+    ruta.write_text(APICE_EXPLICITO, encoding="utf-8")
+    logging.disable(logging.ERROR)
+    try:
+        with pytest.raises(ExplicitInadmissibleStateError) as info:
+            solidum.run_yaml(str(ruta))
+    finally:
+        logging.disable(logging.NOTSET)
+    err = info.value
+    assert isinstance(err, InadmissibleIterateStopError)
+    assert isinstance(err, AnalysisStoppedError)
+    assert not isinstance(err, TimeIntegrationInstabilityError)
+    assert err.mode == "inadmissible_iterate"
+    assert isinstance(err.__cause__, InadmissibleIterateError)
+    assert err.partial_result is not None
+    assert err.partial_result.t_history[-1] < err.last_load_factor
+    texto = str(err)
+    assert "La diferencia central no repite pasos" in texto
+    assert "Quad4(id=1) con DruckerPrager2D y ψ = 0" in texto
+    assert "límite de estabilidad del esquema" not in texto
+
+
+def test_python_m_solidum_explica_el_apice_en_la_diferencia_central(tmp_path, capsys):
+    assert _main(tmp_path, "apice_cd.yaml", APICE_EXPLICITO) == 3
+    err = capsys.readouterr().err
+    assert "[inadmissible_iterate] La integración explícita se detuvo." in err
+    assert "La diferencia central no repite pasos" in err
+    assert "Quad4(id=1) con DruckerPrager2D y ψ = 0" in err
+    assert "unstable_time_integration" not in err
+    assert "Traceback" not in err
+
+
 # --- Longitud actual nula de los corrotacionales -------------------------------
 
 def _corot(cls):
