@@ -325,7 +325,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "element truss"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -517,7 +517,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "T2D2 con NLGEOM"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -736,7 +736,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "element truss (ndm = 3)"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -926,7 +926,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "T3D2 con NLGEOM"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -1153,7 +1153,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "T2D3"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -1287,7 +1287,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "T3D3"
 
 parameters:
-  - { name: A, type: float, required: true, desc: Área de la sección transversal }
+  - { name: A, type: float, domain: positive, required: true, desc: Área de la sección transversal }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -1486,8 +1486,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "corotTruss + uniaxialMaterial Elastic con Eneg = 0"
 
 parameters:
-  - { name: A, type: float, required: true, desc: "Área de la sección transversal del cable" }
-  - { name: L0, type: float, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
+  - { name: A, type: float, domain: positive, required: true, desc: "Área de la sección transversal del cable" }
+  - { name: L0, type: float, domain: positive, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -1745,8 +1745,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "corotTruss (ndm = 3) + uniaxialMaterial Elastic con Eneg = 0"
 
 parameters:
-  - { name: A, type: float, required: true, desc: "Área de la sección transversal del cable" }
-  - { name: L0, type: float, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
+  - { name: A, type: float, domain: positive, required: true, desc: "Área de la sección transversal del cable" }
+  - { name: L0, type: float, domain: positive, required: false, desc: "Longitud sin tensión (> 0). Por defecto, la longitud geométrica entre nodos; menor ⇒ cable pretensado, mayor ⇒ cable flojo" }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, E_tangent, state')"
@@ -2115,8 +2115,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "B23"
 
 parameters:
-  - { name: A, type: float, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
-  - { name: I, type: float, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano (z). Obligatorio con material; no se declara con section" }
+  - { name: A, type: float, domain: positive, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
+  - { name: I, type: float, domain: positive, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano (z). Obligatorio con material; no se declara con section" }
   - { name: section, type: "id de sections", required: false, desc: "Sección de marco (FiberSection). Excluyente con material, A e I (ADR 0021)" }
   - { name: n_ip, type: int, required: false, default: 3, desc: "Puntos de Gauss-Legendre a lo largo del elemento, ≥ 2. Sólo con section" }
 
@@ -2454,8 +2454,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "elasticBeamColumn + geomTransf Corotational"
 
 parameters:
-  - { name: A, type: float, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
-  - { name: I, type: float, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano. Obligatorio con material; no se declara con section" }
+  - { name: A, type: float, domain: positive, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
+  - { name: I, type: float, domain: positive, required: false, desc: "Momento de inercia respecto al eje perpendicular al plano. Obligatorio con material; no se declara con section" }
   - { name: section, type: "id de sections", required: false, desc: "Sección de marco (FiberSection), evaluada en el sistema básico corrotado. Excluyente con material, A e I (ADR 0021)" }
   - { name: n_ip, type: int, required: false, default: 3, desc: "Puntos de Gauss-Legendre a lo largo del elemento, ≥ 2. Sólo con section" }
 
@@ -2777,9 +2777,9 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "ElasticTimoshenkoBeam (2D)"
 
 parameters:
-  - { name: A, type: float, required: true, desc: "Área de la sección transversal" }
-  - { name: I, type: float, required: true, desc: "Momento de inercia respecto al eje perpendicular al plano" }
-  - { name: As, type: float, required: true, desc: "Área efectiva de cortante" }
+  - { name: A, type: float, domain: positive, required: true, desc: "Área de la sección transversal" }
+  - { name: I, type: float, domain: positive, required: true, desc: "Momento de inercia respecto al eje perpendicular al plano" }
+  - { name: As, type: float, domain: positive, required: true, desc: "Área efectiva de cortante" }
   - { name: nu, type: float, required: false, default: 0.3, desc: "Coeficiente de Poisson (si el material no lo expone)" }
 
 material_contract:
@@ -3133,10 +3133,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "B33"
 
 parameters:
-  - { name: A,  type: float, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
-  - { name: Iy, type: float, required: false, desc: "Momento de inercia alrededor del eje local y. Obligatorio con material; no se declara con section" }
-  - { name: Iz, type: float, required: false, desc: "Momento de inercia alrededor del eje local z. Obligatorio con material; no se declara con section" }
-  - { name: J,  type: float, required: false, desc: "Constante torsional de Saint-Venant. Obligatoria con material; con section la torsión usa el GJ de la sección" }
+  - { name: A,  type: float, domain: positive, required: false, desc: "Área de la sección transversal. Obligatoria con material; no se declara con section" }
+  - { name: Iy, type: float, domain: positive, required: false, desc: "Momento de inercia alrededor del eje local y. Obligatorio con material; no se declara con section" }
+  - { name: Iz, type: float, domain: positive, required: false, desc: "Momento de inercia alrededor del eje local z. Obligatorio con material; no se declara con section" }
+  - { name: J,  type: float, domain: positive, required: false, desc: "Constante torsional de Saint-Venant. Obligatoria con material; con section la torsión usa el GJ de la sección" }
   - { name: nu, type: float, required: false, default: 0.3, desc: "Coeficiente de Poisson (si el material no lo expone). Sólo con material" }
   - { name: ref_vector, type: list, required: false, default: "[0, 0, 1]",
       desc: "Vector 3D de referencia que fija la orientación de los ejes locales y, z de la sección. Default: eje z global." }
@@ -3435,6 +3435,34 @@ parameters:
   - { name: fibers, type: list, required: false, desc: "Fibras sueltas (y, z, A, material y, opcional, displaces)" }
   - { name: GJ, type: float, required: false, desc: "Rigidez torsional elástica; obligatoria si la sección la usa un Frame3D" }
 
+primitives:                # parches, capas y fibras (ADR 0049 punto 4)
+  RectangularPatch:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: y, type: "[mín, máx]", required: true }
+    - { name: z, type: "[mín, máx]", required: true }
+    - { name: ny, type: int, min: 1, required: true }
+    - { name: nz, type: int, min: 1, required: true }
+  CircularPatch:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: r_outer, type: float, domain: positive, required: true }
+    - { name: r_inner, type: float, domain: nonnegative, required: false, default: 0.0, desc: "0: sección maciza (decisión D1); r_inner < r_outer" }
+    - { name: center, type: "[y, z]", required: false, default: [0.0, 0.0] }
+    - { name: n_rad, type: int, min: 1, required: true }
+    - { name: n_circ, type: int, min: 1, required: true }
+  BarLayer:
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: start, type: "[y, z]", required: true }
+    - { name: end, type: "[y, z]", required: true }
+    - { name: n, type: int, min: 1, required: true }
+    - { name: area, type: float, domain: positive, required: true }
+    - { name: displaces, type: "id de materials (1D)", required: false }
+  Fiber:
+    - { name: y, type: float, required: true }
+    - { name: z, type: float, required: true }
+    - { name: area, type: float, domain: positive, required: true }
+    - { name: material, type: "id de materials (1D)", required: true }
+    - { name: displaces, type: "id de materials (1D)", required: false }
+
 element_parameters:
   - { name: section, type: "id de sections", desc: "Excluyente con material + propiedades geométricas" }
   - { name: n_ip, type: int, default: 3, min: 2, desc: "Puntos de Gauss-Legendre a lo largo del elemento" }
@@ -3729,7 +3757,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS3 / CPE3"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
 
 material_contract:
   signature: "compute_state(ε, state) -> (σ, C_tangent, state')"
@@ -3857,7 +3885,7 @@ admission:                # la de la familia (spec Quad4TL; criterio de Reglas.m
     - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
 
 material_contract:
   signature: "compute_state(E, state) -> (S, ∂S/∂E, state')"
@@ -4054,7 +4082,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS4 / CPE4 (integración completa)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
   - { name: quadrature, type: tuple, required: false, default: "2x2", desc: Regla de cuadratura desde QuadratureRegistry }
 
 material_contract:
@@ -4394,7 +4422,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "SOLID185/PLANE182: rigidez de carga de la presión; matriz no simétrica con NROPT,UNSYM"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
   - { name: quadrature, type: tuple, required: false, default: "2x2" }
 
 material_contract:
@@ -4665,6 +4693,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
   general_codes:
     - abaqus: "CPS6 / CPE6"
 
+parameters:
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: quadrature, type: "str | tuple", required: false, default: "tri_3" }
+
 acceptance:
   verification:
     - name: soluciones manufacturadas (ADR 0022)                   # 2026-10-27
@@ -4746,7 +4778,7 @@ admission:                # la de la familia (spec Quad4TL; criterio de Reglas.m
     - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
   - { name: quadrature, type: str, required: false, default: "tri_3" }
 
 material_contract:
@@ -4908,7 +4940,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "CPS8 / CPE8"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0 }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0 }
   - { name: quadrature, type: tuple, required: false, default: "3x3" }
 
 material_contract:
@@ -5020,7 +5052,7 @@ admission:                # la de la familia (spec Quad4TL; criterio de Reglas.m
     - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
   - { name: quadrature, type: tuple, required: false, default: "3x3" }
 
 material_contract:
@@ -5123,6 +5155,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
   general_codes:
     - code_aster: "QUAD9 en las modelizaciones D_PLAN / C_PLAN"
 
+parameters:
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: Espesor para estado plano }
+  - { name: quadrature, type: "str | tuple", required: false, default: "3x3" }
+
 acceptance:
   verification:
     - name: soluciones manufacturadas (ADR 0022)                   # 2026-10-27
@@ -5200,7 +5236,7 @@ admission:                # la de la familia (spec Quad4TL; criterio de Reglas.m
     - code_aster: "DEFORMATION = GROT_GDEP y GREEN_LAGRANGE (U4.51.11 §4.6)"
 
 parameters:
-  - { name: thickness, type: float, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
+  - { name: thickness, type: float, domain: positive, required: false, default: 1.0, desc: "espesor de referencia t₀; constante en N1" }
   - { name: quadrature, type: tuple, required: false, default: "3x3" }
 
 material_contract:
@@ -7480,7 +7516,7 @@ admission:                      # criterio de admisión al programa principal (R
 parameters:
   - { name: material,    type: int,   required: true,  desc: "Id en interface_materials; ley de superficie con 2 componentes" }
   - { name: integration, type: str,   required: false, desc: "'nodal' (por omisión, Diálogo Q1) | 'gauss'" }
-  - { name: thickness,   type: float, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
 
 material_contract:
   signature: "compute_traction(g, estado) -> (t, T, estado')"
@@ -7704,7 +7740,7 @@ admission:                      # evidencia en informes/bibliotecario/busqueda_i
 parameters:
   - { name: material,    type: int,   required: true,  desc: "Id en interface_materials; ley de superficie con 2 componentes" }
   - { name: integration, type: str,   required: false, desc: "'nodal' (por omisión) | 'gauss'" }
-  - { name: thickness,   type: float, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Espesor fuera del plano; lo pone el generador desde los sólidos adyacentes" }
 
 conventions:
   node_orientation: "A = (1, 2, 5), B = (3, 4, 6) con 4 frente a 1, 3 frente a 2 y 6 frente a 5; esquinas primero (VTK 30, quad6)"
@@ -7831,6 +7867,7 @@ admission:
 parameters:
   - { name: material,    type: int, required: true,  desc: "Id en interface_materials; ley de superficie con 3 componentes" }
   - { name: integration, type: str, required: false, desc: "'nodal' | 'gauss' (Diálogo Q1 de Interface2D4)" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Sin efecto en 3D (el área sale de la geometría de la cara); si se declara, debe ser positivo" }
 
 acceptance:
   verification:
@@ -7915,6 +7952,7 @@ admission:
 parameters:
   - { name: material,    type: int, required: true,  desc: "Id en interface_materials; ley de superficie con 3 componentes" }
   - { name: integration, type: str, required: false, desc: "'nodal' (por omisión) | 'gauss' (Diálogo Q1 de Interface2D4)" }
+  - { name: thickness,   type: float, domain: positive, required: false, desc: "Sin efecto en 3D (el área sale de la geometría de la cara); si se declara, debe ser positivo" }
 
 acceptance:
   verification:
@@ -8143,12 +8181,19 @@ admission:
 
 parameters:
   - { name: points, type: "lista de puntos", required: true, desc: "Polilínea de la barra en la configuración de referencia" }
-  - { name: area, type: float, required: true, desc: "Área de la barra A_s" }
+  - { name: area, type: float, domain: positive, required: true, desc: "Área de la barra A_s" }
   - { name: material, type: "material 1D", required: true, desc: "Ley de la barra" }
   - { name: element, type: str, required: false, desc: "Elemento 1D de dos o tres nodos (Truss2D por omisión en 2D, Truss3D en 3D)" }
   - { name: hosts, type: "grupo o lista de elementos", required: false, desc: "Anfitriones admitidos (todos los sólidos por omisión)" }
   - { name: subdivisions, type: int, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
   - { name: bond, type: "mapping", required: false, desc: "Adherencia-deslizamiento (§12): {law: id en interface_materials (GEOMETRY line), diameter: d_b, perimeter: p (por omisión π·d_b), integration: nodal|gauss (nodal por omisión)}. Sin bond, adherencia perfecta." }
+
+primitives:                # mapa bond: (clase Bond, ADR 0049 punto 4)
+  Bond:
+    - { name: law, type: "id en interface_materials", required: true }
+    - { name: diameter, type: float, domain: positive, required: true, desc: "d_b: ancho de la tracción normal" }
+    - { name: perimeter, type: float, domain: positive, required: false, desc: "Por omisión π·d_b" }
+    - { name: integration, type: str, required: false, default: nodal }
 
 conventions:
   sign: "N > 0 ⇔ tracción en la barra (la del elemento 1D)"
@@ -8468,7 +8513,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "PLANE55"
 
 parameters:
-  - { name: thickness,  type: float, required: false, default: 1.0,
+  - { name: thickness,  type: float, domain: positive, required: false, default: 1.0,
       desc: "Espesor de la rebanada plana [m]; el flujo total escala con él" }
   - { name: quadrature, type: str,   required: false, default: "2x2",
       desc: "Regla desde QuadratureRegistry. 1x1 disponible pero introduce
@@ -24477,7 +24522,7 @@ interface:
   n_integration_points: 1       # CST con cuadratura central
 
 parameters:
-  - { name: thickness,         type: float, required: false, default: 1.0,
+  - { name: thickness,         type: float, domain: positive, required: false, default: 1.0,
       desc: "Espesor para estado plano (idéntico a Tri3)." }
   - { name: cohesive_material, type: str,   required: true,
       desc: "Id (en interface_materials, InterfaceMaterialRegistry) del material de interfaz de superficie que gobierna Γ_d cuando se activa." }
