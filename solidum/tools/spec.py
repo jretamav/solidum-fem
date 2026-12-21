@@ -221,9 +221,29 @@ def _domains_of(entries, where: str) -> Dict[str, str]:
 
 
 def parameter_domains(spec: Spec) -> Dict[str, str]:
-    """``{parámetro: dominio}`` de los parámetros de ``parameters`` que lo
-    declaran; lanza :class:`SpecError` si un dominio no es un marcador."""
-    return _domains_of(spec.contract.get("parameters"), f"{spec.path}: parameters")
+    """``{parámetro: dominio}`` de los parámetros propios de la spec que lo
+    declaran: los de ``parameters`` y, en una variante (Reglas §4), los de
+    ``parameters_extra_to_<Padre>``. Lanza :class:`SpecError` si un dominio
+    no es un marcador."""
+    out = _domains_of(spec.contract.get("parameters"), f"{spec.path}: parameters")
+    for key, entries in spec.contract.items():
+        if key.startswith("parameters_extra_to_"):
+            out.update(_domains_of(entries, f"{spec.path}: {key}"))
+    return out
+
+
+def inherited_parameter_domains(spec: Spec, specs: Dict[str, Spec]) -> Dict[str, str]:
+    """Dominios de la spec más los que hereda de la spec que extiende
+    (``extends: <Padre>``, recursivo): una variante no repite los dominios
+    de los parámetros que hereda sin cambios. ``specs`` es ``{nombre: Spec}``."""
+    out: Dict[str, str] = {}
+    parent = spec.contract.get("extends")
+    if parent is not None:
+        if parent not in specs:
+            raise SpecError(f"{spec.path}: extends: {parent!r} no es una spec conocida")
+        out.update(inherited_parameter_domains(specs[parent], specs))
+    out.update(parameter_domains(spec))
+    return out
 
 
 def primitive_domains(spec: Spec) -> Dict[str, Dict[str, str]]:

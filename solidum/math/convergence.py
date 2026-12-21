@@ -10,6 +10,7 @@ lineales la consumen vía ``ConvergenceCriterion.evaluate(...)``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Annotated
 
 import numpy as np
 import scipy.sparse as sp
@@ -23,6 +24,8 @@ from solidum.constants import (
     CONVERGENCE_ROUNDOFF_FACTOR,
     CONVERGENCE_ROUNDOFF_ANCHOR_FACTOR,
 )
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, validated_init
 
 #: Épsilon de máquina de los cálculos en doble precisión.
 _EPS = float(np.finfo(float).eps)
@@ -70,6 +73,7 @@ def _ratio(err: float, tol: float) -> float:
     return 0.0 if err == 0.0 else float("inf")
 
 
+@validated_init
 class ConvergenceCriterion:
     """Criterio de convergencia ``atol + rtol·escala`` para Newton-Raphson y arc-length.
 
@@ -131,19 +135,16 @@ class ConvergenceCriterion:
     """
 
     def __init__(self,
-                 rtol_force: float = CONVERGENCE_RTOL_FORCE,
-                 rtol_disp: float = CONVERGENCE_RTOL_DISP,
-                 atol_force_factor: float = CONVERGENCE_ATOL_FORCE_FACTOR,
-                 atol_disp_factor: float = CONVERGENCE_ATOL_DISP_FACTOR,
-                 roundoff_factor: float = CONVERGENCE_ROUNDOFF_FACTOR,
-                 roundoff_anchor_factor: float = CONVERGENCE_ROUNDOFF_ANCHOR_FACTOR):
-        values = {
-            "rtol_force": rtol_force, "rtol_disp": rtol_disp,
-            "atol_force_factor": atol_force_factor, "atol_disp_factor": atol_disp_factor,
-            "roundoff_factor": roundoff_factor, "roundoff_anchor_factor": roundoff_anchor_factor,
-        }
-        for name, value in values.items():
-            _check_factor(name, value)
+                 rtol_force: Annotated[float, NonNegative] = CONVERGENCE_RTOL_FORCE,
+                 rtol_disp: Annotated[float, NonNegative] = CONVERGENCE_RTOL_DISP,
+                 atol_force_factor: Annotated[float, NonNegative] = CONVERGENCE_ATOL_FORCE_FACTOR,
+                 atol_disp_factor: Annotated[float, NonNegative] = CONVERGENCE_ATOL_DISP_FACTOR,
+                 roundoff_factor: Annotated[float, NonNegative] = CONVERGENCE_ROUNDOFF_FACTOR,
+                 roundoff_anchor_factor: Annotated[float, NonNegative] =
+                 CONVERGENCE_ROUNDOFF_ANCHOR_FACTOR):
+        # Tipo, finitud, signo y claves desconocidas: el gancho de la firma
+        # (``validated_init``; ADR 0049, punto 4). Es el mapa ``convergence:``
+        # del YAML, un primitivo con sus dominios en la spec NonlinearSolver.
         self.rtol_force = float(rtol_force)
         self.rtol_disp = float(rtol_disp)
         self.atol_force_factor = float(atol_force_factor)
@@ -284,20 +285,20 @@ def make_convergence_from_config(cfg: dict | None) -> ConvergenceCriterion:
 
     El dict acepta cualquier subconjunto de ``rtol_force``, ``rtol_disp``,
     ``atol_force_factor``, ``atol_disp_factor``, ``roundoff_factor`` y
-    ``roundoff_anchor_factor``. Claves
-    desconocidas lanzan ``ValueError`` para detectar typos pronto.
+    ``roundoff_anchor_factor`` (los parámetros de ``ConvergenceCriterion``).
+    Un valor inválido o una clave desconocida lanzan
+    ``InvalidParameterError`` con el bloque delante (``convergence: …``).
     """
     if cfg is None:
         return ConvergenceCriterion()
-    allowed = {"rtol_force", "rtol_disp", "atol_force_factor", "atol_disp_factor",
-               "roundoff_factor", "roundoff_anchor_factor"}
-    unknown = set(cfg.keys()) - allowed
-    if unknown:
-        raise ValueError(
-            f"convergence: claves desconocidas {sorted(unknown)}. "
-            f"Permitidas: {sorted(allowed)}."
-        )
-    return ConvergenceCriterion(**cfg)
+    if not isinstance(cfg, dict):
+        raise InvalidParameterError(f"debe ser un mapa de factores; se recibió {cfg!r}.").locate(
+            "convergence", cfg)
+    try:
+        return ConvergenceCriterion(**cfg)
+    except InvalidParameterError as error:
+        error.locate("convergence", cfg)
+        raise
 
 
 def stiffness_diag_scale(K) -> float:
@@ -373,15 +374,3 @@ def roundoff_scale(*terms, T=None) -> float:
     Newton-HHT)."""
     v = roundoff_vector(*terms, T=T)
     return 0.0 if v is None else float(np.linalg.norm(v))
-
-
-def _check_factor(name: str, value) -> None:
-    """Un factor del criterio es un número real finito no negativo; el
-    mensaje nombra la clave también si el valor no es un número."""
-    ok = isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
-    if ok:
-        v = float(value)
-        ok = bool(np.isfinite(v)) and v >= 0.0
-    if not ok:
-        raise ValueError(f"convergence: {name} = {value!r} debe ser un número finito no "
-                         f"negativo.")

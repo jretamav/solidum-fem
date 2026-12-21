@@ -10,11 +10,14 @@ Park (1988); la descarga y la recarga son rectas con la rigidez dañada.
 from __future__ import annotations
 
 import math
+from typing import Annotated
 
 import numpy as np
 
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 # Puntos de Gauss-Legendre para el área de la rama posterior al pico (la
 # curva de Popovics es suave: 64 puntos la integran a precisión de máquina).
@@ -80,62 +83,67 @@ class ManderConcrete1D(Material):
                  E: float | None = None, eps_cu: float | None = None,
                  eps_sp: float | None = None, ft: float = 0.0,
                  eps_tu: float | None = None, G_f: float | None = None,
-                 G_fc: float | None = None, density: float | None = None,
+                 G_fc: float | None = None,
+                 density: Annotated[float, NonNegative] | None = None,
                  confinement: dict | None = None):
-        where = "ManderConcrete1D"
+        # Tipo y finitud de todos, y el signo de density: el gancho de la
+        # firma (ADR 0049, punto 4). Los demás signos se comprueban sobre el
+        # valor que se usa (fc, eps_c y eps_cu pueden venir del confinamiento).
         if confinement is not None:
             given = [n for n, v in (("fc", fc), ("eps_c", eps_c), ("eps_cu", eps_cu))
                      if v is not None]
             if given:
-                raise ValueError(
-                    f"{where}: con 'confinement' no se declaran {given}: la función de "
+                raise InvalidParameterError(
+                    f"con 'confinement' no se declaran {given}: la función de "
                     f"confinamiento los calcula.")
             if not isinstance(confinement, dict):
-                raise ValueError(f"{where}: 'confinement' debe ser un diccionario.")
+                raise InvalidParameterError("'confinement' debe ser un diccionario.")
             from solidum.materials.concrete_confinement import mander_confined_concrete
-            core = mander_confined_concrete(**confinement)
+            try:
+                core = mander_confined_concrete(**confinement)
+            except InvalidParameterError as exc:
+                exc.locate("confinement", confinement)   # la clave del YAML
+                raise
             fc, eps_c, eps_cu = core["fc"], core["eps_c"], core["eps_cu"]
             if E is None:
                 E = core["E"]
         missing = [n for n, v in (("fc", fc), ("eps_c", eps_c), ("E", E), ("eps_cu", eps_cu))
                    if v is None]
         if missing:
-            raise ValueError(f"{where}: faltan {missing} (o 'confinement').")
+            raise InvalidParameterError(f"faltan {missing} (o 'confinement').")
 
         self.fc = _positive(fc, "fc")
         self.eps_c = _positive(eps_c, "eps_c")
         self.E = _positive(E, "E")
         if not self.E > self.fc / self.eps_c:
-            raise ValueError(
-                f"{where}: E = {self.E:.6g} debe ser mayor que la secante al pico "
+            raise InvalidParameterError(
+                f"E = {self.E:.6g} debe ser mayor que la secante al pico "
                 f"fc/eps_c = {self.fc / self.eps_c:.6g} (la curva de Popovics exige r > 1).")
         self.eps_cu = _positive(eps_cu, "eps_cu")
         if self.eps_cu < self.eps_c:
-            raise ValueError(f"{where}: eps_cu = {self.eps_cu} < eps_c = {self.eps_c}.")
+            raise InvalidParameterError(f"eps_cu = {self.eps_cu} < eps_c = {self.eps_c}.")
         self.eps_sp = self.eps_cu if eps_sp is None else _positive(eps_sp, "eps_sp")
         if self.eps_sp < self.eps_cu:
-            raise ValueError(f"{where}: eps_sp = {self.eps_sp} < eps_cu = {self.eps_cu}.")
+            raise InvalidParameterError(f"eps_sp = {self.eps_sp} < eps_cu = {self.eps_cu}.")
 
         self.ft = _nonnegative(ft, "ft")
         if self.ft == 0.0:
             if eps_tu is not None or G_f is not None:
-                raise ValueError(
-                    f"{where}: con ft = 0 (sin tracción) no se declaran eps_tu ni G_f.")
+                raise InvalidParameterError(
+                    "con ft = 0 (sin tracción) no se declaran eps_tu ni G_f.")
             self.eps_tu = None
             self.G_f = None
         else:
             if (eps_tu is None) == (G_f is None):
-                raise ValueError(
-                    f"{where}: con ft > 0 declare la rama descendente de tracción con "
-                    f"eps_tu (deformación) o con G_f (energía de fractura), uno de los dos.")
+                raise InvalidParameterError(
+                    "con ft > 0 declare la rama descendente de tracción con "
+                    "eps_tu (deformación) o con G_f (energía de fractura), uno de los dos.")
             self.G_f = None if G_f is None else _positive(G_f, "G_f")
             self.eps_tu = None if eps_tu is None else _positive(eps_tu, "eps_tu")
             if self.eps_tu is not None and self.eps_tu < self.ft / self.E:
-                raise ValueError(
-                    f"{where}: eps_tu = {self.eps_tu} < ft/E = {self.ft / self.E:.6g}.")
+                raise InvalidParameterError(
+                    f"eps_tu = {self.eps_tu} < ft/E = {self.ft / self.E:.6g}.")
         self.G_fc = None if G_fc is None else _positive(G_fc, "G_fc")
-        if density is not None and not (math.isfinite(density) and density >= 0.0):
-            raise ValueError(f"{where}: density = {density} debe ser ≥ 0.")
         self.density = density
 
         self._r = self.E / (self.E - self.fc / self.eps_c)
@@ -143,9 +151,9 @@ class ManderConcrete1D(Material):
         self._s_cu = self._popovics(self.eps_cu)[0]
         self._A_post = self._post_peak_area()
         if self.G_fc is not None and not self._A_post > 0.0:
-            raise ValueError(
-                f"{where}: G_fc no aplica: la envolvente no tiene rama posterior al "
-                f"pico (eps_cu = eps_sp = eps_c).")
+            raise InvalidParameterError(
+                "G_fc no aplica: la envolvente no tiene rama posterior al "
+                "pico (eps_cu = eps_sp = eps_c).")
 
     # ------------------------------------------------------------------
     # Longitud característica (spec §5)
@@ -161,12 +169,12 @@ class ManderConcrete1D(Material):
     def initial_point_state(self, characteristic_length: float) -> dict:
         h = float(characteristic_length)
         if not (math.isfinite(h) and h > 0.0):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"ManderConcrete1D: longitud característica h = {h} no válida (> 0).")
         if self.G_f is not None:
             h_max = 2.0 * self.G_f * self.E / self.ft ** 2
             if h >= h_max:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"ManderConcrete1D: la longitud característica h = {h:.4g} supera el "
                     f"límite 2·G_f·E/ft² = {h_max:.4g} (G_f = {self.G_f:.4g}, "
                     f"ft = {self.ft:.4g}, E = {self.E:.4g}): la rama de ablandamiento en "
@@ -330,12 +338,12 @@ class ManderConcrete1D(Material):
 def _positive(x, name: str) -> float:
     x = float(x)
     if not (math.isfinite(x) and x > 0.0):
-        raise ValueError(f"ManderConcrete1D: {name} debe ser un número finito > 0 (recibido {x}).")
+        raise InvalidParameterError(f"{name} debe ser un número finito > 0 (recibido {x}).")
     return x
 
 
 def _nonnegative(x, name: str) -> float:
     x = float(x)
     if not (math.isfinite(x) and x >= 0.0):
-        raise ValueError(f"ManderConcrete1D: {name} debe ser un número finito ≥ 0 (recibido {x}).")
+        raise InvalidParameterError(f"{name} debe ser un número finito ≥ 0 (recibido {x}).")
     return x

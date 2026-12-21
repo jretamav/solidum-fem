@@ -1096,7 +1096,9 @@ class TestYaml:
     @pytest.mark.parametrize("cambio, patron", [
         (("shape: rectangle", "shape: hexagon"), "shape='hexagon' desconocida"),
         (("ny: 50, nz: 1}", "ny: 50, nz: 1, nx: 3}"), r"parámetros \['nx'\] no aceptados"),
-        (("ny: 50", "ny: 0"), r"sections\[0\] \(id=7\): patches\[0\]: RectangularPatch: ny=0"),
+        # El componente lo antepone su from_yaml envuelto (ADR 0049, punto 4).
+        (("ny: 50", "ny: 0"),
+         r"sections\[0\] \(id=7\): FiberSection: patches\[0\]: RectangularPatch: ny=0"),
         (("{shape: rectangle, material: 1, ", "{shape: rectangle, "), "falta el campo obligatorio 'material'"),
     ])
     def test_errores_de_la_seccion_con_contexto(self, tmp_path, cambio, patron):

@@ -6,6 +6,8 @@ Oliver y Cervera (1998) con la descomposición espectral 3×3 del esfuerzo
 efectivo. Voigt 6D del proyecto (ADR 0012). Ver
 ``docs/specs/TensionCompressionDamage3D.md``.
 """
+from typing import Annotated
+
 import numpy as np
 from numba import njit
 
@@ -41,6 +43,7 @@ from solidum.materials._tension_compression import (
 )
 from solidum.materials.elastic_3d import Elastic3D
 from solidum.registry import MaterialRegistry
+from solidum.core.parameters import NonNegative
 
 
 @njit(cache=True)
@@ -133,6 +136,11 @@ def _tc_3d_batch(strain, S_old, S_new, params, C, sigma, C_out, flag):
     return C_tan
 
 
+#: ν ≥ 0, con la razón que da el mensaje de rechazo (ADR 0049, punto 4).
+_NU_DOMAIN = NonNegative.with_note(
+    'La ley se formula para 0 ≤ ν < 0.5 (spec TensionCompressionDamage2D, validity)')
+
+
 @MaterialRegistry.register
 class TensionCompressionDamage3D(TensionCompressionMixin, Material):
     """
@@ -174,27 +182,23 @@ class TensionCompressionDamage3D(TensionCompressionMixin, Material):
     IS_SYMMETRIC = False
     STATE_SCHEMA = STATE_SCHEMA_TC
 
-    def __init__(self, E: float, nu: float, f_t: float, G_f: float,
+    def __init__(self, E: float, nu: Annotated[float, _NU_DOMAIN], f_t: float, G_f: float,
                  f_c: float | None = None, G_c: float | None = None,
                  beta: float = DEFAULT_BETA,
                  damage_max: float = CRACK_BAND_DAMAGE_MAX,
                  integration: str = DEFAULT_INTEGRATION,
                  density: float | None = None,
                  softening: str = DEFAULT_SOFTENING):
-        owner = type(self).__name__
-        validate_crack_band_parameters(owner, E, nu, f_t, G_f, damage_max, density)
-        if float(nu) < 0.0:
-            raise ValueError(
-                f"{owner}: nu = {nu} < 0 no se admite: la ley se formula para "
-                f"0 ≤ ν < 0.5 (spec TensionCompressionDamage2D, validity).")
-        self._integration_code = parse_integration(owner, integration)
+        # ν ≥ 0, con su razón: el gancho de la firma (ADR 0049, punto 4).
+        validate_crack_band_parameters(E, nu, f_t, G_f, damage_max, density)
+        self._integration_code = parse_integration(integration)
         self._ratio = NO_STEP_RATIO
         self.E = float(E)
         self.nu = float(nu)
         self.f_t = float(f_t)
         self.G_f = float(G_f)
         self.kappa_0 = self.f_t / self.E
-        self._set_softening(owner, softening)
+        self._set_softening(softening)
         self.damage_max = float(damage_max)
         self._set_compression(f_c, G_c, beta)
         self.elastic_base = Elastic3D(E=self.E, nu=self.nu)

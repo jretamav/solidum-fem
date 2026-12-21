@@ -159,9 +159,9 @@ admission:                      # criterio de admisión al programa principal (R
     - opensees: "zeroLengthContact2D/3D (Kn, Kt, μ)"
 
 parameters:
-  - { name: K_n, type: float, required: true,  desc: "Rigidez de penalización normal [Pa/m]. Guía en el Diálogo Q1" }
-  - { name: mu,  type: float, required: false, desc: "Coeficiente de fricción de Coulomb (≥ 0). Sin él, contacto sin fricción (Diálogo Q5)" }
-  - { name: K_t, type: float, required: false, desc: "Rigidez de adherencia tangencial [Pa/m]; obligatoria si mu > 0, se rechaza si mu = 0. Guía en el Diálogo Q2" }
+  - { name: K_n, type: float, domain: positive, required: true,  desc: "Rigidez de penalización normal [Pa/m]. Guía en el Diálogo Q1" }
+  - { name: mu,  type: float, domain: nonnegative, required: false, desc: "Coeficiente de fricción de Coulomb (≥ 0). Sin él, contacto sin fricción (Diálogo Q5)" }
+  - { name: K_t, type: float, domain: positive, required: false, desc: "Rigidez de adherencia tangencial [Pa/m]; obligatoria si mu > 0, se rechaza si mu = 0. Guía en el Diálogo Q2" }
 
 signature:
   compute_traction: "(g: ndarray(2,) o (3,), state_vars=None) -> (t, T: ndarray(n,n), state_vars')"

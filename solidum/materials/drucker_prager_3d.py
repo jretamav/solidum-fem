@@ -23,18 +23,22 @@ Diferencias respecto a 2D:
 Ver ``docs/specs/DruckerPrager3D.md`` para formulación y acceptance.
 """
 import math
+from typing import Annotated
 
 import numpy as np
 from numba import njit
 
 from solidum.constants import ADMISSIBILITY_TOL_ABS, ADMISSIBILITY_TOL_REL
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
+from solidum.materials._domains import HARDENING
 from solidum.materials.drucker_prager_2d import (
     _apex_without_dilatancy,
     _calibrate_drucker_prager,
     _warn_psi_zero,
 )
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 @njit(cache=True)
@@ -344,46 +348,34 @@ class DruckerPrager3D(Material):
     # Calibraciones soportadas en 3D (omitimos plane_strain_matched: 2D-only).
     _SUPPORTED_VARIANTS = ('outer_cone', 'inner_cone')
 
-    def __init__(self, E: float, nu: float, cohesion: float, phi_deg: float,
-                 psi_deg: float | None = None, H: float = 0.0,
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 cohesion: Annotated[float, Positive], phi_deg: float,
+                 psi_deg: float | None = None, H: Annotated[float, HARDENING] = 0.0,
                  variant: str = 'outer_cone',
-                 density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(f"DruckerPrager3D: E debe ser > 0 (recibido {E}).")
-        if cohesion <= 0.0:
-            raise ValueError(
-                f"DruckerPrager3D: cohesion debe ser > 0 (recibido {cohesion})."
-            )
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E, cohesion, H y density: el gancho de la
+        # firma (ADR 0049, punto 4). Aquí, los rangos y los cruces.
         if not 0.0 <= phi_deg < 90.0:
-            raise ValueError(
-                f"DruckerPrager3D: phi_deg debe estar en [0, 90) (recibido {phi_deg})."
+            raise InvalidParameterError(
+                f"phi_deg debe estar en [0, 90) (recibido {phi_deg})."
             )
         if psi_deg is None:
             psi_deg = phi_deg
         if not 0.0 <= psi_deg <= phi_deg:
-            raise ValueError(
-                f"DruckerPrager3D: psi_deg debe cumplir 0 ≤ ψ ≤ φ "
+            raise InvalidParameterError(
+                f"psi_deg debe cumplir 0 ≤ ψ ≤ φ "
                 f"(recibido ψ={psi_deg}, φ={phi_deg})."
             )
-        if H < 0.0:
-            raise ValueError(
-                f"DruckerPrager3D: H debe ser ≥ 0 (recibido {H}). "
-                f"Ablandamiento (H<0) requiere regularización no implementada."
-            )
         if not -1.0 < nu < 0.5:
-            raise ValueError(
-                f"DruckerPrager3D: nu debe estar en (-1, 0.5) (recibido {nu})."
+            raise InvalidParameterError(
+                f"nu debe estar en (-1, 0.5) (recibido {nu})."
             )
         if variant not in self._SUPPORTED_VARIANTS:
-            raise ValueError(
-                f"DruckerPrager3D: variant={variant!r} no soportada en 3D. "
+            raise InvalidParameterError(
+                f"variant={variant!r} no soportada en 3D. "
                 f"Usar 'outer_cone' (default) o 'inner_cone'. "
                 f"La calibración 'plane_strain_matched' es 2D-only por "
                 f"construcción (MC en 3D depende del ángulo de Lode)."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"DruckerPrager3D: density={density} no puede ser negativa."
             )
 
         self.E = float(E)

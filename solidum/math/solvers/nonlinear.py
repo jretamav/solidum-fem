@@ -206,7 +206,7 @@ class NonlinearSolver:
         # Umbral del rango de pequeñas deformaciones de los elementos que lo
         # vigilan (ADR 0045; decisión del usuario del 2026-11-29: 1 %).
         self.small_strain_limit = validate_small_strain_limit(
-            small_strain_limit, type(self).__name__)
+            small_strain_limit)
         # Política de convergencia (ADR 0007). El criterio se calibra una vez
         # al inicio de solve() con la escala del primer ensamblaje.
         self.convergence = convergence if convergence is not None else ConvergenceCriterion()

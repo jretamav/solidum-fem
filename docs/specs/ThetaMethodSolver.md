@@ -151,16 +151,16 @@ parameters:
       desc: "Peso del esquema ∈ [0,1]. 1.0 Euler implícito (L-estable, default);
              0.5 Crank-Nicolson (2º orden, A-estable, puede oscilar ante escalón);
              2/3 Galerkin; 0.0 explícito (condicionalmente estable)" }
-  - { name: dt, type: float, required: true,
+  - { name: dt, type: float, domain: positive, required: true,
       desc: "Paso de tiempo [s]. No limitado por estabilidad si θ ≥ 0.5, sí por
              precisión: contrastar con el Δt característico h²/α reportado" }
-  - { name: n_steps, type: int, required: true, desc: "Número de pasos" }
+  - { name: n_steps, type: int, domain: positive, required: true, desc: "Número de pasos" }
   - { name: T_initial, type: float | array-like, required: true,
       desc: "Condición inicial. Escalar ⇒ campo uniforme; vector ⇒ valor por nodo" }
   - { name: lumping, type: str, required: false, default: "lumped",
       desc: "Forma de la matriz de capacidad. Default lumped por el mismo criterio
              físico que en los elementos térmicos (Quad4Thermal §5)" }
-  - { name: output_every, type: int, required: false, default: 1,
+  - { name: output_every, type: int, domain: positive, required: false, default: 1,
       desc: "Almacenar el campo cada N pasos; limita la memoria en corridas largas" }
   - { name: linear_algebra, type: str, required: false, default: "auto",
       desc: "Backend algebraico (ADR 0003). A es SPD ⇒ Cholesky por defecto" }

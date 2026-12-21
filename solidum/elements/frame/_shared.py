@@ -29,6 +29,7 @@ from solidum.core.material import linear_tangent
 from solidum.elements._line import LineElementMixin, hermite_functions
 from solidum.logging import get_logger
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 # Logger compartido por todos los elementos del paquete `frame`. Los
 # módulos consumidores hacen `from solidum.elements.frame._shared import _log`
@@ -65,7 +66,7 @@ def build_geometry_2d(nodes: List[Node]):
     dx, dy = coords2[0] - coords1[0], coords2[1] - coords1[1]
     L0 = math.sqrt(dx**2 + dy**2)
     if L0 == 0.0:
-        raise ValueError("La longitud del elemento no puede ser cero.")
+        raise InvalidParameterError("la longitud del elemento no puede ser cero.")
     c = dx / L0
     s = dy / L0
     T = np.array([

@@ -17,6 +17,7 @@ import math
 from typing import Sequence
 
 from solidum.logging import get_logger
+from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("materials.concrete")
 
@@ -57,7 +58,7 @@ def confinement_effectiveness_circular(s_clear: float, d_s: float, rho_cc: float
     rho_cc = _ratio(rho_cc, "rho_cc")
     base = 1.0 - s_clear / (2.0 * d_s)
     if base <= 0.0:
-        raise ValueError(
+        raise InvalidParameterError(
             f"confinement_effectiveness_circular: s_clear = {s_clear} ≥ 2·d_s; "
             f"los aros están tan separados que no confinan.")
     return (base if spiral else base * base) / (1.0 - rho_cc)
@@ -82,7 +83,7 @@ def confinement_effectiveness_rectangular(b_c: float, d_c: float, s_clear: float
     k = ((1.0 - sum(x * x for x in w) / (6.0 * b_c * d_c))
          * (1.0 - s_clear / (2.0 * b_c)) * (1.0 - s_clear / (2.0 * d_c)) / (1.0 - rho_cc))
     if k <= 0.0:
-        raise ValueError(
+        raise InvalidParameterError(
             f"confinement_effectiveness_rectangular: k_e = {k:.4g} ≤ 0; revise la "
             f"geometría (anchos libres o separación demasiado grandes).")
     return k
@@ -148,8 +149,8 @@ def mander_confined_concrete(fc0: float, *, f_yh: float, eps_su: float, k_e,
     circular = rho_s is not None
     rectangular = rho_x is not None or rho_y is not None
     if circular == rectangular or (rectangular and (rho_x is None or rho_y is None)):
-        raise ValueError(
-            "mander_confined_concrete: declare 'rho_s' (sección circular) o "
+        raise InvalidParameterError(
+            "declare 'rho_s' (sección circular) o "
             "'rho_x' y 'rho_y' (sección rectangular), no ambos ni ninguno.")
     k_e = _effectiveness(k_e, circular)
     if circular:
@@ -166,8 +167,8 @@ def mander_confined_concrete(fc0: float, *, f_yh: float, eps_su: float, k_e,
     eps_cc = eps_c0 * (1.0 + 5.0 * (K - 1.0))
     eps_cu = 0.004 + 1.4 * rho_vol * f_yh * eps_su / fcc
     if eps_cu < eps_cc:
-        raise ValueError(
-            f"mander_confined_concrete: la deformación última del balance de energía, "
+        raise InvalidParameterError(
+            f"la deformación última del balance de energía, "
             f"ε_cu = {eps_cu:.4g}, es menor que la de pico confinada, ε_cc = {eps_cc:.4g}: "
             f"el refuerzo transversal se rompería antes del pico. Revise f_yh, eps_su y "
             f"las cuantías.")
@@ -189,13 +190,13 @@ def _effectiveness(k_e, circular: bool) -> float:
             return confinement_effectiveness_rectangular(**geometry)
         except TypeError as exc:
             shape = "circular" if circular else "rectangular"
-            raise ValueError(
-                f"mander_confined_concrete: geometría de k_e no válida para la sección "
+            raise InvalidParameterError(
+                f"geometría de k_e no válida para la sección "
                 f"{shape} ({exc}). Circular: s_clear, d_s, rho_cc, spiral; "
                 f"rectangular: b_c, d_c, s_clear, w_clear, rho_cc.") from exc
     k_e = _positive(k_e, "k_e")
     if k_e > 1.0 + 1e-12:
-        raise ValueError(f"mander_confined_concrete: k_e = {k_e} > 1.")
+        raise InvalidParameterError(f"k_e = {k_e} > 1.")
     return k_e
 
 
@@ -209,19 +210,19 @@ def _warn_ratio(q: float) -> None:
 def _positive(x, name: str) -> float:
     x = float(x)
     if not (math.isfinite(x) and x > 0.0):
-        raise ValueError(f"{name} debe ser un número finito > 0 (recibido {x}).")
+        raise InvalidParameterError(f"{name} debe ser un número finito > 0 (recibido {x}).")
     return x
 
 
 def _nonnegative(x, name: str) -> float:
     x = float(x)
     if not (math.isfinite(x) and x >= 0.0):
-        raise ValueError(f"{name} debe ser un número finito ≥ 0 (recibido {x}).")
+        raise InvalidParameterError(f"{name} debe ser un número finito ≥ 0 (recibido {x}).")
     return x
 
 
 def _ratio(x, name: str) -> float:
     x = _nonnegative(x, name)
     if x >= 1.0:
-        raise ValueError(f"{name} debe ser una cuantía < 1 (recibido {x}).")
+        raise InvalidParameterError(f"{name} debe ser una cuantía < 1 (recibido {x}).")
     return x

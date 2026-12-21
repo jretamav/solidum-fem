@@ -14,6 +14,7 @@ construir el material y resueltas con kernels Numba especializados:
 Ver ``docs/specs/VonMises2D.md`` para formulación y acceptance.
 """
 import math
+from typing import Annotated
 
 import numpy as np
 from numba import njit
@@ -28,6 +29,9 @@ from solidum.logging import get_logger
 from solidum.core.material import Material
 from solidum.materials._plane_strain import sigma_zz_plane_strain
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive
+from solidum.materials._domains import HARDENING
 
 _log = get_logger("materials")
 
@@ -441,30 +445,21 @@ class VonMises2D(Material):
     # eps_p = [ε^p_xx, ε^p_yy, ε^p_zz, ε^p_xy_tensorial]; alpha escalar.
     STATE_SCHEMA = {'eps_p': (4,), 'alpha': ()}
 
-    def __init__(self, E: float, nu: float, sigma_y: float, H: float = 0.0,
-                 hypothesis: str = 'plane_strain', density: float | None = None):
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 sigma_y: Annotated[float, Positive], H: Annotated[float, HARDENING] = 0.0,
+                 hypothesis: str = 'plane_strain',
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E, sigma_y, H y density: el gancho de la
+        # firma (ADR 0049, punto 4). Aquí, la hipótesis y el rango de ν.
         if hypothesis not in ('plane_strain', 'plane_stress'):
-            raise ValueError(
-                f"VonMises2D: hypothesis='{hypothesis}' no soportado. "
+            raise InvalidParameterError(
+                f"hypothesis='{hypothesis}' no soportado. "
                 f"Usar 'plane_strain' o 'plane_stress'."
             )
-        if E <= 0.0:
-            raise ValueError(f"VonMises2D: E debe ser > 0 (recibido {E}).")
-        if sigma_y <= 0.0:
-            raise ValueError(f"VonMises2D: sigma_y debe ser > 0 (recibido {sigma_y}).")
-        if H < 0.0:
-            raise ValueError(
-                f"VonMises2D: H debe ser ≥ 0 (recibido {H}). "
-                f"Ablandamiento (H<0) requiere regularización no implementada."
-            )
         if not -1.0 < nu < 0.5:
-            raise ValueError(
-                f"VonMises2D: nu debe estar en (-1, 0.5) (recibido {nu}). "
+            raise InvalidParameterError(
+                f"nu debe estar en (-1, 0.5) (recibido {nu}). "
                 f"nu = 0.5 induce singularidad."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"VonMises2D: density={density} no puede ser negativa."
             )
 
         self.E = E

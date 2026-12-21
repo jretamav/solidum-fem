@@ -31,17 +31,73 @@ class InvalidParameterError(ModelInputError, ValueError):
     su dominio, de tipo equivocado, no finito, que falta o que el componente
     no admite (lo comprueba el gancho del registro a partir de la firma
     anotada, :mod:`solidum.core.parameters`), o una combinación que el
-    constructor rechaza (parámetros que se cruzan, material incompatible con
-    el elemento, número de nodos).
+    constructor rechaza (parámetros que se cruzan o fuera de su rango,
+    material incompatible con el elemento, número de nodos).
 
     Hereda de ``ValueError`` porque es lo que capturan los guiones y las
     pruebas de los constructores. ``problems`` es la lista de textos de la
     llamada (uno por parámetro); ``python -m solidum`` la muestra numerada.
+
+    **El componente lo pone el registro, no el texto** (ADR 0049, punto 4):
+    el envoltorio del constructor de una clase registrada (y de un primitivo
+    validado, y su ``from_yaml``) ubica el error con :meth:`locate` y le
+    antepone ``Quad4(id=12): ``. Quien lanza el error no escribe el nombre
+    del objeto que se construye; sí nombra el objeto **ajeno** del que habla
+    (un método del material llamado desde el constructor del elemento:
+    ``Quad4(id=12): IsotropicDamageCrackBand2D: la longitud …``). Un
+    componente construido dentro de otro queda encadenado:
+    ``IsotropicDamage2D: Elastic2D: nu …``.
     """
 
     def __init__(self, message: str, problems: list[str] | None = None):
-        self.problems = list(problems) if problems else [message]
+        self._raw = list(problems) if problems else [message]
+        self._labels: list[str] = []     # del más externo al más interno
+        # El objeto (o la clase) más externo, por su identidad y su tipo, no
+        # por referencia: el error no retiene ni serializa un objeto a medio
+        # construir (revisión del diff del paso 2b, Q4). Mientras el error
+        # viaja, el objeto sigue vivo (lo retiene la traza): la identidad no
+        # se reutiliza.
+        self._owner_id: int | None = None
+        self._owner_type_id: int | None = None
+        self.problems = list(self._raw)
         super().__init__(message)
+
+    @property
+    def located(self) -> bool:
+        """¿Lleva ya un componente o un contexto delante?"""
+        return bool(self._labels)
+
+    def locate(self, label: str, owner) -> "InvalidParameterError":
+        """Antepone el componente ``label`` si el error no viene ya de
+        ``owner`` (el objeto que se construye; en ``from_yaml``, la clase).
+        Devuelve ``self`` para relanzarlo. Una cadena de ``super()`` en el
+        mismo objeto no repite la etiqueta. El texto resultante es la unión
+        de ``problems`` con las etiquetas delante (reemplaza el mensaje con
+        que se creó el error)."""
+        if self._owner_id is not None and (
+                self._owner_id == id(owner)
+                or (isinstance(owner, type) and self._owner_type_id == id(owner))):
+            return self
+        self._owner_id = id(owner)
+        self._owner_type_id = id(owner if isinstance(owner, type) else type(owner))
+        self._labels.insert(0, label)
+        prefix = "".join(f"{x}: " for x in self._labels)
+        self.problems = [prefix + p for p in self._raw]
+        if len(self._raw) == 1:
+            text = self.problems[0]
+        else:
+            text = prefix + "; ".join(p.rstrip(".") for p in self._raw) + "."
+        self.args = (text,)
+        return self
+
+
+class UnknownComponentError(InvalidParameterError, KeyError):
+    """Un nombre que no está registrado (elemento, material, solver,
+    cuadratura…): un valor inválido llegue por donde llegue (ADR 0049,
+    punto 1). Conserva ``KeyError``, la clase que prometía
+    ``Registry.get``; el texto se muestra sin las comillas de ``KeyError``."""
+
+    __str__ = BaseException.__str__
 
 
 class AnalysisStoppedError(Exception):

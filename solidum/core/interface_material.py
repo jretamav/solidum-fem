@@ -55,6 +55,11 @@ def component_names(geometry: str, n_components: int) -> tuple[str, ...]:
 class InterfaceMaterial(ABC):
     """Clase base de los materiales de interfaz (ADR 0033).
 
+    Constructor (ADR 0049, punto 4): firma anotada, signos con marcadores
+    (``Positive``/``NonNegative``), rangos y cruces con
+    ``InvalidParameterError`` sin el nombre del componente (lo pone el
+    registro). Ver :class:`solidum.core.material.Material`.
+
     Contrato de las subclases
     -------------------------
     GEOMETRY : ClassVar[str]

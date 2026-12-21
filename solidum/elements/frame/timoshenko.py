@@ -21,6 +21,7 @@ from solidum.elements.frame._shared import (
 )
 from solidum.registry import ElementRegistry
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 
 @ElementRegistry.register
@@ -66,7 +67,7 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
                  A: Annotated[float, Positive], I: Annotated[float, Positive],
                  As: Annotated[float, Positive], nu: float | None = None):
         if len(nodes) != 2:
-            raise ValueError("El elemento Frame2DTimoshenko requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
         self.A = A
         self.I = I

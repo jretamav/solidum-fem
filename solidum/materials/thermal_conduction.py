@@ -4,11 +4,15 @@
 Ley constitutiva ``q = -k·∇T`` con ``k`` tensor de conductividad. Lineal y
 sin variables internas: el análogo térmico de ``Elastic2D``/``Elastic3D``.
 """
+from typing import Annotated
+
 import numpy as np
 
+from solidum.core.parameters import Positive
 from solidum.core.thermal_material import ThermalMaterial
 from solidum.materials._batch import linear_material_kernel
 from solidum.registry import ThermalMaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 @ThermalMaterialRegistry.register
@@ -61,50 +65,52 @@ class ThermalConduction(ThermalMaterial):
     def __init__(
         self,
         k: float | np.ndarray | list,
-        c: float | None = None,
-        density: float | None = None,
+        c: Annotated[float, Positive] | None = None,
+        density: Annotated[float, Positive] | None = None,
         dim: int = 2,
     ):
+        # Tipo, finitud y signo de c y density: el gancho de la firma (ADR
+        # 0049, punto 4). k no es escalar: se comprueba aquí.
         k_arr = np.atleast_1d(np.asarray(k, dtype=float))
 
         if k_arr.ndim == 1 and k_arr.size == 1:
             # Escalar ⇒ isótropo. Se expande a k·I con la dimensión pedida.
             if dim not in (2, 3):
-                raise ValueError(
-                    f"ThermalConduction: dim={dim} inválido; esperado 2 ó 3."
+                raise InvalidParameterError(
+                    f"dim={dim} inválido; esperado 2 ó 3."
                 )
             k_scalar = float(k_arr[0])
             if k_scalar <= 0.0:
-                raise ValueError(
-                    f"ThermalConduction: k={k_scalar} debe ser estrictamente "
+                raise InvalidParameterError(
+                    f"k={k_scalar} debe ser estrictamente "
                     "positivo (el calor fluye de mayor a menor temperatura)."
                 )
             self.conductivity = k_scalar * np.eye(dim)
             self.is_isotropic = True
         elif k_arr.ndim == 2:
             if k_arr.shape[0] != k_arr.shape[1]:
-                raise ValueError(
-                    f"ThermalConduction: k con forma {k_arr.shape} debe ser "
+                raise InvalidParameterError(
+                    f"k con forma {k_arr.shape} debe ser "
                     "cuadrada (2×2 en 2D, 3×3 en 3D)."
                 )
             if k_arr.shape[0] not in (2, 3):
-                raise ValueError(
-                    f"ThermalConduction: k de tamaño {k_arr.shape[0]} no "
+                raise InvalidParameterError(
+                    f"k de tamaño {k_arr.shape[0]} no "
                     "soportado; esperado 2×2 ó 3×3."
                 )
             scale = np.max(np.abs(k_arr))
             if not np.allclose(
                 k_arr, k_arr.T, rtol=0.0, atol=self._SYMMETRY_RTOL * scale
             ):
-                raise ValueError(
-                    "ThermalConduction: el tensor de conductividad k debe ser "
+                raise InvalidParameterError(
+                    "el tensor de conductividad k debe ser "
                     "simétrico (relaciones recíprocas de Onsager). "
                     f"Recibido:\n{k_arr}"
                 )
             eigvals = np.linalg.eigvalsh(k_arr)
             if np.min(eigvals) <= 0.0:
-                raise ValueError(
-                    "ThermalConduction: el tensor de conductividad k debe ser "
+                raise InvalidParameterError(
+                    "el tensor de conductividad k debe ser "
                     "definido positivo (segunda ley de la termodinámica). "
                     f"Autovalores: {eigvals}."
                 )
@@ -113,19 +119,9 @@ class ThermalConduction(ThermalMaterial):
                 np.allclose(k_arr, k_arr[0, 0] * np.eye(k_arr.shape[0]))
             )
         else:
-            raise ValueError(
-                f"ThermalConduction: k con forma {k_arr.shape} no interpretable; "
+            raise InvalidParameterError(
+                f"k con forma {k_arr.shape} no interpretable; "
                 "esperado escalar (isótropo) o matriz cuadrada 2×2 / 3×3."
-            )
-
-        if c is not None and c <= 0.0:
-            raise ValueError(
-                f"ThermalConduction: c={c} debe ser estrictamente positivo."
-            )
-        if density is not None and density <= 0.0:
-            raise ValueError(
-                f"ThermalConduction: density={density} debe ser estrictamente "
-                "positiva."
             )
 
         self.specific_heat = None if c is None else float(c)

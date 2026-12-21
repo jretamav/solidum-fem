@@ -172,6 +172,12 @@ class BatchMaterialHooks:
 class Material(BatchMaterialHooks, ABC):
     """Clase base abstracta para todos los materiales de Solidum FEM.
 
+    Constructor (ADR 0049, punto 4): firma anotada; el signo de un solo
+    parámetro es un marcador (``E: Annotated[float, Positive]``, con
+    ``with_note`` si el rechazo merece explicación), y los rangos y los
+    cruces se comprueban en el constructor con ``InvalidParameterError``, sin
+    el nombre del material en el mensaje (lo pone el registro).
+
     Contrato de subclases
     ---------------------
     STRAIN_DIM : ClassVar[int]

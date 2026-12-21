@@ -21,6 +21,11 @@ from solidum.core.material import BatchMaterialHooks
 class ThermalMaterial(BatchMaterialHooks, ABC):
     """Clase base de los materiales térmicos de Solidum FEM (Etapa 8).
 
+    Constructor (ADR 0049, punto 4): firma anotada, signos con marcadores
+    (``Positive``/``NonNegative``), rangos y cruces con
+    ``InvalidParameterError`` sin el nombre del componente (lo pone el
+    registro). Ver :class:`solidum.core.material.Material`.
+
     Contrato de subclases
     ---------------------
     FLUX_DIM : ClassVar[int]

@@ -1,5 +1,9 @@
 # solidum_fem/solidum/materials/plastic_1d.py
+from typing import Annotated
+
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
+from solidum.materials._domains import HARDENING
 from solidum.registry import MaterialRegistry
 
 
@@ -13,24 +17,10 @@ class Elastoplastic1D(Material):
     PRIMARY_STATE_VAR = 'alpha'  # deformación plástica acumulada equivalente
     STATE_SCHEMA = {'eps_p': (), 'alpha': ()}
 
-    def __init__(self, E: float, sigma_y: float, H: float = 0.0,
-                 density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(f"Elastoplastic1D: E debe ser > 0 (recibido {E}).")
-        if sigma_y <= 0.0:
-            raise ValueError(
-                f"Elastoplastic1D: sigma_y debe ser > 0 (recibido {sigma_y})."
-            )
-        if H < 0.0:
-            raise ValueError(
-                f"Elastoplastic1D: H debe ser ≥ 0 (recibido {H}). "
-                f"Ablandamiento (H<0) requiere regularización no implementada."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"Elastoplastic1D: density={density} no puede ser negativa."
-            )
-
+    def __init__(self, E: Annotated[float, Positive], sigma_y: Annotated[float, Positive],
+                 H: Annotated[float, HARDENING] = 0.0,
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
         self.E = E              # Módulo de Young
         self.sigma_y = sigma_y  # Esfuerzo de fluencia inicial
         self.H = H              # Módulo de endurecimiento (0 = plasticidad perfecta)

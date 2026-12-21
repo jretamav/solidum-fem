@@ -31,6 +31,7 @@ from solidum.user.discontinuities.crack_tracking import (
 )
 from solidum.user.discontinuities.discontinuity_state import DiscontinuityState
 from solidum.user.discontinuities.registry import CrackTrackerRegistry
+from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("user.discontinuities")
 
@@ -116,22 +117,22 @@ class CST_Embedded2D(Element):
         # Validación de bulk (fase 1)
         bulk_name = type(material).__name__
         if bulk_name not in _ACCEPTED_BULKS:
-            raise ValueError(
-                f"CST_Embedded2D(id={element_id}): bulk '{bulk_name}' no admitido "
+            raise InvalidParameterError(
+                f"bulk '{bulk_name}' no admitido "
                 f"en fase 1. Bulks aceptados: {_ACCEPTED_BULKS}. La discrete "
                 f"approach presupone bulk elástico (la disipación se concentra "
                 f"en Γ_d). Otros bulks → out-of-scope en esta entrega."
             )
         # Validación de cohesivo
         if not isinstance(cohesive_material, InterfaceMaterial):
-            raise TypeError(
+            raise TypeError(  # clase C: el lector lo toma de la familia de interfaz (REFERENCE_KWARGS); sólo un guion pasa otro
                 f"CST_Embedded2D(id={element_id}): cohesive_material debe ser "
                 f"un material de interfaz (InterfaceMaterial); recibido "
                 f"{type(cohesive_material).__name__}."
             )
         if not cohesive_material.accepts("surface", 2):
-            raise ValueError(
-                f"CST_Embedded2D(id={element_id}): cohesive_material "
+            raise InvalidParameterError(
+                f"cohesive_material "
                 f"{type(cohesive_material).__name__} (GEOMETRY="
                 f"{getattr(cohesive_material, 'GEOMETRY', None)!r}, JUMP_DIM="
                 f"{getattr(cohesive_material, 'JUMP_DIM', None)}) no sirve a una "

@@ -79,10 +79,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "MAZARS, ENDO_ISOT_BETON (daño escalar isótropo; leyes de ablandamiento propias)"
 
 parameters:
-  - { name: E,        type: float, required: true,  desc: "Módulo de Young intacto" }
-  - { name: kappa_0,  type: float, required: true,  desc: "Umbral de deformación equivalente |ε|" }
-  - { name: alpha,    type: float, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
-  - { name: density,  type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: E,        type: float, domain: positive, required: true,  desc: "Módulo de Young intacto" }
+  - { name: kappa_0,  type: float, domain: positive, required: true,  desc: "Umbral de deformación equivalente |ε|" }
+  - { name: alpha,    type: float, domain: positive, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
+  - { name: density,  type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: float, state_vars=None) -> (σ: float, E_tan: float, state_vars')"

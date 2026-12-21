@@ -134,11 +134,11 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "COMB_SISM_MODAL (SRSS, CQC)"
 
 parameters:
-  - { name: n_modes, type: int, required: true, desc: "Número de modos a calcular y combinar" }
+  - { name: n_modes, type: int, domain: positive, required: true, desc: "Número de modos a calcular y combinar" }
   - { name: direction, type: "ndarray | dict", required: true, desc: "Vector r o {'dof_name': 'ux'}" }
   - { name: spectrum, type: "callable | dict", required: true, desc: "S_d(ω) o {'type': 'tabulated'|'constant_acceleration', ...}" }
   - { name: combination, type: str, required: false, desc: "'SRSS' (default) o 'CQC'" }
-  - { name: damping, type: float, required: false, desc: "ξ modal (default 0.05); sólo usado por CQC" }
+  - { name: damping, type: float, domain: nonnegative, required: false, desc: "ξ modal (default 0.05); sólo usado por CQC" }
   - { name: sigma, type: float, required: false, desc: "Shift para ARPACK (default 0)" }
   - { name: lumping, type: str, required: false, desc: "'consistent' (default) o 'lumped'" }
 

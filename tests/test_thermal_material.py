@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from solidum.materials.thermal_conduction import ThermalConduction
+from solidum.core.errors import InvalidParameterError
 
 # Propiedades del acero al carbono — todas distintas de 1.
 K_ACERO = 45.0
@@ -181,11 +182,11 @@ class TestRechazoDeInputsInvalidos:
             ThermalConduction(k=K_ACERO, dim=4)
 
     def test_c_no_positivo(self):
-        with pytest.raises(ValueError, match="c=.*estrictamente positivo"):
+        with pytest.raises(InvalidParameterError, match=r"^ThermalConduction: c debe ser positivo"):
             ThermalConduction(k=K_ACERO, c=0.0, dim=2)
 
     def test_density_no_positiva(self):
-        with pytest.raises(ValueError, match="density=.*estrictamente positiva"):
+        with pytest.raises(InvalidParameterError, match=r"^ThermalConduction: density debe ser positivo"):
             ThermalConduction(k=K_ACERO, density=-1.0, dim=2)
 
     def test_gradiente_de_dimension_incompatible(self):

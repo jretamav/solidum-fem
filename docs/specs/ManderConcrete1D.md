@@ -192,7 +192,7 @@ parameters:
   - { name: eps_tu,  type: float, required: false, default: null, desc: "Deformación de tracción en que el esfuerzo llega a cero (≥ ft/E). Si ft > 0 se da eps_tu o G_f, no ambos" }
   - { name: G_f,     type: float, required: false, default: null, desc: "Energía de fractura en tracción (N/m); regulariza la rama descendente con la longitud característica del punto de integración" }
   - { name: G_fc,    type: float, required: false, default: null, desc: "Energía de fractura en compresión (N/m); regulariza la rama posterior al pico" }
-  - { name: density, type: float, required: false, default: null, desc: "Densidad (kg/m³), ADR 0008" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (kg/m³), ADR 0008" }
   - { name: confinement, type: dict, required: false, default: null, desc: "Argumentos de mander_confined_concrete (§6); calcula fc, eps_c, eps_cu y E del núcleo. Excluye fc, eps_c y eps_cu" }
 
 state_variables:

@@ -155,7 +155,7 @@ interface:
   hook: "con cada campo convergido: desde revise_step de los elementos de la región al final de cada paso, antes de confirmarlo (gancho P9 del ADR 0041; si activa, el paso se repite), y desde prepare_step al inicio del paso (gancho P5 del ADR 0020)"
 
 parameters:
-  - { name: max_cracks, type: int, required: false, default: null, desc: "Número máximo de grietas que pueden nacer (≥ 1); sin límite si se omite. Con 1, una sola grieta que sólo se propaga por sus puntas." }
+  - { name: max_cracks, type: int, domain: positive, required: false, default: null, desc: "Número máximo de grietas que pueden nacer (≥ 1); sin límite si se omite. Con 1, una sola grieta que sólo se propaga por sus puntas." }
 
 validity:
   - una discontinuidad por elemento

@@ -40,6 +40,7 @@ from solidum.math.solvers.response_spectrum import (
     spectrum_tabulated,
 )
 from solidum.results import ResponseSpectrumResult
+from solidum.core.errors import InvalidParameterError
 
 
 # ---------------------------------------------------------------------------
@@ -601,7 +602,8 @@ class TestResponseSpectrumContract(unittest.TestCase):
 
     def test_negative_damping_rejected(self):
         dom = _build_2dof_chain()
-        with self.assertRaisesRegex(ValueError, "damping=-0.05"):
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    r"^ResponseSpectrumSolver: damping no puede ser negativo \(se recibió -0\.05\)"):
             ResponseSpectrumSolver(
                 Assembler(dom), n_modes=1,
                 direction=np.zeros(dom.total_dofs),

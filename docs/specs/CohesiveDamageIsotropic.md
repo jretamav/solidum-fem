@@ -211,9 +211,9 @@ admission:                      # criterio de admisión al programa principal (R
   general_codes:
     - abaqus: "elementos cohesivos, ley tracción-separación con daño (ablandamiento lineal o exponencial)"
 parameters:
-  - { name: sigma_t0,           type: float, required: true,  desc: "Resistencia a tracción [Pa]; iniciación del daño" }
-  - { name: G_f,                type: float, required: true,  desc: "Energía de fractura [N/m]; área bajo la curva t–[[u_n]]" }
-  - { name: K_e,                type: float, required: true,  desc: "Rigidez elástica del salto en dirección normal [Pa/m] (penalty); ver §12" }
+  - { name: sigma_t0,           type: float, domain: positive, required: true,  desc: "Resistencia a tracción [Pa]; iniciación del daño" }
+  - { name: G_f,                type: float, domain: positive, required: true,  desc: "Energía de fractura [N/m]; área bajo la curva t–[[u_n]]" }
+  - { name: K_e,                type: float, domain: positive, required: true,  desc: "Rigidez elástica del salto en dirección normal [Pa/m] (penalty); ver §12" }
   - { name: softening,          type: str,   required: true,  desc: "Forma de la curva de softening: 'linear' | 'exponential'" }
 
 signature:

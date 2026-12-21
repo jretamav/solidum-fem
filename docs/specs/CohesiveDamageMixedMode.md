@@ -162,10 +162,10 @@ admission:                      # criterio de admisión al programa principal (R
     - code_aster: "CZM_TAC_MIX: ablandamiento acoplado en los tres modos con κ = máx ‖δ‖ y contacto unilateral"
 
 parameters:
-  - { name: sigma_t0,  type: float, required: true,  desc: "Resistencia a tracción σ_t0 [Pa]" }
-  - { name: G_f,       type: float, required: true,  desc: "Energía de fractura G_F [N/m], la misma en modo I, en modo II y en modo mixto" }
-  - { name: K_e,       type: float, required: true,  desc: "Rigidez de penalización normal K_e [Pa/m]; la tangencial es β²·K_e" }
-  - { name: beta,      type: float, required: true,  desc: "Peso del deslizamiento en la apertura efectiva (≥ 0); resistencia a cortante τ_c = β·σ_t0. Sin valor por omisión: las calibraciones publicadas de concreto dan τ_c/σ_t0 entre 1.0 y 2.6. β = 0 recupera CohesiveDamageIsotropic" }
+  - { name: sigma_t0,  type: float, domain: positive, required: true,  desc: "Resistencia a tracción σ_t0 [Pa]" }
+  - { name: G_f,       type: float, domain: positive, required: true,  desc: "Energía de fractura G_F [N/m], la misma en modo I, en modo II y en modo mixto" }
+  - { name: K_e,       type: float, domain: positive, required: true,  desc: "Rigidez de penalización normal K_e [Pa/m]; la tangencial es β²·K_e" }
+  - { name: beta,      type: float, domain: nonnegative, required: true,  desc: "Peso del deslizamiento en la apertura efectiva (≥ 0); resistencia a cortante τ_c = β·σ_t0. Sin valor por omisión: las calibraciones publicadas de concreto dan τ_c/σ_t0 entre 1.0 y 2.6. β = 0 recupera CohesiveDamageIsotropic" }
   - { name: softening, type: str,   required: true,  desc: "'linear' | 'exponential' | 'bilinear'" }
   - { name: knee_stress_ratio,   type: float, required: false, desc: "Sólo 'bilinear': r = esfuerzo en el quiebre / σ_t0. Por omisión 0.2 (Model Code 2010)" }
   - { name: final_opening_factor, type: float, required: false, desc: "Sólo 'bilinear': c = w_c'·σ_t0/H. Por omisión 5.0 (Model Code 2010)" }

@@ -68,31 +68,32 @@ from solidum.core.material import Material
 from solidum.core.parameters import NonNegative, Positive, validated_init
 from solidum.core.section import Section
 from solidum.registry import MaterialRegistry, SectionRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 # ---------------------------------------------------------------------------
 # Validación de datos de entrada (mensajes que nombran la primitiva)
 # ---------------------------------------------------------------------------
 
-def _check_material(material, where: str, name: str = "material") -> None:
+def _check_material(material, name: str = "material") -> None:
     """Material de fibra: un objeto con ``compute_state`` y ``STRAIN_DIM = 1``.
     ``name`` es el parámetro que lo recibe (``material`` o ``displaces``)."""
     if material is None or not callable(getattr(material, "compute_state", None)):
-        raise ValueError(
-            f"{where}: '{name}' debe ser un material con compute_state; se "
+        raise InvalidParameterError(
+            f"'{name}' debe ser un material con compute_state; se "
             f"recibió {type(material).__name__}."
         )
     dim = getattr(material, "STRAIN_DIM", None)
     if dim != 1:
-        raise ValueError(
-            f"{where}: el material {type(material).__name__} ('{name}') declara "
+        raise InvalidParameterError(
+            f"el material {type(material).__name__} ('{name}') declara "
             f"STRAIN_DIM={dim}; una fibra es uniaxial (sólo σ_xx) y requiere un "
             f"material 1D (STRAIN_DIM = 1), p. ej. Elastic1D, Elastoplastic1D o "
             f"IsotropicDamage1D."
         )
 
 
-def _check_displaces(displaces, material, where: str):
+def _check_displaces(displaces, material):
     """Material desplazado por una barra o fibra (opcional, spec §3).
 
     ``None``: la barra no descuenta nada (el área cuenta dos veces, como en
@@ -101,10 +102,10 @@ def _check_displaces(displaces, material, where: str):
     (``σ(ε)·A − σ(ε)·A = 0``)."""
     if displaces is None:
         return None
-    _check_material(displaces, where, name="displaces")
+    _check_material(displaces, name="displaces")
     if displaces is material:
-        raise ValueError(
-            f"{where}: 'displaces' es el mismo material de la barra "
+        raise InvalidParameterError(
+            f"'displaces' es el mismo material de la barra "
             f"({type(material).__name__}); la fibra de compensación anularía su "
             f"área (σ·A − σ·A = 0). Declare en 'displaces' el material del parche "
             f"que contiene la barra (p. ej. el concreto)."
@@ -112,58 +113,58 @@ def _check_displaces(displaces, material, where: str):
     return displaces
 
 
-def _as_count(value, name: str, where: str) -> int:
+def _as_count(value, name: str) -> int:
     """Número de divisiones: entero ≥ 1."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
-        raise ValueError(f"{where}: {name}={value!r} debe ser un entero ≥ 1.")
+        raise InvalidParameterError(f"{name}={value!r} debe ser un entero ≥ 1.")
     if value < 1:
-        raise ValueError(f"{where}: {name}={value} debe ser ≥ 1.")
+        raise InvalidParameterError(f"{name}={value} debe ser ≥ 1.")
     return int(value)
 
 
-def _as_number(value, name: str, where: str) -> float:
+def _as_number(value, name: str) -> float:
     if isinstance(value, (bool, np.bool_)):
-        raise ValueError(f"{where}: {name}={value!r} debe ser un número.")
+        raise InvalidParameterError(f"{name}={value!r} debe ser un número.")
     try:
         v = float(value)
     except (TypeError, ValueError):
-        raise ValueError(f"{where}: {name}={value!r} debe ser un número.") from None
+        raise InvalidParameterError(f"{name}={value!r} debe ser un número.") from None
     if not math.isfinite(v):
-        raise ValueError(f"{where}: {name}={value!r} debe ser finito.")
+        raise InvalidParameterError(f"{name}={value!r} debe ser finito.")
     return v
 
 
-def _as_positive(value, name: str, where: str) -> float:
-    v = _as_number(value, name, where)
+def _as_positive(value, name: str) -> float:
+    v = _as_number(value, name)
     if v <= 0.0:
-        raise ValueError(f"{where}: {name}={value!r} debe ser > 0.")
+        raise InvalidParameterError(f"{name}={value!r} debe ser > 0.")
     return v
 
 
-def _as_point(value, name: str, where: str) -> Tuple[float, float]:
+def _as_point(value, name: str) -> Tuple[float, float]:
     """Par ``(y, z)`` de números finitos."""
     try:
         seq = list(value)
     except TypeError:
-        raise ValueError(f"{where}: {name}={value!r} debe ser un par (y, z).") from None
+        raise InvalidParameterError(f"{name}={value!r} debe ser un par (y, z).") from None
     if len(seq) != 2:
-        raise ValueError(f"{where}: {name}={value!r} debe ser un par (y, z).")
-    return (_as_number(seq[0], f"{name}[0]", where),
-            _as_number(seq[1], f"{name}[1]", where))
+        raise InvalidParameterError(f"{name}={value!r} debe ser un par (y, z).")
+    return (_as_number(seq[0], f"{name}[0]"),
+            _as_number(seq[1], f"{name}[1]"))
 
 
-def _as_interval(value, name: str, where: str) -> Tuple[float, float]:
+def _as_interval(value, name: str) -> Tuple[float, float]:
     """Par ``(mín, máx)`` con ``mín < máx``."""
     try:
         seq = list(value)
     except TypeError:
-        raise ValueError(f"{where}: {name}={value!r} debe ser un par (mín, máx).") from None
+        raise InvalidParameterError(f"{name}={value!r} debe ser un par (mín, máx).") from None
     if len(seq) != 2:
-        raise ValueError(f"{where}: {name}={value!r} debe ser un par (mín, máx).")
-    lo = _as_number(seq[0], f"{name}[0]", where)
-    hi = _as_number(seq[1], f"{name}[1]", where)
+        raise InvalidParameterError(f"{name}={value!r} debe ser un par (mín, máx).")
+    lo = _as_number(seq[0], f"{name}[0]")
+    hi = _as_number(seq[1], f"{name}[1]")
     if not hi > lo:
-        raise ValueError(f"{where}: {name}=({lo}, {hi}) requiere {name}[1] > {name}[0].")
+        raise InvalidParameterError(f"{name}=({lo}, {hi}) requiere {name}[1] > {name}[0].")
     return lo, hi
 
 
@@ -184,13 +185,12 @@ class RectangularPatch:
 
     def __init__(self, material: Material, y: Sequence[float], z: Sequence[float],
                  ny: int, nz: int):
-        where = "RectangularPatch"
-        _check_material(material, where)
+        _check_material(material)
         self.material = material
-        self.y = _as_interval(y, "y", where)
-        self.z = _as_interval(z, "z", where)
-        self.ny = _as_count(ny, "ny", where)
-        self.nz = _as_count(nz, "nz", where)
+        self.y = _as_interval(y, "y")
+        self.z = _as_interval(z, "z")
+        self.ny = _as_count(ny, "ny")
+        self.nz = _as_count(nz, "nz")
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(y, z, A)`` de las fibras del parche."""
@@ -221,23 +221,22 @@ class CircularPatch:
                  r_inner: Annotated[float, NonNegative] = 0.0,
                  center: Sequence[float] = (0.0, 0.0),
                  n_rad: int | None = None, n_circ: int | None = None):
-        where = "CircularPatch"
-        _check_material(material, where)
+        _check_material(material)
         self.material = material
         # r_outer > 0 y r_inner ≥ 0 (0: sección maciza) los comprueba la firma.
         self.r_outer = float(r_outer)
         self.r_inner = float(r_inner)
         if not self.r_outer > self.r_inner:
-            raise ValueError(
-                f"{where}: se requiere r_outer > r_inner (r_outer="
+            raise InvalidParameterError(
+                f"se requiere r_outer > r_inner (r_outer="
                 f"{self.r_outer}, r_inner={self.r_inner})."
             )
-        self.center = _as_point(center, "center", where)
+        self.center = _as_point(center, "center")
         if n_rad is None or n_circ is None:
             faltan = [k for k, v in (("n_rad", n_rad), ("n_circ", n_circ)) if v is None]
-            raise ValueError(f"{where}: faltan las divisiones {faltan} (enteros ≥ 1).")
-        self.n_rad = _as_count(n_rad, "n_rad", where)
-        self.n_circ = _as_count(n_circ, "n_circ", where)
+            raise InvalidParameterError(f"faltan las divisiones {faltan} (enteros ≥ 1).")
+        self.n_rad = _as_count(n_rad, "n_rad")
+        self.n_circ = _as_count(n_circ, "n_circ")
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(y, z, A)`` de las fibras del parche."""
@@ -272,14 +271,13 @@ class BarLayer:
 
     def __init__(self, material: Material, start: Sequence[float], end: Sequence[float],
                  n: int, area: Annotated[float, Positive], displaces: Material | None = None):
-        where = "BarLayer"
-        _check_material(material, where)
+        _check_material(material)
         self.material = material
-        self.start = _as_point(start, "start", where)
-        self.end = _as_point(end, "end", where)
-        self.n = _as_count(n, "n", where)
+        self.start = _as_point(start, "start")
+        self.end = _as_point(end, "end")
+        self.n = _as_count(n, "n")
         self.area = float(area)  # positiva: la comprueba la firma
-        self.displaces = _check_displaces(displaces, material, where)
+        self.displaces = _check_displaces(displaces, material)
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(y, z, A)`` de las barras."""
@@ -297,13 +295,12 @@ class Fiber:
 
     def __init__(self, y: float, z: float, area: Annotated[float, Positive], material: Material,
                  displaces: Material | None = None):
-        where = "Fiber"
-        _check_material(material, where)
+        _check_material(material)
         self.material = material
-        self.y = _as_number(y, "y", where)
-        self.z = _as_number(z, "z", where)
+        self.y = _as_number(y, "y")
+        self.z = _as_number(z, "z")
         self.area = float(area)  # positiva: la comprueba la firma
-        self.displaces = _check_displaces(displaces, material, where)
+        self.displaces = _check_displaces(displaces, material)
 
     def discretize(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(y, z, A)`` de la fibra."""
@@ -384,14 +381,14 @@ class FiberSection(Section):
             if group is None:
                 continue
             if not isinstance(group, (list, tuple)):
-                raise ValueError(
-                    f"FiberSection: '{label}' debe ser una lista; se recibió "
+                raise InvalidParameterError(
+                    f"'{label}' debe ser una lista; se recibió "
                     f"{type(group).__name__}."
                 )
             for i, prim in enumerate(group):
                 if not callable(getattr(prim, "discretize", None)):
-                    raise ValueError(
-                        f"FiberSection: {label}[{i}] no es una primitiva de "
+                    raise InvalidParameterError(
+                        f"{label}[{i}] no es una primitiva de "
                         f"fibras (RectangularPatch, CircularPatch, BarLayer o "
                         f"Fiber); se recibió {type(prim).__name__}."
                     )
@@ -406,8 +403,8 @@ class FiberSection(Section):
             fiber_materials.extend([prim.material] * len(y))
             displaced.extend([getattr(prim, "displaces", None)] * len(y))
         if not fiber_materials:
-            raise ValueError(
-                "FiberSection: la sección no tiene fibras; declare al menos un "
+            raise InvalidParameterError(
+                "la sección no tiene fibras; declare al menos un "
                 "parche ('patches') o una fibra ('fibers')."
             )
 
@@ -417,7 +414,7 @@ class FiberSection(Section):
         # Sólo las fibras declaradas: las áreas negativas existen únicamente
         # en las fibras de compensación que se generan a continuación.
         if not np.all(area > 0.0):
-            raise ValueError("FiberSection: todas las fibras deben tener área > 0.")
+            raise InvalidParameterError("todas las fibras deben tener área > 0.")
         declared_materials = _distinct(fiber_materials)
 
         # Fibras unilaterales (decisión del usuario, 2026-09-30): se admiten
@@ -430,8 +427,8 @@ class FiberSection(Section):
         # rigidez, no la aporta.
         if all(getattr(m, "IS_UNILATERAL", False) for m in declared_materials):
             nombres = sorted({type(m).__name__ for m in declared_materials})
-            raise ValueError(
-                f"FiberSection: todas las fibras son de material unilateral "
+            raise InvalidParameterError(
+                f"todas las fibras son de material unilateral "
                 f"({', '.join(nombres)}): la sección no tendría rigidez cuando la "
                 f"deformación cambie de signo y la matriz global quedaría "
                 f"singular. Combínelas con fibras de un material bilateral "
@@ -447,8 +444,8 @@ class FiberSection(Section):
         ausentes = sorted({type(displaced[i]).__name__ for i in comp
                            if id(displaced[i]) not in declared_ids})
         if ausentes:
-            raise ValueError(
-                f"FiberSection: el material desplazado ('displaces') "
+            raise InvalidParameterError(
+                f"el material desplazado ('displaces') "
                 f"{', '.join(ausentes)} no es el de ninguna fibra declarada de la "
                 f"sección: no hay área suya que descontar, y la fibra de "
                 f"compensación restaría un área inexistente. 'displaces' debe ser "
@@ -464,8 +461,8 @@ class FiberSection(Section):
             a_decl = float(sum(area[j] for j, fm in enumerate(fiber_materials) if fm is m))
             a_desp = float(sum(area[i] for i in comp if displaced[i] is m))
             if a_desp > a_decl:
-                raise ValueError(
-                    f"FiberSection: las barras y fibras desplazan {a_desp:.6g} de área "
+                raise InvalidParameterError(
+                    f"las barras y fibras desplazan {a_desp:.6g} de área "
                     f"de {type(m).__name__}, más que los {a_decl:.6g} declarados de ese "
                     f"material: la sección quedaría con área neta negativa. Revise "
                     f"'displaces' o las áreas de las barras."
@@ -505,7 +502,7 @@ class FiberSection(Section):
         self._W3 = np.ascontiguousarray(np.column_stack([ones, self.z, -self.y]))
 
         if GJ is not None:
-            GJ = _as_positive(GJ, "GJ", "FiberSection")
+            GJ = _as_positive(GJ, "GJ")
         self.GJ = GJ
 
     # ------------------------------------------------------------------
@@ -536,23 +533,23 @@ class FiberSection(Section):
         fibers_data = data.pop("fibers", None) or []
         GJ = data.pop("GJ", None)
         if data:
-            raise ValueError(
-                f"FiberSection: parámetros no aceptados {sorted(data)}. "
+            raise InvalidParameterError(
+                f"parámetros no aceptados {sorted(data)}. "
                 f"Admitidos: ['GJ', 'fibers', 'patches']."
             )
         if not isinstance(patches_data, list) or not isinstance(fibers_data, list):
-            raise ValueError("FiberSection: 'patches' y 'fibers' deben ser listas.")
+            raise InvalidParameterError("'patches' y 'fibers' deben ser listas.")
 
         patches = []
         for i, entry in enumerate(patches_data):
             ctx = f"patches[{i}]"
             if not isinstance(entry, dict):
-                raise ValueError(f"{ctx}: cada parche debe ser un diccionario.")
+                raise InvalidParameterError(f"{ctx}: cada parche debe ser un diccionario.")
             entry = dict(entry)
             shape = entry.pop("shape", None)
             patch_cls = _PATCH_SHAPES.get(shape)
             if patch_cls is None:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{ctx}: shape={shape!r} desconocida. Admitidas: "
                     f"{sorted(_PATCH_SHAPES)}."
                 )
@@ -562,7 +559,7 @@ class FiberSection(Section):
         for i, entry in enumerate(fibers_data):
             ctx = f"fibers[{i}]"
             if not isinstance(entry, dict):
-                raise ValueError(f"{ctx}: cada fibra debe ser un diccionario.")
+                raise InvalidParameterError(f"{ctx}: cada fibra debe ser un diccionario.")
             fibers.append(cls._build_primitive(Fiber, dict(entry), resolve, ctx))
 
         return cls(patches=patches, fibers=fibers, GJ=GJ)
@@ -570,12 +567,12 @@ class FiberSection(Section):
     @staticmethod
     def _build_primitive(prim_cls, entry: dict, resolve, ctx: str):
         if "material" not in entry:
-            raise ValueError(f"{ctx}: falta el campo obligatorio 'material'.")
+            raise InvalidParameterError(f"{ctx}: falta el campo obligatorio 'material'.")
         material = resolve(MaterialRegistry, entry.pop("material"), f"{ctx}.material")
         accepted = _accepted_kwargs(prim_cls)
         unknown = sorted(set(entry) - accepted)
         if unknown:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{ctx}: parámetros {unknown} no aceptados por "
                 f"{prim_cls.__name__}. Admitidos: {sorted(accepted | {'material'})}."
             )
@@ -585,8 +582,15 @@ class FiberSection(Section):
                                          f"{ctx}.displaces")
         try:
             return prim_cls(material=material, **entry)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{ctx}: {exc}") from exc
+        except InvalidParameterError as exc:
+            # El primitivo ya se nombra (``validated_init``); se le antepone
+            # su lugar en el YAML sin perder la lista de problemas.
+            exc.locate(ctx, entry)
+            raise
+        except (TypeError, ValueError) as exc:  # el paso 3 del ADR 0049 retira esta captura (punto 5)
+            # Sin la marca: un error sin marca de un primitivo es un fallo de
+            # Solidum, no un dato inválido (revisión del diff del paso 2b, Q3).
+            raise ValueError(f"{ctx}: {exc}") from exc  # clase C: re-envuelve un error sin marca; lo retira el paso 3
 
     # ------------------------------------------------------------------
     # Contrato de Section

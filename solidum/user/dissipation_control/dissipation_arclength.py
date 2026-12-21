@@ -37,6 +37,8 @@ mismas piezas que usa el predictor del padre.
 """
 from __future__ import annotations
 
+from typing import Annotated
+
 import numpy as np
 
 from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
@@ -50,6 +52,7 @@ from solidum.math.solvers.model_checks import (
     ensure_statically_restrained,
 )
 from solidum.registry import SolverRegistry
+from solidum.core.parameters import Positive
 
 # Mismo logger que los solvers del programa principal ("solvers"): los filtros
 # y la captura de registros no distinguen la procedencia del solver.
@@ -214,7 +217,7 @@ class DissipationArcLengthSolver(ArcLengthSolver):
                  dl_shrink_iter_threshold: int = 8,
                  linear_algebra: str = "auto",
                  *,
-                 initial_tau: float,
+                 initial_tau: Annotated[float, Positive],
                  initial_dlambda: float | None = None,
                  tau_grow_factor: float = 1.5, tau_max_factor: float = 5.0,
                  tau_shrink_factor: float = 0.6,
@@ -233,10 +236,6 @@ class DissipationArcLengthSolver(ArcLengthSolver):
             initial_dlambda=initial_dlambda,
             small_strain_limit=small_strain_limit,
         )
-        if initial_tau <= 0.0:
-            raise ValueError(
-                f"DissipationArcLengthSolver: initial_tau={initial_tau} debe ser > 0."
-            )
         self.initial_tau = float(initial_tau)
         self.tau_grow_factor = tau_grow_factor
         self.tau_max_factor = tau_max_factor

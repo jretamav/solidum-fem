@@ -339,3 +339,138 @@ def test_la_via_rapida_decide_igual_que_la_lenta():
                     distintos.append((sorted(k.__name__ for k in spec.kinds), spec.domains,
                                       spec.allow_none, por_omision_none, repr(v), a, b))
     assert not distintos, distintos[:5]
+
+
+# ---------------------------------------------------------------------------
+# Paso 2b: nota del marcador, componente en el mensaje, nombre desconocido
+# ---------------------------------------------------------------------------
+
+class TestNotaDelMarcador:
+    """``with_note`` es el mismo dominio con una explicación del rechazo
+    (revisión del plan del paso 2b, R5)."""
+
+    def test_el_mensaje_lleva_la_nota_y_el_dominio_es_el_mismo(self):
+        from solidum.core.parameters import NonNegative, check_value, scalar_spec
+        nota = NonNegative.with_note("El cero desactiva la opción.")
+        assert nota.name == NonNegative.name and nota is not NonNegative
+        assert nota.accepts(0.0) and not nota.accepts(-1.0)
+        texto = check_value(scalar_spec(Annotated[float, nota]), -2.0, False)
+        assert texto == "no puede ser negativo (se recibió -2.0). El cero desactiva la opción"
+        assert "with_note" in repr(nota)
+
+    def test_un_material_con_nota_la_muestra_al_rechazar(self):
+        from solidum.materials.von_mises_2d import VonMises2D
+        with pytest.raises(InvalidParameterError,
+                           match=r"^VonMises2D: H no puede ser negativo \(se recibió -1\.0\)\. "
+                                 r"El ablandamiento \(H < 0\) requiere una regularización"):
+            VonMises2D(E=1.0, nu=0.3, sigma_y=1.0, H=-1.0)
+
+
+class TestComponenteEnElMensaje:
+    """El envoltorio del registro pone el componente a todo
+    ``InvalidParameterError`` del constructor; uno construido dentro de otro
+    queda encadenado; la cadena de ``super()`` no repite la etiqueta
+    (revisión del plan del paso 2b, R2)."""
+
+    def test_el_error_del_constructor_lleva_el_componente(self):
+        from solidum.materials.elastic_2d import Elastic2D
+        with pytest.raises(InvalidParameterError, match=r"^Elastic2D: nu=0\.6 fuera del rango"):
+            Elastic2D(E=1.0, nu=0.6)
+
+    def test_un_componente_construido_dentro_de_otro_queda_encadenado(self):
+        from solidum.materials.damage_2d import IsotropicDamage2D
+        with pytest.raises(InvalidParameterError) as exc:
+            IsotropicDamage2D(E=1.0, nu=0.6, kappa_0=1e-4, alpha=100.0)
+        assert str(exc.value).startswith("IsotropicDamage2D: Elastic2D: nu=0.6 fuera del rango")
+        assert exc.value.problems == [str(exc.value)]
+
+    def test_la_cadena_de_super_no_repite_la_etiqueta(self):
+        from solidum.core.node import Node
+        from solidum.elements.truss import Truss2DCorot
+        from solidum.materials.elastic import Elastic1D
+        nodos = [Node(1, [0.0, 0.0]), Node(2, [0.0, 0.0])]   # longitud nula
+        with pytest.raises(InvalidParameterError) as exc:
+            Truss2DCorot(7, nodos, Elastic1D(E=1.0), A=1.0)
+        assert str(exc.value).count("Truss2DCorot") == 1
+        assert str(exc.value).startswith("Truss2DCorot(id=7): ")
+
+    def test_el_metodo_de_otro_objeto_lo_nombra_y_el_elemento_se_antepone(self):
+        from solidum.core.node import Node
+        from solidum.elements.truss import Truss2D
+        from solidum.materials.concrete_1d import ManderConcrete1D
+        mat = ManderConcrete1D(fc=30e6, eps_c=0.002, E=30e9, eps_cu=0.0035, ft=3e6, G_f=100.0)
+        with pytest.raises(InvalidParameterError,
+                           match=r"^Truss2D\(id=3\): ManderConcrete1D: la longitud característica"):
+            Truss2D(3, [Node(1, [0.0, 0.0]), Node(2, [1.0, 0.0])], mat, A=0.01)
+
+    def test_from_yaml_lleva_el_componente(self):
+        from solidum.materials.interface.bond_slip import BondSlipModelCode
+        with pytest.raises(InvalidParameterError, match=r"^BondSlipModelCode: model_code_2010 necesita fcm"):
+            BondSlipModelCode.from_yaml({"model_code_2010": {}}, resolve=None)
+
+    def test_locate_es_idempotente_con_el_mismo_objeto(self):
+        e = InvalidParameterError("a mal.")
+        dueno = object()
+        e.locate("X", dueno)
+        e.locate("X", dueno)
+        assert str(e) == "X: a mal."
+        e.locate("Y", object())
+        assert str(e) == "Y: X: a mal." and e.problems == ["Y: X: a mal."]
+
+
+class TestNombreDesconocido:
+    """Un nombre que no está registrado es un dato inválido (marca de
+    entrada) y conserva ``KeyError``, lo que prometía ``Registry.get``
+    (revisión del plan del paso 2b, R7)."""
+
+    def test_las_tres_consultas_lanzan_la_misma_clase(self):
+        from solidum.core.errors import UnknownComponentError
+        from solidum.registry import ElementRegistry, QuadratureRegistry
+        for llamada in (lambda: ElementRegistry.get("NoExiste"),
+                        lambda: ElementRegistry.create("NoExiste"),
+                        lambda: QuadratureRegistry.get("9x9")):
+            with pytest.raises(UnknownComponentError) as exc:
+                llamada()
+            e = exc.value
+            assert isinstance(e, KeyError) and isinstance(e, ValueError)
+            assert isinstance(e, ModelInputError) and isinstance(e, InvalidParameterError)
+            assert not str(e).startswith(("'", '"')), "el texto sin las comillas de KeyError"
+            assert pickle.loads(pickle.dumps(e)).problems == e.problems
+
+
+class TestContextoDeLosBloques:
+    """Lo que rechaza una receta que el YAML da en un bloque propio lleva el
+    nombre del bloque (revisión del diff del paso 2b, Q9)."""
+
+    def test_model_code_2010(self):
+        from solidum.materials.interface.bond_slip import BondSlipModelCode
+        with pytest.raises(InvalidParameterError,
+                           match=r"^BondSlipModelCode: model_code_2010: fcm debe ser > 0"):
+            BondSlipModelCode.from_yaml({"model_code_2010": {"fcm": -1.0}}, resolve=None)
+
+    def test_el_error_del_propio_constructor_no_repite_el_bloque(self):
+        from solidum.materials.interface.bond_slip import BondSlipModelCode
+        with pytest.raises(InvalidParameterError) as exc:
+            BondSlipModelCode.from_yaml({"model_code_2010": {"fcm": 30e6, "bond": "x"}},
+                                        resolve=None)
+        assert str(exc.value).startswith("BondSlipModelCode: model_code_2010: bond debe ser")
+
+    def test_confinamiento_de_mander(self):
+        from solidum.materials.concrete_1d import ManderConcrete1D
+        with pytest.raises(InvalidParameterError, match=r"^ManderConcrete1D: confinement: rho_s"):
+            ManderConcrete1D(confinement={"fc0": 30e6, "f_yh": 400e6, "eps_su": 0.1,
+                                          "eps_c0": 0.002, "k_e": 0.95, "rho_s": -0.01})
+
+    def test_el_error_no_retiene_el_objeto_a_medio_construir(self):
+        """Q4: el error guarda la identidad del dueño, no el objeto, y se
+        serializa aunque el dueño no se pueda serializar."""
+        import threading
+
+        class _NoSerializable:
+            def __init__(self):
+                self.candado = threading.Lock()
+
+        e = InvalidParameterError("a mal.")
+        e.locate("X", _NoSerializable())
+        copia = pickle.loads(pickle.dumps(e))
+        assert str(copia) == "X: a mal." and copia.problems == ["X: a mal."]

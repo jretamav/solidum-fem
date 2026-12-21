@@ -60,6 +60,7 @@ from solidum.math.batch.postprocess import OutputPlan
 from solidum.math.linalg.ldlt import LDLTSolver, nearest_zero_scaled_eigenvalue
 from solidum.math.solvers._shared import asymmetric_component
 from solidum.results import StabilityHistory
+from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("solvers")
 
@@ -81,17 +82,17 @@ STABILITY_PROTOCOL = ("reduced_tangent", "load_factor_of", "displacements_of")
 PATH_PROTOCOL = ("path_direction",)
 
 
-def validate_small_strain_limit(value, solver: str) -> float:
-    """``small_strain_limit`` como número positivo y finito; ``ValueError``
-    con el nombre del solver si no lo es (falla al construir el solver, al
-    leer el YAML)."""
+def validate_small_strain_limit(value) -> float:
+    """``small_strain_limit`` como número positivo y finito;
+    ``InvalidParameterError`` si no lo es (falla al construir el solver; el
+    nombre del solver lo antepone el registro, ADR 0049)."""
     try:
         limit = float(value)
     except (TypeError, ValueError):
-        raise ValueError(f"{solver}: small_strain_limit={value!r} debe ser un número "
+        raise InvalidParameterError(f"small_strain_limit={value!r} debe ser un número "
                          f"(una deformación; por omisión {SMALL_STRAIN_LIMIT_DEFAULT:g}).") from None
     if not (math.isfinite(limit) and limit > 0.0):
-        raise ValueError(f"{solver}: small_strain_limit={value!r} debe ser un número positivo "
+        raise InvalidParameterError(f"small_strain_limit={value!r} debe ser un número positivo "
                          f"y finito (una deformación; por omisión {SMALL_STRAIN_LIMIT_DEFAULT:g}).")
     return limit
 

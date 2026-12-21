@@ -19,7 +19,7 @@ Ver ``docs/specs/ThetaMethodSolver.md``.
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Annotated, Callable
 
 import numpy as np
 
@@ -36,6 +36,16 @@ from solidum.math.solvers._shared import (
 from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError, Termination
 from solidum.registry import SolverRegistry
 from solidum.results import ThermalTransientResult
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import Positive
+
+#: Paso temporal y frecuencia de salida, con la explicación del rechazo
+#: (ADR 0049, punto 4).
+_DT = Positive.with_note(
+    "Es el paso temporal en segundos; contrástalo con el Δt característico h²/α "
+    "que el solver reporta al arrancar")
+_OUTPUT_EVERY = Positive.with_note(
+    "Es cada cuántos pasos se almacena el campo; 1 almacena todos")
 
 #: Tolerancia relativa para declarar que ``T_initial`` contradice un valor
 #: Dirichlet impuesto en el mismo DOF. Escalada con la magnitud del campo
@@ -188,39 +198,25 @@ class ThetaMethodSolver(TransientTerminationMixin):
     def __init__(
         self,
         assembler,
-        dt: float,
-        n_steps: int,
+        dt: Annotated[float, _DT],
+        n_steps: Annotated[int, Positive],
         T_initial: float | np.ndarray | None = None,
         *,
         theta: float = 1.0,
         lumping: str = "lumped",
         F_func: Callable[[float], np.ndarray] | None = None,
         dirichlet_func: Callable[[float], np.ndarray] | None = None,
-        output_every: int = 1,
+        output_every: Annotated[int, _OUTPUT_EVERY] = 1,
         linear_algebra: str = "auto",
     ):
-        cls = type(self).__name__
         if not (0.0 <= float(theta) <= 1.0):
-            raise ValueError(
-                f"{cls}: theta={theta} fuera de [0, 1]. Valores usuales: "
+            raise InvalidParameterError(
+                f"theta={theta} fuera de [0, 1]. Valores usuales: "
                 "1.0 Euler implícito (L-estable, default), 0.5 Crank-Nicolson "
                 "(2º orden), 2/3 Galerkin, 0.0 explícito."
             )
-        if float(dt) <= 0.0:
-            raise ValueError(
-                f"{cls}: dt={dt} debe ser positivo. Es el paso temporal en "
-                "segundos; contrástalo con el Δt característico h²/α que el "
-                "solver reporta al arrancar."
-            )
-        if int(n_steps) < 1:
-            raise ValueError(
-                f"{cls}: n_steps={n_steps} debe ser ≥ 1."
-            )
-        if int(output_every) < 1:
-            raise ValueError(
-                f"{cls}: output_every={output_every} debe ser ≥ 1. Es cada "
-                "cuántos pasos se almacena el campo; 1 almacena todos."
-            )
+        # Tipo, finitud y signo de dt, n_steps y output_every: el gancho de
+        # la firma (ADR 0049, punto 4).
 
         self.assembler = assembler
         self.dt = float(dt)

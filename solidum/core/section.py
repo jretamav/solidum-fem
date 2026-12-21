@@ -37,6 +37,11 @@ import numpy as np
 class Section(ABC):
     """Clase base abstracta de las secciones de marco (ADR 0021).
 
+    Constructor (ADR 0049, punto 4): firma anotada, signos con marcadores
+    (``Positive``/``NonNegative``), rangos y cruces con
+    ``InvalidParameterError`` sin el nombre del componente (lo pone el
+    registro). Ver :class:`solidum.core.material.Material`.
+
     Atributos
     ---------
     GJ : float | None

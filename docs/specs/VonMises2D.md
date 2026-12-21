@@ -200,12 +200,12 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "TB,BISO"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson" }
-  - { name: sigma_y,    type: float, required: true,  desc: "Tensión de fluencia inicial" }
-  - { name: H,          type: float, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
+  - { name: sigma_y,    type: float, domain: positive, required: true,  desc: "Tensión de fluencia inicial" }
+  - { name: H,          type: float, domain: nonnegative, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
   - { name: hypothesis, type: str,   required: false, default: "plane_strain", desc: "plane_strain | plane_stress" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(3,), state_vars=None) -> (σ: ndarray(3,), C_alg: ndarray(3,3), state_vars')"

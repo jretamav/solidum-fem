@@ -51,7 +51,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "uniaxialMaterial Elastic con Eneg = 0"
 
 parameters:
-  - { name: E, type: float, required: true, desc: "Módulo de Young (en tensión)" }
+  - { name: E, type: float, domain: positive, required: true, desc: "Módulo de Young (en tensión)" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008); obligatoria sólo con masa o peso propio" }
 
 signature:
   compute_state: "(ε: float, state_vars=None) -> (σ: float, E_tangent: float, state_vars)"

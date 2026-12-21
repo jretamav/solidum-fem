@@ -45,6 +45,7 @@ from solidum.registry import (
     InterfaceMaterialRegistry,
     MaterialRegistry,
 )
+from solidum.core.errors import InvalidParameterError
 
 # Elemento 1D por omisión según la dimensión del sólido.
 _DEFAULT_ELEMENT = {2: "Truss2D", 3: "Truss3D"}
@@ -83,12 +84,12 @@ class Bond:
 
     def __post_init__(self):
         if not isinstance(self.law, InterfaceMaterial) or self.law.GEOMETRY != "line":
-            raise ValueError(
-                f"Bond: law debe ser un material de interfaz de línea (GEOMETRY='line'); "
+            raise InvalidParameterError(
+                f"law debe ser un material de interfaz de línea (GEOMETRY='line'); "
                 f"recibido {type(self.law).__name__}.")
         if self.integration not in INTEGRATIONS:
-            raise ValueError(
-                f"Bond: integration debe ser uno de {INTEGRATIONS} (recibido "
+            raise InvalidParameterError(
+                f"integration debe ser uno de {INTEGRATIONS} (recibido "
                 f"{self.integration!r}).")
 
 
@@ -192,20 +193,17 @@ class EmbeddedReinforcement:
     def __init__(self, points: Sequence[Sequence[float]], area: Annotated[float, Positive],
                  material: Material,
                  element: Optional[str] = None, hosts: Optional[Iterable[int]] = None,
-                 subdivisions: int = 1, element_kwargs: Optional[dict] = None,
+                 subdivisions: Annotated[int, Positive] = 1,
+                 element_kwargs: Optional[dict] = None,
                  bond: Bond | dict | None = None):
         pts = np.asarray(points, dtype=float)
         if pts.ndim != 2 or pts.shape[0] < 2 or pts.shape[1] not in (2, 3):
-            raise ValueError(
-                "EmbeddedReinforcement: 'points' debe ser una lista de al menos dos "
+            raise InvalidParameterError(
+                "'points' debe ser una lista de al menos dos "
                 f"puntos de 2 o 3 coordenadas; se recibió la forma {pts.shape}."
             )
         if np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) == 0.0):
-            raise ValueError("EmbeddedReinforcement: 'points' tiene puntos consecutivos repetidos.")
-        if not (isinstance(subdivisions, int) and subdivisions >= 1):
-            raise ValueError(
-                f"EmbeddedReinforcement: 'subdivisions' debe ser un entero ≥ 1; se recibió "
-                f"{subdivisions!r}.")
+            raise InvalidParameterError("'points' tiene puntos consecutivos repetidos.")
         self.points = pts
         self.ndim = pts.shape[1]
         self.area = float(area)
@@ -218,11 +216,11 @@ class EmbeddedReinforcement:
         if isinstance(bond, dict):
             bond = Bond(**bond)
         if bond is not None and not isinstance(bond, Bond):
-            raise ValueError(f"EmbeddedReinforcement: bond debe ser un Bond o un mapping; "
+            raise InvalidParameterError(f"bond debe ser un Bond o un mapping; "
                              f"recibido {type(bond).__name__}.")
         if bond is not None and not bond.law.accepts("line", self.ndim):
-            raise ValueError(
-                f"EmbeddedReinforcement: la ley de adherencia {type(bond.law).__name__} no "
+            raise InvalidParameterError(
+                f"la ley de adherencia {type(bond.law).__name__} no "
                 f"admite {self.ndim} componentes.")
         self.bond = bond
 
@@ -248,22 +246,22 @@ class EmbeddedReinforcement:
                    "element_kwargs", "bond"}
         unknown = sorted(set(data) - allowed)
         if unknown:
-            raise ValueError(
-                f"EmbeddedReinforcement: parámetros no aceptados {unknown}. "
+            raise InvalidParameterError(
+                f"parámetros no aceptados {unknown}. "
                 f"Admitidos: {sorted(allowed)}.")
         for key in ("points", "area", "material"):
             if key not in data:
-                raise ValueError(f"EmbeddedReinforcement: falta '{key}'.")
+                raise InvalidParameterError(f"falta '{key}'.")
         data["material"] = resolve(MaterialRegistry, data["material"], "material")
         if "bond" in data:
             bond = dict(data["bond"] or {})
             unknown = sorted(set(bond) - {"law", "diameter", "perimeter", "integration"})
             if unknown:
-                raise ValueError(f"EmbeddedReinforcement: bond con parámetros no aceptados "
+                raise InvalidParameterError(f"bond con parámetros no aceptados "
                                  f"{unknown}.")
             for key in ("law", "diameter"):
                 if key not in bond:
-                    raise ValueError(f"EmbeddedReinforcement: bond sin '{key}'.")
+                    raise InvalidParameterError(f"bond sin '{key}'.")
             bond["law"] = resolve(InterfaceMaterialRegistry, bond["law"], "law")
             data["bond"] = bond
         return cls(**data)

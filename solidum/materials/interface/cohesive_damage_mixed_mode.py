@@ -10,11 +10,12 @@ Spec ``docs/specs/CohesiveDamageMixedMode.md``.
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Annotated, Optional
 
 import numpy as np
 
 from solidum.core.interface_material import InterfaceMaterial
+from solidum.core.parameters import NonNegative, Positive
 from solidum.materials.interface._softening import SofteningCurve
 from solidum.registry import InterfaceMaterialRegistry
 
@@ -81,15 +82,12 @@ class CohesiveDamageMixedMode(InterfaceMaterial):
         "damage": (),       # ω
     }
 
-    def __init__(self, sigma_t0: float, G_f: float, K_e: float, beta: float, softening: str,
+    def __init__(self, sigma_t0: Annotated[float, Positive], G_f: Annotated[float, Positive],
+                 K_e: Annotated[float, Positive], beta: Annotated[float, NonNegative],
+                 softening: str,
                  knee_stress_ratio: Optional[float] = None,
                  final_opening_factor: Optional[float] = None):
-        name = type(self).__name__
-        for label, value in (("sigma_t0", sigma_t0), ("G_f", G_f), ("K_e", K_e)):
-            if not (math.isfinite(value) and value > 0.0):
-                raise ValueError(f"{name}: {label} debe ser > 0 y finito (recibido {value}).")
-        if not (math.isfinite(beta) and beta >= 0.0):
-            raise ValueError(f"{name}: beta debe ser ≥ 0 y finito (recibido {beta}).")
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
         self.sigma_t0 = float(sigma_t0)
         self.G_f = float(G_f)
         self.K_e = float(K_e)
@@ -97,7 +95,7 @@ class CohesiveDamageMixedMode(InterfaceMaterial):
         self.softening = softening
         self._curve = SofteningCurve(self.sigma_t0, self.G_f, self.K_e, softening,
                                      knee_stress_ratio=knee_stress_ratio,
-                                     final_opening_factor=final_opening_factor, owner=name)
+                                     final_opening_factor=final_opening_factor)
         self.knee_stress_ratio = self._curve.r
         self.final_opening_factor = self._curve.c if softening == "bilinear" else None
         self.kappa_0 = self._curve.kappa_0

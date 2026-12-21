@@ -29,6 +29,7 @@ import numpy as np
 
 from solidum.core.element_state import ElementState
 from solidum.core.section import Section
+from solidum.core.errors import InvalidParameterError
 
 # Puntos de Gauss-Legendre a lo largo del elemento (spec §5): 3 por defecto;
 # 2 es el mínimo (integra exactamente la rigidez elástica, cuyo integrando es
@@ -91,7 +92,7 @@ class FrameSectionMixin:
     # Construcción
     # ------------------------------------------------------------------
 
-    def _setup_constitution(self, element_id: int, material, section, n_ip,
+    def _setup_constitution(self, material, section, n_ip,
                             geometry: dict, material_only: dict | None = None) -> None:
         """Valida que se declare exactamente uno de los dos caminos.
 
@@ -101,29 +102,28 @@ class FrameSectionMixin:
         Con ``section`` fija ``self.section``, ``self.n_ip``, la cuadratura
         y el atributo de instancia ``N_INTEGRATION_POINTS = n_ip``.
         """
-        where = f"{type(self).__name__}(id={element_id})"
         if section is not None:
             if material is not None:
-                raise ValueError(
-                    f"{where}: declare 'material' con las propiedades geométricas "
+                raise InvalidParameterError(
+                    f"declare 'material' con las propiedades geométricas "
                     f"{list(geometry)} o 'section', no ambos."
                 )
             given = [k for k, v in {**geometry, **(material_only or {})}.items()
                      if v is not None]
             if given:
-                raise ValueError(
-                    f"{where}: con 'section' no se declaran {given}: la sección "
+                raise InvalidParameterError(
+                    f"con 'section' no se declaran {given}: la sección "
                     f"integra la rigidez y la masa de sus fibras."
                 )
             if not isinstance(section, Section):
-                raise ValueError(
-                    f"{where}: 'section' debe ser una sección de marco (p. ej. "
+                raise InvalidParameterError(
+                    f"'section' debe ser una sección de marco (p. ej. "
                     f"FiberSection); se recibió {type(section).__name__}."
                 )
             if (isinstance(n_ip, (bool, np.bool_))
                     or not isinstance(n_ip, (int, np.integer)) or n_ip < MIN_N_IP):
-                raise ValueError(
-                    f"{where}: n_ip={n_ip!r} debe ser un entero ≥ {MIN_N_IP}. Con 1 "
+                raise InvalidParameterError(
+                    f"n_ip={n_ip!r} debe ser un entero ≥ {MIN_N_IP}. Con 1 "
                     f"punto de Gauss el modo de flexión antisimétrica no tiene "
                     f"energía; con 2 la rigidez elástica se integra exactamente."
                 )
@@ -134,19 +134,19 @@ class FrameSectionMixin:
             return
 
         if material is None:
-            raise ValueError(
-                f"{where}: falta la constitutiva. Declare 'material' con las "
+            raise InvalidParameterError(
+                f"falta la constitutiva. Declare 'material' con las "
                 f"propiedades geométricas {list(geometry)}, o 'section'."
             )
         missing = [k for k, v in geometry.items() if v is None]
         if missing:
-            raise ValueError(
-                f"{where}: con 'material' son obligatorias las propiedades "
+            raise InvalidParameterError(
+                f"con 'material' son obligatorias las propiedades "
                 f"geométricas {missing}."
             )
         if n_ip != DEFAULT_N_IP:
-            raise ValueError(
-                f"{where}: n_ip={n_ip!r} sólo aplica con 'section'; con 'material' "
+            raise InvalidParameterError(
+                f"n_ip={n_ip!r} sólo aplica con 'section'; con 'material' "
                 f"el marco usa su forma cerrada, sin puntos de Gauss."
             )
         self.section = None
@@ -173,8 +173,8 @@ class FrameSectionMixin:
                 f"{name} todavía no admite sección por fibras; para plasticidad "
                 f"distribuida use {with_section} con 'section' (FiberSection)."
             )
-        raise ValueError(
-            f"{name}(id={self.id}): el material {type(material).__name__} no es "
+        raise InvalidParameterError(
+            f"el material {type(material).__name__} no es "
             f"elástico lineal (IS_LINEAR_ELASTIC = False). Con 'material' y "
             f"propiedades geométricas el marco usa su forma cerrada elástica, que "
             f"con un material inelástico escalaría toda la rigidez con la E_t de "

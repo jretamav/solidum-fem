@@ -31,6 +31,7 @@ from solidum.materials.elastic_2d import Elastic2D
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import domain_is_symmetric
 from solidum.math.solvers.newmark import HHTSolver, NewtonHHTSolver
+from solidum.core.errors import InvalidParameterError
 
 
 # ---------------------------------------------------------------------------
@@ -41,17 +42,18 @@ from solidum.math.solvers.newmark import HHTSolver, NewtonHHTSolver
 class TestElasticInputValidation(unittest.TestCase):
 
     def test_elastic1d_rejects_non_positive_E(self):
-        with self.assertRaisesRegex(ValueError, "E=0.0 debe ser"):
+        with self.assertRaisesRegex(InvalidParameterError, r"^Elastic1D: E debe ser positivo \(se recibió 0\.0\)"):
             Elastic1D(E=0.0)
-        with self.assertRaisesRegex(ValueError, "E=-1.0 debe ser"):
+        with self.assertRaisesRegex(InvalidParameterError, r"E debe ser positivo \(se recibió -1\.0\)"):
             Elastic1D(E=-1.0)
 
     def test_elastic1d_rejects_negative_density(self):
-        with self.assertRaisesRegex(ValueError, "density=-2.0"):
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    r"^Elastic1D: density no puede ser negativo \(se recibió -2\.0\)"):
             Elastic1D(E=1.0, density=-2.0)
 
     def test_elastic2d_rejects_non_positive_E(self):
-        with self.assertRaisesRegex(ValueError, "E=0.0 debe ser"):
+        with self.assertRaisesRegex(InvalidParameterError, r"^Elastic2D: E debe ser positivo"):
             Elastic2D(E=0.0, nu=0.25)
 
     def test_elastic2d_rejects_nu_out_of_range(self):

@@ -41,6 +41,7 @@ from solidum.math.solvers import (
     NewtonNewmarkSolver,
 )
 from solidum.results import TransientResult
+from solidum.core.errors import InvalidParameterError
 
 
 # ---------------------------------------------------------------------------
@@ -439,12 +440,14 @@ class TestCentralDifferenceContract(unittest.TestCase):
 
     def test_nonpositive_dt_rejected(self):
         dom = _build_1dof_oscillator()
-        with self.assertRaisesRegex(ValueError, "dt=0.0 debe ser positivo"):
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    r"^CentralDifferenceSolver: dt debe ser positivo \(se recibió 0\.0\)"):
             CentralDifferenceSolver(Assembler(dom), t_end=1.0, dt=0.0)
 
     def test_nonpositive_tend_rejected(self):
         dom = _build_1dof_oscillator()
-        with self.assertRaisesRegex(ValueError, "t_end=0.0 debe ser positivo"):
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    r"^CentralDifferenceSolver: t_end debe ser positivo"):
             CentralDifferenceSolver(Assembler(dom), t_end=0.0, dt=0.01)
 
     def test_frame3d_oblique_rejected(self):

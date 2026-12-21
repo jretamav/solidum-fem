@@ -61,6 +61,7 @@ import math
 
 import numpy as np
 from numba import njit
+from solidum.core.errors import InvalidParameterError
 
 # Códigos numéricos de la medida: viajan en ``batch_params`` (ADR 0014).
 ENERGY = 0
@@ -80,44 +81,44 @@ DEFAULT_EQUIVALENT_STRAIN = "energy"
 DAMAGE_EQUIVALENT_STRAINS = ("energy", "mazars", "modified_von_mises")
 
 
-def parse_equivalent_strain(owner: str, equivalent_strain, k,
+def parse_equivalent_strain(equivalent_strain, k,
                             allowed=DAMAGE_EQUIVALENT_STRAINS) -> tuple[str, int, float | None]:
     """Valida la pareja ``(equivalent_strain, k)`` al construir el material.
 
     Devuelve ``(nombre, código, k)``, con ``k = None`` salvo en
     ``"modified_von_mises"``. ``allowed`` son los nombres que admite el
-    material. Lanza ``ValueError`` con el nombre del material (``owner``) y
-    del parámetro si la medida es desconocida o no admitida, si falta ``k``
+    material. Lanza ``InvalidParameterError`` con el nombre del parámetro
+    (el del material lo antepone el registro, ADR 0049) si la medida es desconocida o no admitida, si falta ``k``
     con von Mises modificado, si se da ``k`` con otra medida o si ``k`` no es
     un número finito positivo.
     """
     validas = sorted(allowed)
     if not isinstance(equivalent_strain, str) or equivalent_strain not in allowed:
-        raise ValueError(
-            f"{owner}: equivalent_strain={equivalent_strain!r} no reconocida. "
+        raise InvalidParameterError(
+            f"equivalent_strain={equivalent_strain!r} no reconocida. "
             f"Valores válidos: {validas}."
         )
     code = EQUIVALENT_STRAIN_CODES[equivalent_strain]
     if code != MODIFIED_VON_MISES:
         if k is not None:
-            raise ValueError(
-                f"{owner}: el parámetro k (= f_c/f_t) sólo se admite con "
+            raise InvalidParameterError(
+                f"el parámetro k (= f_c/f_t) sólo se admite con "
                 f"equivalent_strain='modified_von_mises'; se recibió k={k!r} con "
                 f"equivalent_strain={equivalent_strain!r}."
             )
         return equivalent_strain, code, None
     if k is None:
-        raise ValueError(
-            f"{owner}: equivalent_strain='modified_von_mises' exige el parámetro "
-            f"k = f_c/f_t (cociente entre las resistencias uniaxiales a compresión "
-            f"y a tracción), k ≥ 1."
+        raise InvalidParameterError(
+            "equivalent_strain='modified_von_mises' exige el parámetro "
+            "k = f_c/f_t (cociente entre las resistencias uniaxiales a compresión "
+            "y a tracción), k ≥ 1."
         )
     try:
         k_val = float(k)
     except (TypeError, ValueError):
-        raise ValueError(f"{owner}: k={k!r} debe ser un número ≥ 1.") from None
+        raise InvalidParameterError(f"k={k!r} debe ser un número ≥ 1.") from None
     if isinstance(k, bool) or not math.isfinite(k_val):
-        raise ValueError(f"{owner}: k debe ser un número finito ≥ 1 (recibido {k!r}).")
+        raise InvalidParameterError(f"k debe ser un número finito ≥ 1 (recibido {k!r}).")
     # k ≥ 1 (decisión del usuario, 2026-09-30). En estado hidrostático J₂ = 0 y
     # ε_eq depende sólo de I₁ y del signo de k − 1: con k > 1 daña en tracción
     # triaxial y no en compresión hidrostática (materiales cuasi frágiles, el
@@ -127,8 +128,8 @@ def parse_equivalent_strain(owner: str, equivalent_strain, k,
     # material real. Las calibraciones uniaxiales valen con cualquier k, así
     # que sólo esta validación lo impide.
     if k_val < 1.0:
-        raise ValueError(
-            f"{owner}: k = f_c/f_t = {k_val} < 1 no se admite con "
+        raise InvalidParameterError(
+            f"k = f_c/f_t = {k_val} < 1 no se admite con "
             f"'modified_von_mises': el material no dañaría en tracción triaxial y "
             f"sí en compresión hidrostática. Use k ≥ 1 (k = 1: medida desviadora "
             f"de von Mises; k > 1: materiales cuasi frágiles, p. ej. k ≈ 10 en "

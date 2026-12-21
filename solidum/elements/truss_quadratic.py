@@ -29,6 +29,7 @@ from solidum.elements._line import _LINE_W, _LINE_XI, LineElementMixin
 from solidum.math.distributed_loads import field_values
 from solidum.registry import ElementRegistry
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 # Gauss-Legendre de 2 puntos en [0, 1].
 _GAUSS_XI = np.array([0.5 - 0.5 / np.sqrt(3.0), 0.5 + 0.5 / np.sqrt(3.0)])
@@ -85,9 +86,8 @@ class _QuadraticTruss(LineElementMixin, Element):
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
-        name = type(self).__name__
         if len(nodes) != 3:
-            raise ValueError(f"El elemento {name} requiere exactamente 3 nodos [i, j, m].")
+            raise InvalidParameterError("requiere exactamente 3 nodos [i, j, m].")
         self.A = A
         super().__init__(element_id, nodes, material)
 
@@ -95,11 +95,11 @@ class _QuadraticTruss(LineElementMixin, Element):
         axis = X[1] - X[0]
         self.L0 = float(np.linalg.norm(axis))
         if self.L0 == 0.0:
-            raise ValueError("La longitud del elemento no puede ser cero.")
+            raise InvalidParameterError("la longitud del elemento no puede ser cero.")
         offset = float(np.linalg.norm(X[2] - 0.5 * (X[0] + X[1])))
         if offset > _MIDPOINT_TOL * self.L0:
-            raise ValueError(
-                f"{name}(id={element_id}): el nodo intermedio debe estar en el punto "
+            raise InvalidParameterError(
+                f"el nodo intermedio debe estar en el punto "
                 f"medio de los extremos (está a {offset:.3e}, L = {self.L0:.3e}); el "
                 f"elemento es recto y no admite geometría curva.")
         self.e = axis / self.L0

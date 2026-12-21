@@ -17,6 +17,7 @@ stress de Drucker-Prager es notoriamente más delicada y queda *out-of-scope*.
 Ver ``docs/specs/DruckerPrager2D.md``.
 """
 import math
+from typing import Annotated
 
 import numpy as np
 from numba import njit
@@ -27,6 +28,9 @@ from solidum.core.material import Material
 from solidum.logging import get_logger
 from solidum.materials._plane_strain import sigma_zz_plane_strain
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive
+from solidum.materials._domains import HARDENING
 
 
 @njit(cache=True)
@@ -270,7 +274,7 @@ def _calibrate_drucker_prager(c0: float, phi_rad: float, psi_rad: float, variant
         k0 = 6.0 * c0 * cos_phi / (sqrt3 * (3.0 + sin_phi))
         eta_g = 2.0 * sin_psi / (sqrt3 * (3.0 + sin_psi))
     else:
-        raise ValueError(
+        raise InvalidParameterError(
             f"variant={variant!r} no soportada. Usar "
             f"'plane_strain_matched', 'outer_cone' o 'inner_cone'."
         )
@@ -353,43 +357,33 @@ class DruckerPrager2D(Material):
     # instance, así que el dispatcher elige Cholesky/LDLᵀ cuando puede.
     IS_SYMMETRIC = False
 
-    def __init__(self, E: float, nu: float, cohesion: float, phi_deg: float,
-                 psi_deg: float | None = None, H: float = 0.0,
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 cohesion: Annotated[float, Positive], phi_deg: float,
+                 psi_deg: float | None = None, H: Annotated[float, HARDENING] = 0.0,
                  hypothesis: str = 'plane_strain',
                  variant: str = 'plane_strain_matched',
-                 density: float | None = None):
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E, cohesion, H y density: el gancho de la
+        # firma (ADR 0049, punto 4). Aquí, los rangos y los cruces.
         if hypothesis != 'plane_strain':
-            raise NotImplementedError(
-                f"DruckerPrager2D: hypothesis={hypothesis!r} no soportado. "
+            raise InvalidParameterError(
+                f"hypothesis={hypothesis!r} no soportado. "
                 f"Esta versión solo implementa 'plane_strain'."
             )
-        if E <= 0.0:
-            raise ValueError(f"DruckerPrager2D: E debe ser > 0 (recibido {E}).")
-        if cohesion <= 0.0:
-            raise ValueError(f"DruckerPrager2D: cohesion debe ser > 0 (recibido {cohesion}).")
         if not 0.0 <= phi_deg < 90.0:
-            raise ValueError(
-                f"DruckerPrager2D: phi_deg debe estar en [0, 90) (recibido {phi_deg})."
+            raise InvalidParameterError(
+                f"phi_deg debe estar en [0, 90) (recibido {phi_deg})."
             )
         if psi_deg is None:
             psi_deg = phi_deg
         if not 0.0 <= psi_deg <= phi_deg:
-            raise ValueError(
-                f"DruckerPrager2D: psi_deg debe cumplir 0 ≤ ψ ≤ φ "
+            raise InvalidParameterError(
+                f"psi_deg debe cumplir 0 ≤ ψ ≤ φ "
                 f"(recibido ψ={psi_deg}, φ={phi_deg})."
             )
-        if H < 0.0:
-            raise ValueError(
-                f"DruckerPrager2D: H debe ser ≥ 0 (recibido {H}). "
-                f"Ablandamiento (H<0) requiere regularización no implementada."
-            )
         if not -1.0 < nu < 0.5:
-            raise ValueError(
-                f"DruckerPrager2D: nu debe estar en (-1, 0.5) (recibido {nu})."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"DruckerPrager2D: density={density} no puede ser negativa."
+            raise InvalidParameterError(
+                f"nu debe estar en (-1, 0.5) (recibido {nu})."
             )
 
         self.E = E

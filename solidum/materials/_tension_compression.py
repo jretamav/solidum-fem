@@ -54,6 +54,7 @@ from solidum.materials._crack_band import (
     crack_band_damage_slope,
     implex_update,
 )
+from solidum.core.errors import InvalidParameterError
 
 # Índices de la fila de estado.
 KT, KC, DT, DC, H, KT_PREV, KC_PREV, ERR = range(8)
@@ -222,7 +223,7 @@ def compression_measure(sm_xx, sm_yy, sm_zz, sm_xy, sm_yz, sm_xz, E, K):
     return eps, g
 
 
-def parse_compression(owner: str, f_c, G_c, beta, f_t: float, E: float):
+def parse_compression(f_c, G_c, beta, f_t: float, E: float):
     """Valida ``f_c``, ``G_c`` y ``β`` del aplastamiento (spec del modelo 2,
     §3 y ``validity``) y devuelve ``(β, f_c, G_c, κ⁻_0)``.
 
@@ -235,15 +236,15 @@ def parse_compression(owner: str, f_c, G_c, beta, f_t: float, E: float):
     except (TypeError, ValueError):
         beta = math.nan
     if not (math.isfinite(beta) and beta >= 1.0):
-        raise ValueError(
-            f"{owner}: beta = f_bc/f_c debe ser un número finito ≥ 1 (recibido {beta!r}); "
+        raise InvalidParameterError(
+            f"beta = f_bc/f_c debe ser un número finito ≥ 1 (recibido {beta!r}); "
             f"1.16 por omisión (Kupfer). Con β < 1 la compresión hidrostática dañaría "
             f"el material, contra la superficie de Drucker-Prager de la spec §3.")
     if f_c is None and G_c is None:
         return beta, None, None, 0.0
     if f_c is None or G_c is None:
-        raise ValueError(
-            f"{owner}: f_c y G_c van juntos (aplastamiento en compresión, spec §3); "
+        raise InvalidParameterError(
+            f"f_c y G_c van juntos (aplastamiento en compresión, spec §3); "
             f"recibido f_c = {f_c!r}, G_c = {G_c!r}. Sin los dos, la compresión es "
             f"elástica.")
     for name, value in (("f_c", f_c), ("G_c", G_c)):
@@ -252,12 +253,12 @@ def parse_compression(owner: str, f_c, G_c, beta, f_t: float, E: float):
         except (TypeError, ValueError):
             ok = False
         if not ok:
-            raise ValueError(
-                f"{owner}: {name} debe ser un número finito > 0 (recibido {value!r}); "
+            raise InvalidParameterError(
+                f"{name} debe ser un número finito > 0 (recibido {value!r}); "
                 f"f_c es la resistencia a compresión uniaxial en valor absoluto.")
     if float(f_c) <= f_t:
-        raise ValueError(
-            f"{owner}: f_c = {f_c} debe ser mayor que f_t = {f_t} "
+        raise InvalidParameterError(
+            f"f_c = {f_c} debe ser mayor que f_t = {f_t} "
             f"(spec, validity).")
     return beta, float(f_c), float(G_c), float(f_c) / (3.0 * E)
 
@@ -287,7 +288,7 @@ class TensionCompressionMixin(CrackBandMixin):
         Sin ``f_c`` ni ``G_c`` la compresión es elástica (``d⁻ ≡ 0``).
         """
         self.beta, self.f_c, self.G_c, self._kappa_c0 = parse_compression(
-            type(self).__name__, f_c, G_c, beta, self.f_t, self.E)
+            f_c, G_c, beta, self.f_t, self.E)
 
     @property
     def has_compression_damage(self) -> bool:

@@ -24,6 +24,7 @@ from solidum.elements.frame._shared import (
 )
 from solidum.registry import ElementRegistry, MaterialRegistry, SectionRegistry
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 
 @ElementRegistry.register
@@ -80,9 +81,9 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
                  I: Annotated[float, Positive] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
         if len(nodes) != 2:
-            raise ValueError("El elemento Frame2DEuler requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
-        self._setup_constitution(element_id, material, section, n_ip,
+        self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "I": I})
         self.A = A
         self.I = I

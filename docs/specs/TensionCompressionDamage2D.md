@@ -222,7 +222,7 @@ admission:                # Reglas §1 (Q5: el criterio no decide por la forma; 
 
 parameters:
   - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto [Pa]" }
-  - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
+  - { name: nu,         type: float, domain: nonnegative, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
   - { name: f_t,        type: float, required: true,  desc: "Resistencia a tracción [Pa]; κ_0 = f_t/E" }
   - { name: G_f,        type: float, required: true,  desc: "Energía de fractura en tracción [N/m]" }
   - { name: f_c,        type: float, required: false, default: null, desc: "Resistencia a compresión uniaxial [Pa], positiva; sin ella d⁻ ≡ 0" }

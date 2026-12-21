@@ -316,7 +316,7 @@ parameters:
       desc: "Heredado de ArcLengthSolver: 'auto' (Cholesky → Pardiso → LU según simetría y dependencias instaladas), 'cholesky', 'pardiso', 'lu', 'iterative[:amg|jacobi|none]' (ADR 0003, 0017, 0018)" }
 
   # Específicos de esta variante:
-  - { name: initial_tau,              type: float, required: true,
+  - { name: initial_tau,              type: float, domain: positive, required: true,
       desc: "Incremento de disipación objetivo (unidades de energía: F·U). Calibrar como fracción de la disipación total esperada en la rama post-pico, del orden de E_d,total/n_pasos_post_pico (en fractura cohesiva, E_d,total ≈ G_F·l_d por elemento agrietado)" }
   - { name: tau_grow_factor,          type: float, required: false, default: 1.5 }
   - { name: tau_max_factor,           type: float, required: false, default: 5.0 }

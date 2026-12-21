@@ -5,8 +5,11 @@ Réplica escalar de :class:`solidum.materials.damage_2d.IsotropicDamage2D` con
 tangente algorítmica consistente en carga activa. Ver
 ``docs/specs/IsotropicDamage1D.md``.
 """
+from typing import Annotated
+
 from solidum.constants import DAMAGE_MAX
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
 from solidum.materials._softening import evaluate_exponential_damage
 from solidum.registry import MaterialRegistry
 
@@ -57,19 +60,10 @@ class IsotropicDamage1D(Material):
     PRIMARY_STATE_VAR = 'damage'
     STATE_SCHEMA = {'kappa': (), 'damage': ()}
 
-    def __init__(self, E: float, kappa_0: float, alpha: float,
-                 density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(f"IsotropicDamage1D: E debe ser > 0 (recibido {E}).")
-        if kappa_0 <= 0.0:
-            raise ValueError(f"IsotropicDamage1D: kappa_0 debe ser > 0 (recibido {kappa_0}).")
-        if alpha <= 0.0:
-            raise ValueError(f"IsotropicDamage1D: alpha debe ser > 0 (recibido {alpha}).")
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"IsotropicDamage1D: density={density} no puede ser negativa."
-            )
-
+    def __init__(self, E: Annotated[float, Positive], kappa_0: Annotated[float, Positive],
+                 alpha: Annotated[float, Positive],
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
         self.E = E
         self.kappa_0 = kappa_0
         self.alpha = alpha

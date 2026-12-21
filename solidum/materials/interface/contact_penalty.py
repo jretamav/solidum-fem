@@ -22,12 +22,14 @@ de A.
 """
 from __future__ import annotations
 
-import math
+from typing import Annotated
 
 import numpy as np
 
 from solidum.core.interface_material import InterfaceMaterial
+from solidum.core.parameters import NonNegative, Positive
 from solidum.registry import InterfaceMaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 OPEN, STICK, SLIP = 0, 1, 2
 
@@ -70,23 +72,19 @@ class ContactPenalty(InterfaceMaterial):
     # El régimen es un código: el VTK por celda no lo promedia.
     STATE_CODES = ("status",)
 
-    def __init__(self, K_n: float, mu: float = 0.0, K_t: float | None = None):
-        name = type(self).__name__
-        if not (isinstance(K_n, (int, float)) and math.isfinite(K_n) and K_n > 0.0):
-            raise ValueError(f"{name}: K_n debe ser un número finito > 0 (recibido {K_n!r}).")
-        if not (isinstance(mu, (int, float)) and math.isfinite(mu) and mu >= 0.0):
-            raise ValueError(f"{name}: mu debe ser un número finito ≥ 0 (recibido {mu!r}).")
+    def __init__(self, K_n: Annotated[float, Positive], mu: Annotated[float, NonNegative] = 0.0,
+                 K_t: Annotated[float, Positive] | None = None):
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
+        # Aquí, la combinación de mu y K_t.
         if mu > 0.0:
             if K_t is None:
-                raise ValueError(
-                    f"{name}: con fricción (mu = {mu}) hace falta K_t, la rigidez de "
+                raise InvalidParameterError(
+                    f"con fricción (mu = {mu}) hace falta K_t, la rigidez de "
                     f"adherencia tangencial [Pa/m].")
-            if not (isinstance(K_t, (int, float)) and math.isfinite(K_t) and K_t > 0.0):
-                raise ValueError(f"{name}: K_t debe ser un número finito > 0 (recibido {K_t!r}).")
         elif K_t is not None:
-            raise ValueError(
-                f"{name}: K_t sólo interviene con fricción; sin mu (o con mu = 0) el "
-                f"contacto no tiene rigidez tangencial.")
+            raise InvalidParameterError(
+                "K_t sólo interviene con fricción; sin mu (o con mu = 0) el "
+                "contacto no tiene rigidez tangencial.")
         self.K_n = float(K_n)
         self.mu = float(mu)
         self.K_t = None if K_t is None else float(K_t)

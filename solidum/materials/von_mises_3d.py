@@ -15,13 +15,17 @@ Comparado con ``VonMises2D``:
 Ver ``docs/specs/VonMises3D.md`` para formulación y acceptance.
 """
 import math
+from typing import Annotated
 
 import numpy as np
 from numba import njit
 
 from solidum.constants import ADMISSIBILITY_TOL_ABS, ADMISSIBILITY_TOL_REL
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
+from solidum.materials._domains import HARDENING
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 # Constantes del tangente J2 en Voigt 6D: v = operador traza sobre la
@@ -218,25 +222,15 @@ class VonMises3D(Material):
     PRIMARY_STATE_VAR = 'alpha'
     STATE_SCHEMA = {'eps_p': (6,), 'alpha': ()}
 
-    def __init__(self, E: float, nu: float, sigma_y: float, H: float = 0.0,
-                 density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(f"VonMises3D: E debe ser > 0 (recibido {E}).")
-        if sigma_y <= 0.0:
-            raise ValueError(f"VonMises3D: sigma_y debe ser > 0 (recibido {sigma_y}).")
-        if H < 0.0:
-            raise ValueError(
-                f"VonMises3D: H debe ser ≥ 0 (recibido {H}). "
-                f"Ablandamiento (H<0) requiere regularización no implementada."
-            )
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 sigma_y: Annotated[float, Positive], H: Annotated[float, HARDENING] = 0.0,
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E, sigma_y, H y density: el gancho de la
+        # firma (ADR 0049, punto 4). Aquí, el rango de ν.
         if not -1.0 < nu < 0.5:
-            raise ValueError(
-                f"VonMises3D: nu debe estar en (-1, 0.5) (recibido {nu}). "
+            raise InvalidParameterError(
+                f"nu debe estar en (-1, 0.5) (recibido {nu}). "
                 f"nu = 0.5 induce singularidad (K → ∞)."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"VonMises3D: density={density} no puede ser negativa."
             )
 
         self.E = float(E)

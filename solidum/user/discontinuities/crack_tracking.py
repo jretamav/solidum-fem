@@ -33,6 +33,7 @@ Para reproducir resultados anteriores al 2026-11-19 (seguimiento global
 from __future__ import annotations
 
 import weakref
+from typing import Annotated
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -46,6 +47,12 @@ from solidum.user.discontinuities.constants import (
     TRACKING_MIN_DISTANCE,
 )
 from solidum.user.discontinuities.registry import CrackTrackerRegistry
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import Positive
+
+#: Número máximo de grietas: entero ≥ 1; omitirlo no pone límite (ADR 0049,
+#: punto 4: la explicación va en el mensaje de rechazo).
+_MAX_CRACKS = Positive.with_note("Omitirlo deja el número de grietas sin límite")
 
 _log = get_logger("user.discontinuities")
 
@@ -239,12 +246,8 @@ class CrackTracking:
       recién activado.
     """
 
-    def __init__(self, max_cracks: int | None = None):
-        if max_cracks is not None and (
-                isinstance(max_cracks, bool) or not isinstance(max_cracks, (int, np.integer))
-                or max_cracks < 1):
-            raise ValueError(f"CrackTracking: max_cracks debe ser un entero ≥ 1 o "
-                             f"omitirse (sin límite); recibido {max_cracks!r}.")
+    def __init__(self, max_cracks: Annotated[int, _MAX_CRACKS] | None = None):
+        # Entero ≥ 1 o nada: el gancho de la firma (ADR 0049, punto 4).
         self.max_cracks = None if max_cracks is None else int(max_cracks)
         self.cracks: list[Crack] = []
         self.unactivated_warnings = 0
@@ -824,10 +827,10 @@ class PrescribedCrackPath(CrackTracking):
         super().__init__()
         P = np.asarray(points, dtype=float)
         if P.ndim != 2 or P.shape[1] != 2 or len(P) < 2:
-            raise ValueError("PrescribedCrackPath: 'points' debe ser una lista de al menos "
+            raise InvalidParameterError("'points' debe ser una lista de al menos "
                              "dos puntos [x, y].")
         if np.any(np.hypot(*np.diff(P, axis=0).T) <= 0.0):
-            raise ValueError("PrescribedCrackPath: dos puntos consecutivos coinciden.")
+            raise InvalidParameterError("dos puntos consecutivos coinciden.")
         self.points = P
 
     def _build(self) -> None:

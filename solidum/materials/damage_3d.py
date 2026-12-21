@@ -10,6 +10,8 @@ proyecto (ADR 0012). La deformación equivalente es configurable
 
 Ver ``docs/specs/IsotropicDamage3D.md``.
 """
+from typing import Annotated
+
 import numpy as np
 from numba import njit
 
@@ -24,6 +26,8 @@ from solidum.materials._equivalent_strain import (
 from solidum.materials._softening import EXPONENTIAL, evaluate_damage_law
 from solidum.materials.elastic_3d import Elastic3D
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive
 
 
 @njit(cache=True)
@@ -171,29 +175,20 @@ class IsotropicDamage3D(Material):
     IS_SYMMETRIC = False
     STATE_SCHEMA = {'kappa': (), 'damage': ()}
 
-    def __init__(self, E: float, nu: float, kappa_0: float, alpha: float,
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 kappa_0: Annotated[float, Positive], alpha: Annotated[float, Positive],
                  equivalent_strain: str = DEFAULT_EQUIVALENT_STRAIN,
                  k: float | None = None,
-                 density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(f"IsotropicDamage3D: E debe ser > 0 (recibido {E}).")
-        if kappa_0 <= 0.0:
-            raise ValueError(
-                f"IsotropicDamage3D: kappa_0 debe ser > 0 (recibido {kappa_0})."
-            )
-        if alpha <= 0.0:
-            raise ValueError(f"IsotropicDamage3D: alpha debe ser > 0 (recibido {alpha}).")
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E, kappa_0, alpha y density: el gancho de
+        # la firma (ADR 0049, punto 4). Aquí, el rango de ν.
         if not -1.0 < nu < 0.5:
-            raise ValueError(
-                f"IsotropicDamage3D: nu debe estar en (-1, 0.5) (recibido {nu}). "
+            raise InvalidParameterError(
+                f"nu debe estar en (-1, 0.5) (recibido {nu}). "
                 f"nu = 0.5 induce singularidad (K → ∞)."
             )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"IsotropicDamage3D: density={density} no puede ser negativa."
-            )
         self.equivalent_strain, self._measure_code, self.k = parse_equivalent_strain(
-            "IsotropicDamage3D", equivalent_strain, k)
+            equivalent_strain, k)
 
         self.E = float(E)
         self.nu = float(nu)

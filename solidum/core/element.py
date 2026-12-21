@@ -15,6 +15,7 @@ from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.logging import get_logger
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("core.element")
 # Aviso de la banda de grieta con elementos cuadráticos: una vez por proceso
@@ -220,6 +221,12 @@ class ElementInversionError(InadmissibleIterateError):
 
 class Element(ABC):
     """Clase base abstracta para todos los elementos finitos de Solidum FEM.
+
+    Constructor (ADR 0049, punto 4): firma anotada (las magnitudes
+    geométricas, ``Annotated[float, Positive]``: decisión D1); lo demás
+    (número de nodos, material incompatible, medida del elemento) con
+    ``InvalidParameterError`` sin el nombre del elemento: el registro
+    antepone ``Nombre(id=N): ``.
 
     Contrato declarativo de subclases
     ---------------------------------
@@ -657,14 +664,14 @@ class Element(ABC):
         if mat_dim is None:
             from solidum.core.interface_material import InterfaceMaterial
             if isinstance(self.material, InterfaceMaterial) and isinstance(self.STRAIN_DIM, int):
-                raise ValueError(
-                    f"{type(self).__name__}(id={self.id}): {type(self.material).__name__} es una "
+                raise InvalidParameterError(
+                    f"{type(self.material).__name__} es una "
                     f"ley de interfaz (tracción frente a salto), no un material de sólido; la "
                     f"usan los elementos de interfaz y las restricciones que la declaran.")
             return
         if mat_dim != self.STRAIN_DIM:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): incompatibilidad dimensional. "
+            raise InvalidParameterError(
+                f"incompatibilidad dimensional. "
                 f"El elemento requiere STRAIN_DIM={self.STRAIN_DIM} pero el material "
                 f"{type(self.material).__name__} declara STRAIN_DIM={mat_dim}. "
                 f"Use un material 1D con elementos Truss/Frame, 2D con Quad/Tri, etc."
@@ -673,8 +680,8 @@ class Element(ABC):
         if (getattr(self.material, "uses_characteristic_length", False)
                 and cls.CHARACTERISTIC_LENGTH_FACTOR is None
                 and not cls.SEEDS_CHARACTERISTIC_LENGTH):
-            raise ValueError(
-                f"{cls.__name__}(id={self.id}): el material "
+            raise InvalidParameterError(
+                f"el material "
                 f"{type(self.material).__name__} necesita la longitud característica "
                 f"h de cada punto de integración (banda de grieta) y este elemento no "
                 f"la proporciona. La proporcionan las barras, los marcos y los "
@@ -682,8 +689,8 @@ class Element(ABC):
                 f"Hex27, Tet10)."
             )
         if getattr(self.material, "IS_UNILATERAL", False) and not self.ACCEPTS_UNILATERAL:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): material unilateral "
+            raise InvalidParameterError(
+                f"material unilateral "
                 f"{type(self.material).__name__} no admitido. Su módulo tangente "
                 f"puede colapsar a cero y degenerar la matriz global en este "
                 f"elemento. Use un elemento que lo acepte (p. ej. Cable2DCorot o "
@@ -722,8 +729,8 @@ class Element(ABC):
         for pt, w in zip(points, weights):
             measure += w * kin(np.ascontiguousarray(pt), coords, B)
         if not measure > 0.0:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): medida del elemento "
+            raise InvalidParameterError(
+                f"medida del elemento "
                 f"{measure:.4g} ≤ 0; no se puede calcular su longitud característica.")
         h = factor * measure ** (1.0 / dim)
         self._seed_characteristic_lengths(np.full(self.state.num_ip, h))
@@ -782,8 +789,8 @@ class Element(ABC):
         """
         lengths = np.asarray(lengths, dtype=float).reshape(-1)
         if lengths.shape[0] != self.state.num_ip:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): {lengths.shape[0]} longitudes "
+            raise InvalidParameterError(
+                f"{lengths.shape[0]} longitudes "
                 f"características para {self.state.num_ip} puntos de integración."
             )
         self.characteristic_lengths = lengths
@@ -795,13 +802,13 @@ class Element(ABC):
         elif not getattr(self.material, "uses_characteristic_length", False):
             return
         for g, h in enumerate(lengths):
-            try:
-                if section is not None:
-                    seeded = section.initial_states(characteristic_length=float(h))
-                else:
-                    seeded = self.material.initial_point_state(float(h))
-            except ValueError as exc:
-                raise ValueError(f"{type(self).__name__}(id={self.id}): {exc}") from exc
+            # Un h inadmisible lo rechaza el material con la marca de entrada
+            # (InvalidParameterError, que nombra el material); el envoltorio
+            # del registro le antepone este elemento (ADR 0049, punto 4).
+            if section is not None:
+                seeded = section.initial_states(characteristic_length=float(h))
+            else:
+                seeded = self.material.initial_point_state(float(h))
             self.state.vars[g] = copy.deepcopy(seeded)
             self.state.vars_trial[g] = copy.deepcopy(seeded)
 

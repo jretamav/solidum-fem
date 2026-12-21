@@ -100,8 +100,19 @@ class TestConvergenceFromConfig(unittest.TestCase):
         self.assertGreater(c.rtol_force, 0)
 
     def test_unknown_keys_raise(self):
-        with self.assertRaisesRegex(ValueError, "claves desconocidas"):
+        from solidum.core.errors import InvalidParameterError
+        with self.assertRaisesRegex(InvalidParameterError,
+                                    r"^convergence: ConvergenceCriterion: parámetro desconocido tol"):
             make_convergence_from_config({"rtol_force": 1e-5, "tol": 1e-5})
+
+    def test_invalid_factor_raises_with_the_block(self):
+        """Un factor negativo o no finito lo rechaza el gancho de la firma
+        (``validated_init``; ADR 0049, punto 4), con el bloque del YAML."""
+        from solidum.core.errors import InvalidParameterError
+        for valor in (-1.0, float("nan"), "abc"):
+            with self.assertRaisesRegex(InvalidParameterError,
+                                        r"^convergence: ConvergenceCriterion: rtol_disp "):
+                make_convergence_from_config({"rtol_disp": valor})
 
     def test_partial_config_overrides_only_specified(self):
         c = make_convergence_from_config({"rtol_force": 1e-3})

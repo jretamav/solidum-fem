@@ -117,7 +117,7 @@ parameters_extra_to_NewmarkSolver:
   - { name: convergence,                type: ConvergenceCriterion, required: false, desc: "Política ADR 0007. Default: ConvergenceCriterion() con rtols de solidum.constants." }
   - { name: max_iter,                   type: int,                 required: false, default: 20, desc: "Máximo iteraciones Newton por paso temporal." }
   - { name: freeze_tangent_after_iter,  type: int or None,          required: false, default: null, desc: "Si int, Newton modificado: factoriza fresco las primeras N iter y reusa después (ADR 0003 fase 2)." }
-  - { name: max_subdivisions,           type: int,                 required: false, default: 6, desc: "Paso adaptativo: el paso cuyo Newton no converge se repite en dos mitades hasta este número de niveles (Δt/64 por omisión); historial en la malla del usuario; 0 lo desactiva (decisión del usuario 2026-11-09)." }
+  - { name: max_subdivisions,           type: int, domain: nonnegative, required: false, default: 6, desc: "Paso adaptativo: el paso cuyo Newton no converge se repite en dos mitades hasta este número de niveles (Δt/64 por omisión); historial en la malla del usuario; 0 lo desactiva (decisión del usuario 2026-11-09)." }
 
 parameters_inherited:
   # Idénticos a NewmarkSolver: t_end, dt, beta, gamma, rayleigh, u0, u0_dot,

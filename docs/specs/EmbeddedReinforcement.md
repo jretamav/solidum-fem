@@ -124,7 +124,7 @@ parameters:
   - { name: material, type: "material 1D", required: true, desc: "Ley de la barra" }
   - { name: element, type: str, required: false, desc: "Elemento 1D de dos o tres nodos (Truss2D por omisión en 2D, Truss3D en 3D)" }
   - { name: hosts, type: "grupo o lista de elementos", required: false, desc: "Anfitriones admitidos (todos los sólidos por omisión)" }
-  - { name: subdivisions, type: int, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
+  - { name: subdivisions, type: int, domain: positive, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
   - { name: bond, type: "mapping", required: false, desc: "Adherencia-deslizamiento (§12): {law: id en interface_materials (GEOMETRY line), diameter: d_b, perimeter: p (por omisión π·d_b), integration: nodal|gauss (nodal por omisión)}. Sin bond, adherencia perfecta." }
 
 primitives:                # mapa bond: (clase Bond, ADR 0049 punto 4)

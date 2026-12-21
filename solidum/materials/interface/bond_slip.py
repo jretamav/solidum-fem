@@ -27,6 +27,7 @@ import numpy as np
 
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.registry import InterfaceMaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 # Valores por omisión de la función auxiliar del Model Code 2010 (decisiones
 # del usuario del 2026-11-10): rigidez inicial y de descarga de Eligehausen,
@@ -147,9 +148,9 @@ class _BondSlipLaw(InterfaceMaterial):
     # -- validación compartida -------------------------------------------------
 
     @staticmethod
-    def _positive(name, value, owner):
+    def _positive(name, value):
         if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0.0):
-            raise ValueError(f"{owner}: {name} debe ser > 0 (recibido {value!r}).")
+            raise InvalidParameterError(f"{name} debe ser > 0 (recibido {value!r}).")
         return float(value)
 
 
@@ -180,25 +181,24 @@ class BondSlipModelCode(_BondSlipLaw):
 
     def __init__(self, tau_max: float, s1: float, s2: float, s3: float, alpha: float,
                  tau_f: float, k0: float, k_n: float):
-        name = "BondSlipModelCode"
-        self.tau_max = self._positive("tau_max", tau_max, name)
-        self.s1 = self._positive("s1", s1, name)
+        self.tau_max = self._positive("tau_max", tau_max)
+        self.s1 = self._positive("s1", s1)
         if not s2 >= s1:
-            raise ValueError(f"{name}: s2 debe ser ≥ s1 (s1 = {s1!r}, s2 = {s2!r}).")
+            raise InvalidParameterError(f"s2 debe ser ≥ s1 (s1 = {s1!r}, s2 = {s2!r}).")
         if not s3 >= s2:
-            raise ValueError(f"{name}: s3 debe ser ≥ s2 (s2 = {s2!r}, s3 = {s3!r}).")
+            raise InvalidParameterError(f"s3 debe ser ≥ s2 (s2 = {s2!r}, s3 = {s3!r}).")
         if not 0.0 < alpha < 1.0:
-            raise ValueError(f"{name}: alpha debe estar en (0, 1) (recibido {alpha!r}).")
+            raise InvalidParameterError(f"alpha debe estar en (0, 1) (recibido {alpha!r}).")
         if not 0.0 <= tau_f <= tau_max:
-            raise ValueError(
-                f"{name}: tau_f debe estar en [0, tau_max] (tau_f = {tau_f!r}, "
+            raise InvalidParameterError(
+                f"tau_f debe estar en [0, tau_max] (tau_f = {tau_f!r}, "
                 f"tau_max = {tau_max!r}).")
-        self.k0 = self._positive("k0", k0, name)
+        self.k0 = self._positive("k0", k0)
         if not k0 > tau_max / s1:
-            raise ValueError(
-                f"{name}: k0 = {k0:.4g} Pa/m debe ser > tau_max/s1 = {tau_max / s1:.4g} "
+            raise InvalidParameterError(
+                f"k0 = {k0:.4g} Pa/m debe ser > tau_max/s1 = {tau_max / s1:.4g} "
                 f"Pa/m para que el tramo lineal corte la rama potencial antes de s1.")
-        self.k_n = self._positive("k_n", k_n, name)
+        self.k_n = self._positive("k_n", k_n)
         self.s2, self.s3 = float(s2), float(s3)
         self.alpha, self.tau_f = float(alpha), float(tau_f)
         self.s0 = self.s1 * (self.k0 * self.s1 / self.tau_max) ** (1.0 / (self.alpha - 1.0))
@@ -245,18 +245,18 @@ class BondSlipModelCode(_BondSlipLaw):
             1983, §5.3.4).
         """
         if bond not in ("good", "other"):
-            raise ValueError(f"model_code_2010: bond debe ser 'good' u 'other' (recibido {bond!r}).")
+            raise InvalidParameterError(f"bond debe ser 'good' u 'other' (recibido {bond!r}).")
         if failure not in ("pullout", "splitting"):
-            raise ValueError(
-                f"model_code_2010: failure debe ser 'pullout' o 'splitting' (recibido {failure!r}).")
-        f = cls._positive("fcm", fcm, "model_code_2010") / _MPA
+            raise InvalidParameterError(
+                f"failure debe ser 'pullout' o 'splitting' (recibido {failure!r}).")
+        f = cls._positive("fcm", fcm) / _MPA
         good = bond == "good"
         tau_po = (2.5 if good else 1.25) * math.sqrt(f) * _MPA
         s1_po = (1.0 if good else 1.8) * _MM
         s2_po = (2.0 if good else 3.6) * _MM
         needs_c = failure == "pullout" or stirrups
         if needs_c:
-            c = cls._positive("clear_rib_spacing", clear_rib_spacing, "model_code_2010")
+            c = cls._positive("clear_rib_spacing", clear_rib_spacing)
         if failure == "pullout":
             tau_max, s1, s2, s3 = tau_po, s1_po, s2_po, c
             tau_f = 0.40 * tau_max
@@ -270,11 +270,11 @@ class BondSlipModelCode(_BondSlipLaw):
             tau_f = 0.40 * tau_max if stirrups else 0.0
         if k_n is None:
             if diameter is None or E_c is None:
-                raise ValueError(
-                    "model_code_2010: sin k_n hacen falta diameter (d_b) y E_c para "
+                raise InvalidParameterError(
+                    "sin k_n hacen falta diameter (d_b) y E_c para "
                     "k_n = 2·E_c/d_b.")
-            k_n = 2.0 * cls._positive("E_c", E_c, "model_code_2010") / cls._positive(
-                "diameter", diameter, "model_code_2010")
+            k_n = 2.0 * cls._positive("E_c", E_c) / cls._positive(
+                "diameter", diameter)
         return cls(tau_max=tau_max, s1=s1, s2=s2, s3=s3, alpha=_ALPHA_MC2010,
                    tau_f=tau_f, k0=k0, k_n=k_n)
 
@@ -287,14 +287,21 @@ class BondSlipModelCode(_BondSlipLaw):
         if mc is None:
             return cls(**data)
         if data:
-            raise ValueError(
-                f"BondSlipModelCode: con model_code_2010 los demás parámetros van dentro "
+            raise InvalidParameterError(
+                f"con model_code_2010 los demás parámetros van dentro "
                 f"del bloque; sobran {sorted(data)}.")
         mc = dict(mc)
         fcm = mc.pop("fcm", None)
         if fcm is None:
-            raise ValueError("BondSlipModelCode: model_code_2010 necesita fcm.")
-        return cls.model_code_2010(fcm, **mc)
+            raise InvalidParameterError("model_code_2010 necesita fcm.")
+        try:
+            return cls.model_code_2010(fcm, **mc)
+        except InvalidParameterError as exc:
+            # El bloque del YAML delante de lo que rechaza la receta (no de lo
+            # que rechaza el constructor, que ya nombra el componente).
+            if not exc.located:
+                exc.locate("model_code_2010", mc)
+            raise
 
 
 @InterfaceMaterialRegistry.register
@@ -312,23 +319,22 @@ class BondSlipMultilinear(_BondSlipLaw):
     """
 
     def __init__(self, points: Sequence[Sequence[float]], k_n: float, tau_f: float | None = None):
-        name = "BondSlipMultilinear"
         pts = np.asarray(points, dtype=np.float64)
         if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 1:
-            raise ValueError(f"{name}: points debe ser una lista de al menos un par (s, τ).")
+            raise InvalidParameterError("points debe ser una lista de al menos un par (s, τ).")
         s, tau = pts[:, 0], pts[:, 1]
         if not (s[0] > 0.0 and np.all(np.diff(s) > 0.0)):
-            raise ValueError(f"{name}: los deslizamientos deben ser > 0 y crecientes; recibidos {s.tolist()}.")
+            raise InvalidParameterError(f"los deslizamientos deben ser > 0 y crecientes; recibidos {s.tolist()}.")
         if np.any(tau < 0.0) or not tau[0] > 0.0:
-            raise ValueError(f"{name}: las tracciones deben ser ≥ 0 y la primera > 0; recibidas {tau.tolist()}.")
+            raise InvalidParameterError(f"las tracciones deben ser ≥ 0 y la primera > 0; recibidas {tau.tolist()}.")
         self.s_points = np.concatenate([[0.0], s])
         self.tau_points = np.concatenate([[0.0], tau])
         self.k0 = float(tau[0] / s[0])
         tau_f = float(tau[-1]) if tau_f is None else tau_f
         if not 0.0 <= tau_f <= float(tau.max()):
-            raise ValueError(f"{name}: tau_f debe estar en [0, max τ_k] (recibido {tau_f!r}).")
+            raise InvalidParameterError(f"tau_f debe estar en [0, max τ_k] (recibido {tau_f!r}).")
         self.tau_f = float(tau_f)
-        self.k_n = self._positive("k_n", k_n, name)
+        self.k_n = self._positive("k_n", k_n)
 
     def envelope(self, a: float) -> tuple[float, float]:
         sp, tp = self.s_points, self.tau_points

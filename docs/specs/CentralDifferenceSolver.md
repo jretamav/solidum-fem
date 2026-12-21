@@ -127,8 +127,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "integrator CentralDifference"
 
 parameters:
-  - { name: t_end, type: float, required: true, desc: "tiempo final (s)" }
-  - { name: dt, type: float, required: true, desc: "paso temporal constante (s); debe satisfacer Δt < Δt_crit" }
+  - { name: t_end, type: float, domain: positive, required: true, desc: "tiempo final (s)" }
+  - { name: dt, type: float, domain: positive, required: true, desc: "paso temporal constante (s); debe satisfacer Δt < Δt_crit" }
   - { name: nonlinear, type: bool, required: false, desc: "default False; True recalcula F_int cada paso vía ensamble" }
   - { name: rayleigh, type: dict | null, required: false, desc: "C = α·M + β·K; mismo contrato que NewmarkSolver" }
   - { name: u0, type: ndarray | null, required: false, desc: "desplazamiento inicial global" }

@@ -119,6 +119,7 @@ from solidum.math.solvers.model_checks import (
 )
 from solidum.math.solvers.stages import Stage, check_initial_equilibrium, make_stage
 from solidum.registry import SolverRegistry
+from solidum.core.errors import InvalidParameterError
 
 # |cᵀ·du_t| por debajo de esta fracción de ‖c‖·‖du_t‖: la magnitud
 # controlada no responde a la carga y ``Δλ`` no está determinado.
@@ -128,35 +129,35 @@ _INSENSITIVE_RTOL = 1.0e-12
 _TARGET_RTOL = 1.0e-12
 
 
-def normalize_control(control, name: str) -> list[tuple]:
+def normalize_control(control) -> list[tuple]:
     """Lista de ``(nodo, dof, coef)`` validada en forma (no en existencia: los
     nodos y sus grados de libertad se comprueban al resolver). Cada término es
     una tupla ``(nodo, dof, coef)`` o un dict ``{node, dof, coef}``."""
     if isinstance(control, dict) or not control:
-        raise ValueError(
-            f"{name}: 'control' debe ser una lista no vacía de términos "
-            f"(nodo, dof, coef), p. ej. [(b, 'ux', 1.0), (a, 'ux', -1.0)].")
+        raise InvalidParameterError(
+            "'control' debe ser una lista no vacía de términos "
+            "(nodo, dof, coef), p. ej. [(b, 'ux', 1.0), (a, 'ux', -1.0)].")
     terms = []
     for k, term in enumerate(control):
         if isinstance(term, dict):
             unknown = set(term) - {'node', 'dof', 'coef'}
             if unknown or 'node' not in term or 'dof' not in term:
-                raise ValueError(
-                    f"{name}: el término {k} de 'control' debe tener las claves "
+                raise InvalidParameterError(
+                    f"el término {k} de 'control' debe tener las claves "
                     f"'node' y 'dof' (y opcionalmente 'coef'); recibido {term}.")
             node, dof, coef = term['node'], term['dof'], term.get('coef', 1.0)
         else:
             try:
                 node, dof, coef = term
             except (TypeError, ValueError):
-                raise ValueError(
-                    f"{name}: el término {k} de 'control' debe ser (nodo, dof, "
+                raise InvalidParameterError(
+                    f"el término {k} de 'control' debe ser (nodo, dof, "
                     f"coef) o {{node, dof, coef}}; recibido {term!r}.") from None
         coef = float(coef)
         if not isinstance(dof, str):
-            raise ValueError(f"{name}: dof {dof!r} del término {k} debe ser un nombre ('ux', …).")
+            raise InvalidParameterError(f"dof {dof!r} del término {k} debe ser un nombre ('ux', …).")
         if not math.isfinite(coef) or coef == 0.0:
-            raise ValueError(f"{name}: coef={coef} del término {k} debe ser finito y no nulo.")
+            raise InvalidParameterError(f"coef={coef} del término {k} debe ser finito y no nulo.")
         terms.append((node, dof, coef))
     return terms
 
@@ -466,10 +467,9 @@ class ArcLengthSolver:
                  small_strain_limit: float = SMALL_STRAIN_LIMIT_DEFAULT):
         from solidum.math.solvers.stability import validate_small_strain_limit
         self.assembler = assembler
-        name = type(self).__name__
         # Umbral del rango de pequeñas deformaciones (ADR 0045; decisión del
         # usuario del 2026-11-29: 1 %).
-        self.small_strain_limit = validate_small_strain_limit(small_strain_limit, name)
+        self.small_strain_limit = validate_small_strain_limit(small_strain_limit)
         # Estabilidad y rango por paso (ADR 0045): los deja el monitor al
         # cerrar ``solve``; ``current_step`` es el paso que citan sus avisos.
         self.stability = None
@@ -479,16 +479,14 @@ class ArcLengthSolver:
         # la magnitud tal como se declaró; ``_c``, el mismo orientado hacia el
         # objetivo (``_direction`` = ±1). Se construyen al resolver, sobre la
         # numeración de ecuaciones vigente.
-        self.control = None if control is None else normalize_control(control, name)
+        self.control = None if control is None else normalize_control(control)
         if control_target is not None:
             if self.control is None:
-                raise ValueError(
-                    f"{name}: control_target necesita 'control', la combinación de "
-                    f"grados de libertad cuyo valor se vigila.")
+                raise InvalidParameterError(
+                    "control_target necesita 'control', la combinación de "
+                    "grados de libertad cuyo valor se vigila.")
+            # Tipo y finitud: el gancho de la firma (ADR 0049, punto 4).
             control_target = float(control_target)
-            if not math.isfinite(control_target):
-                raise ValueError(
-                    f"{name}: control_target={control_target} debe ser un número finito.")
         self.control_target: float | None = control_target
         self._c: np.ndarray | None = None
         self._c_raw: np.ndarray | None = None
@@ -546,20 +544,19 @@ class ArcLengthSolver:
     def _first_step_spec(cls, initial_dl, initial_dlambda):
         """Valida la declaración del primer paso: ``(initial_dl, initial_dlambda)``
         con uno de los dos en ``None``."""
-        name = cls.__name__
         if initial_dl is not None and initial_dlambda is not None:
-            raise ValueError(
-                f"{name}: declarar sólo uno de 'initial_dlambda' (fracción de la carga "
-                f"de referencia en el primer paso, recomendado) o 'initial_dl' "
-                f"(longitud de arco en unidades de desplazamiento)."
+            raise InvalidParameterError(
+                "declarar sólo uno de 'initial_dlambda' (fracción de la carga "
+                "de referencia en el primer paso, recomendado) o 'initial_dl' "
+                "(longitud de arco en unidades de desplazamiento)."
             )
         if initial_dl is not None:
             if not float(initial_dl) > 0.0:
-                raise ValueError(f"{name}: initial_dl={initial_dl} debe ser > 0.")
+                raise InvalidParameterError(f"initial_dl={initial_dl} debe ser > 0.")
             return float(initial_dl), None
         dlam = ARCLENGTH_DEFAULT_INITIAL_DLAMBDA if initial_dlambda is None else float(initial_dlambda)
         if not dlam > 0.0:
-            raise ValueError(f"{name}: initial_dlambda={initial_dlambda} debe ser > 0.")
+            raise InvalidParameterError(f"initial_dlambda={initial_dlambda} debe ser > 0.")
         return None, dlam
 
     # ------------------------------------------------------------------

@@ -815,7 +815,10 @@ class TestDruckerPrager2D(unittest.TestCase):
         )
 
     def test_invalid_hypothesis_rejected(self):
-        with self.assertRaises(NotImplementedError):
+        # Un dato del YAML (``hypothesis: plane_stress``): marca de entrada,
+        # no ``NotImplementedError`` (ADR 0049, punto 1).
+        from solidum.core.errors import InvalidParameterError
+        with self.assertRaisesRegex(InvalidParameterError, r"^DruckerPrager2D: hypothesis="):
             DruckerPrager2D(E=1e4, nu=0.3, cohesion=1.0, phi_deg=30.0, hypothesis='plane_stress')
 
     def test_invalid_variant_rejected(self):

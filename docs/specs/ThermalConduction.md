@@ -135,10 +135,10 @@ parameters:
   - { name: k,       type: float | array-like, required: true,
       desc: "Conductividad térmica [W/(m·K)]. Escalar ⇒ isótropo, se expande a k·I.
              Matriz 2×2 o 3×3 ⇒ ortótropo/anisótropo; debe ser simétrica y definida positiva" }
-  - { name: c,       type: float, required: false, default: null,
+  - { name: c,       type: float, domain: positive, required: false, default: null,
       desc: "Calor específico [J/(kg·K)]. Opcional al construir; obligatorio solo
              en análisis transitorio (mismo criterio que density en ADR 0008)" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: positive, required: false, default: null,
       desc: "Densidad [kg/m³]. Opcional al construir; obligatoria solo en transitorio" }
 
 signature:

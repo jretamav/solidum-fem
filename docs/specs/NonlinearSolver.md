@@ -148,6 +148,15 @@ parameters:
   - { name: small_strain_limit,          type: float, required: false, default: 0.01,
       desc: "Umbral del rango de pequeñas deformaciones de los elementos que lo vigilan (SMALL_STRAIN_MEASURES): una deformación, > 0. Decisión del usuario del 2026-11-29 (ADR 0045)" }
 
+primitives:                # mapa convergence: (clase ConvergenceCriterion, ADR 0007; ADR 0049 punto 4)
+  ConvergenceCriterion:
+    - { name: rtol_force, type: float, domain: nonnegative, required: false, default: CONVERGENCE_RTOL_FORCE }
+    - { name: rtol_disp, type: float, domain: nonnegative, required: false, default: CONVERGENCE_RTOL_DISP }
+    - { name: atol_force_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ATOL_FORCE_FACTOR }
+    - { name: atol_disp_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ATOL_DISP_FACTOR }
+    - { name: roundoff_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ROUNDOFF_FACTOR }
+    - { name: roundoff_anchor_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ROUNDOFF_ANCHOR_FACTOR }
+
 requirements:
   - "Modelo con no-linealidad bien definida (material con tangente válida en todo el rango de carga)"
   - "Desplazamientos prescritos (Dirichlet no homogéneo y término g de las MPC) constantes en magnitud (se aplican proporcionalmente a λ)"

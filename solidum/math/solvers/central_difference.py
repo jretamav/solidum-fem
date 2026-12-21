@@ -56,7 +56,7 @@ Referencias:
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Annotated, Callable
 
 import numpy as np
 import scipy.sparse as sp
@@ -86,6 +86,8 @@ from solidum.math.solvers.linearization import start_analysis, warn_unstable_bas
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import Positive
 
 
 @SolverRegistry.register
@@ -184,8 +186,8 @@ class CentralDifferenceSolver(TransientTerminationMixin):
     def __init__(
         self,
         assembler,
-        t_end: float,
-        dt: float,
+        t_end: Annotated[float, Positive],
+        dt: Annotated[float, Positive],
         *,
         nonlinear: bool = False,
         rayleigh: dict | None = None,
@@ -197,15 +199,11 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         linear_algebra: str = "auto",
         record_internal_forces: bool = False,
     ):
-        if dt <= 0.0:
-            raise ValueError(f"CentralDifferenceSolver: dt={dt} debe ser positivo.")
-        if t_end <= 0.0:
-            raise ValueError(
-                f"CentralDifferenceSolver: t_end={t_end} debe ser positivo."
-            )
+        # Tipo, finitud y signo de t_end y dt: el gancho de la firma (ADR
+        # 0049, punto 4).
         if lumping != "lumped":
-            raise ValueError(
-                f"CentralDifferenceSolver: lumping='{lumping}' no soportado. "
+            raise InvalidParameterError(
+                f"lumping='{lumping}' no soportado. "
                 f"El esquema explícito requiere M diagonal — usa "
                 f"lumping='lumped' (ADR 0009 fase 2). Si la formulación "
                 f"requiere masa consistente, usa NewmarkSolver implícito."

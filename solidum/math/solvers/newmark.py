@@ -9,7 +9,7 @@ ensamblar el residuo dinámico no lineal y resolver iterativamente.
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Annotated, Callable
 
 import numpy as np
 import scipy.sparse as sp
@@ -42,6 +42,12 @@ from solidum.math.solvers.corrector import (
 )
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive
+
+#: Subdivisiones máximas del paso de los Newton dinámicos: ≥ 0, y el 0 tiene
+#: significado propio (ADR 0049, punto 4: la razón va en el mensaje).
+_SUBDIVISIONS = NonNegative.with_note("0 desactiva la subdivisión del paso")
 
 
 @SolverRegistry.register
@@ -135,8 +141,8 @@ class NewmarkSolver(TransientTerminationMixin):
     def __init__(
         self,
         assembler,
-        t_end: float,
-        dt: float,
+        t_end: Annotated[float, Positive],
+        dt: Annotated[float, Positive],
         *,
         beta: float = 0.25,
         gamma: float = 0.5,
@@ -148,10 +154,8 @@ class NewmarkSolver(TransientTerminationMixin):
         lumping: str = "consistent",
         record_internal_forces: bool = False,
     ):
-        if dt <= 0.0:
-            raise ValueError(f"NewmarkSolver: dt={dt} debe ser positivo.")
-        if t_end <= 0.0:
-            raise ValueError(f"NewmarkSolver: t_end={t_end} debe ser positivo.")
+        # Tipo, finitud y signo de t_end y dt: el gancho de la firma (ADR
+        # 0049, punto 4).
         self.assembler = assembler
         self.t_end = float(t_end)
         self.dt = float(dt)
@@ -481,8 +485,8 @@ class NewtonNewmarkSolver(NewmarkSolver):
     def __init__(
         self,
         assembler,
-        t_end: float,
-        dt: float,
+        t_end: Annotated[float, Positive],
+        dt: Annotated[float, Positive],
         *,
         convergence: ConvergenceCriterion | None = None,
         max_iter: int = 20,
@@ -497,7 +501,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
         linear_algebra: str = "auto",
         lumping: str = "consistent",
         record_internal_forces: bool = False,
-        max_subdivisions: int = 6,
+        max_subdivisions: Annotated[int, _SUBDIVISIONS] = 6,
     ):
         super().__init__(
             assembler, t_end, dt,
@@ -506,10 +510,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
             linear_algebra=linear_algebra, lumping=lumping,
             record_internal_forces=record_internal_forces,
         )
-        if int(max_subdivisions) != max_subdivisions or max_subdivisions < 0:
-            raise ValueError(
-                f"{type(self).__name__}: max_subdivisions={max_subdivisions} debe ser un "
-                f"entero ≥ 0 (0 desactiva la subdivisión del paso).")
+        # max_subdivisions: entero ≥ 0, el gancho de la firma (ADR 0049).
         self.max_subdivisions = int(max_subdivisions)
         self.n_subdivisions = 0
         # Repeticiones de paso por la revisión del paso convergido (ADR 0041).
@@ -810,8 +811,8 @@ class HHTSolver(NewmarkSolver):
     def __init__(
         self,
         assembler,
-        t_end: float,
-        dt: float,
+        t_end: Annotated[float, Positive],
+        dt: Annotated[float, Positive],
         *,
         alpha: float = -0.05,
         beta: float | None = None,
@@ -825,8 +826,8 @@ class HHTSolver(NewmarkSolver):
         record_internal_forces: bool = False,
     ):
         if not (-1.0 / 3.0 - 1.0e-12 <= alpha <= 0.0 + 1.0e-12):
-            raise ValueError(
-                f"HHTSolver: alpha={alpha} fuera del rango [-1/3, 0]. "
+            raise InvalidParameterError(
+                f"alpha={alpha} fuera del rango [-1/3, 0]. "
                 "Valores fuera de este rango pierden estabilidad incondicional u orden 2."
             )
         beta_eff, gamma_eff = _hht_autoderive_beta_gamma(alpha)
@@ -1063,8 +1064,8 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
     def __init__(
         self,
         assembler,
-        t_end: float,
-        dt: float,
+        t_end: Annotated[float, Positive],
+        dt: Annotated[float, Positive],
         *,
         alpha: float = -0.05,
         convergence: ConvergenceCriterion | None = None,
@@ -1080,11 +1081,11 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         linear_algebra: str = "auto",
         lumping: str = "consistent",
         record_internal_forces: bool = False,
-        max_subdivisions: int = 6,
+        max_subdivisions: Annotated[int, _SUBDIVISIONS] = 6,
     ):
         if not (-1.0 / 3.0 - 1.0e-12 <= alpha <= 0.0 + 1.0e-12):
-            raise ValueError(
-                f"NewtonHHTSolver: alpha={alpha} fuera del rango [-1/3, 0]. "
+            raise InvalidParameterError(
+                f"alpha={alpha} fuera del rango [-1/3, 0]. "
                 "Valores fuera de este rango pierden estabilidad incondicional u orden 2."
             )
         beta_eff, gamma_eff = _hht_autoderive_beta_gamma(alpha)

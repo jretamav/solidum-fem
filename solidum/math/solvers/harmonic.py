@@ -47,6 +47,7 @@ from solidum.math.damping import resolve_rayleigh_config
 from solidum.math.solvers._shared import LinearizedStateMixin, _log, reject_follower_loads
 from solidum.registry import SolverRegistry
 from solidum.results import HarmonicResult, reaction_dofs, reaction_labels, reactions_from_residual
+from solidum.core.errors import InvalidParameterError
 
 
 @SolverRegistry.register
@@ -115,33 +116,33 @@ class HarmonicSolver(LinearizedStateMixin):
         if omega is not None:
             omega_arr = np.asarray(omega, dtype=float).reshape(-1)
             if omega_arr.size == 0:
-                raise ValueError("HarmonicSolver: omega vacío.")
+                raise InvalidParameterError("omega vacío.")
             if np.any(omega_arr <= 0.0):
-                raise ValueError(
-                    "HarmonicSolver: todas las frecuencias deben ser "
+                raise InvalidParameterError(
+                    "todas las frecuencias deben ser "
                     "positivas (ω = 0 ⇒ análisis estático)."
                 )
         else:
             if omega_min is None or omega_max is None:
-                raise ValueError(
-                    "HarmonicSolver: pasar `omega` o "
+                raise InvalidParameterError(
+                    "pasar `omega` o "
                     "(`omega_min`, `omega_max`, `n_omega`)."
                 )
             if omega_min <= 0.0 or omega_max <= omega_min:
-                raise ValueError(
-                    f"HarmonicSolver: rango inválido "
+                raise InvalidParameterError(
+                    f"rango inválido "
                     f"omega_min={omega_min}, omega_max={omega_max}. "
                     f"Se requiere 0 < omega_min < omega_max."
                 )
             if n_omega < 1:
-                raise ValueError(f"HarmonicSolver: n_omega={n_omega} < 1.")
+                raise InvalidParameterError(f"n_omega={n_omega} < 1.")
             if scale == "linear":
                 omega_arr = np.linspace(omega_min, omega_max, n_omega)
             elif scale == "log":
                 omega_arr = np.geomspace(omega_min, omega_max, n_omega)
             else:
-                raise ValueError(
-                    f"HarmonicSolver: scale='{scale}' no soportado. "
+                raise InvalidParameterError(
+                    f"scale='{scale}' no soportado. "
                     f"Admitidos: 'linear', 'log'."
                 )
 

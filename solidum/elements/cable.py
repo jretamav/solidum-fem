@@ -20,10 +20,10 @@ from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 
-def _unstressed_length(type_name: str, element_id: int, L_geo: float,
-                       L0: float | None) -> float:
+def _unstressed_length(L_geo: float, L0: float | None) -> float:
     """Longitud sin tensión del cable, validada.
 
     Por defecto es la longitud geométrica entre nodos (cable sin tensión en
@@ -32,7 +32,7 @@ def _unstressed_length(type_name: str, element_id: int, L_geo: float,
     deja flojo.
     """
     if L_geo == 0.0:
-        raise ValueError("La longitud del cable no puede ser cero.")
+        raise InvalidParameterError("la longitud del cable no puede ser cero.")
     if L0 is None:
         return L_geo
     # Positiva y finita: la comprueba la firma del constructor (ADR 0049).
@@ -80,7 +80,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
         if len(nodes) != 2:
-            raise ValueError("El elemento Cable2DCorot requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
         self.A = A
         super().__init__(element_id, nodes, material)
@@ -90,7 +90,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
         dx0, dy0 = coords2[0] - coords1[0], coords2[1] - coords1[1]
         self._dX = (dx0, dy0)
         self._L_geo = math.sqrt(dx0**2 + dy0**2)
-        self.L0 = _unstressed_length("Cable2DCorot", element_id, self._L_geo, L0)
+        self.L0 = _unstressed_length(self._L_geo, L0)
         # ``L_geo − L0``: el alargamiento inicial del cable pretensado (cero
         # exacto si L0 es la geométrica).
         self._initial_elongation = self._L_geo - self.L0
@@ -272,7 +272,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
         if len(nodes) != 2:
-            raise ValueError("El elemento Cable3DCorot requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
         self.A = A
         super().__init__(element_id, nodes, material)
@@ -284,7 +284,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
         dx0, dy0, dz0 = c2[0] - c1[0], c2[1] - c1[1], z2_0 - z1_0
         self._dX = (dx0, dy0, dz0)
         self._L_geo = math.sqrt(dx0**2 + dy0**2 + dz0**2)
-        self.L0 = _unstressed_length("Cable3DCorot", element_id, self._L_geo, L0)
+        self.L0 = _unstressed_length(self._L_geo, L0)
         # ``L_geo − L0``: el alargamiento inicial (ver Cable2DCorot).
         self._initial_elongation = self._L_geo - self.L0
 

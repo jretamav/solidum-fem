@@ -54,7 +54,7 @@ admission:                # la de la 2D (Q5: programa principal, usuario, 2026-1
 
 parameters:
   - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto [Pa]" }
-  - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
+  - { name: nu,         type: float, domain: nonnegative, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
   - { name: f_t,        type: float, required: true,  desc: "Resistencia a tracción [Pa]" }
   - { name: G_f,        type: float, required: true,  desc: "Energía de fractura en tracción [N/m]" }
   - { name: f_c,        type: float, required: false, default: null, desc: "Resistencia a compresión uniaxial [Pa]; sin ella d⁻ ≡ 0" }

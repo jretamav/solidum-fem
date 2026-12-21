@@ -35,7 +35,9 @@ from solidum.core.parameters import (
     VALID, Positive, NonNegative, check_call, check_value, parameter_plan, validated_classes,
 )
 from solidum.registry import Registry
-from solidum.tools.spec import parse_spec, parameter_domains, primitive_domains
+from solidum.tools.spec import (
+    inherited_parameter_domains, parse_spec, primitive_domains,
+)
 from solidum.user import available_user_modules, load_user_module
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +99,51 @@ def test_firma_envuelta_anotada_sin_kwargs(cls):
     assert plan.unresolved == (), f"{cls.__name__}: anotaciones no evaluables {plan.unresolved}"
 
 
+def test_todo_marcador_esta_en_un_constructor_envuelto():
+    """Un marcador (``Positive``, ``NonNegative``) sólo actúa en un
+    ``__init__`` que el gancho envuelve. En un ayudante (función de módulo,
+    método, ``staticmethod`` o ``classmethod``), en una clase sin registro ni
+    ``validated_init`` o en una base cuyo ``__init__`` sólo se alcanza por
+    ``super()`` desde otro constructor, sería documentación: si además se
+    borró la comprobación del código, el dominio desaparecería en silencio
+    (revisión del plan del paso 2b, R4; del diff, Q2). Con el paquete entero
+    importado, para no depender de qué importaron otras pruebas."""
+    import inspect
+    import sys
+    from _paquete_completo import importar_todo_solidum
+    importar_todo_solidum()
+    clases, funciones = [], []
+    for mod in list(sys.modules.values()):
+        if not (getattr(mod, "__name__", "") or "").startswith("solidum."):
+            continue
+        for obj in list(vars(mod).values()):
+            if getattr(obj, "__module__", None) != mod.__name__:
+                continue
+            if isinstance(obj, type):
+                clases.append(obj)
+            elif inspect.isfunction(obj):
+                funciones.append(obj)
+    envueltos = {inspect.unwrap(k.__dict__["__init__"]) for k in clases
+                 if getattr(k.__dict__.get("__init__"), "__solidum_validated__", False)}
+    candidatas = [(f.__qualname__, f) for f in funciones]
+    for k in clases:
+        for nombre, v in vars(k).items():
+            if isinstance(v, (staticmethod, classmethod)):
+                v = v.__func__
+            if not inspect.isfunction(v) or getattr(v, "__solidum_validated__", False):
+                continue
+            candidatas.append((f"{k.__qualname__}.{nombre}", inspect.unwrap(v)))
+    sueltos = []
+    for nombre, f in candidatas:
+        try:
+            marcados = [e.name for e in parameter_plan(f).entries if e.spec and e.spec.domains]
+        except (TypeError, ValueError):   # firma no inspeccionable (p. ej. de C)
+            continue
+        if marcados and f not in envueltos:
+            sueltos.append(f"{f.__module__}.{nombre}: {marcados}")
+    assert not sueltos, "marcadores que no actúan:\n" + "\n".join(sorted(set(sueltos)))
+
+
 @pytest.mark.parametrize("cls", [c for _, c in COMPONENTES], ids=IDS)
 def test_los_valores_por_omision_cumplen_su_anotacion(cls):
     init, excluded = _original(cls)
@@ -131,7 +178,11 @@ def _mutaciones(spec):
         if float not in spec.kinds:
             out.append(3.5)
         for d in spec.domains:
-            out.extend([-1.0] if d is NonNegative else [0.0, -1.0])
+            # Derivadas del dominio, no de la identidad del marcador: vale
+            # también para un marcador con nota (``with_note``) o uno nuevo.
+            fuera = [v for v in (0.0, -1.0) if not d.accepts(v)]
+            assert fuera, f"{d!r}: ninguna mutación de prueba fuera del dominio"
+            out.extend(fuera)
     return out
 
 
@@ -208,7 +259,7 @@ def test_los_dominios_de_la_firma_estan_en_la_spec(cls):
     if spec is None:
         assert not firma, f"{cls.__name__} marca {firma} y no tiene spec"
         return
-    assert parameter_domains(spec) == firma
+    assert inherited_parameter_domains(spec, SPECS) == firma
 
 
 def test_los_dominios_de_los_primitivos_estan_en_una_spec():
@@ -232,8 +283,16 @@ def test_la_unica_excepcion_de_d1_admite_el_cero():
     de un solo parámetro, paso 2b) no son de D1. Un ``NonNegative`` nuevo en
     estas clases es otro «cero con significado propio» y se le dice al
     usuario (cláusula de D1)."""
-    geometricos = ("ElementRegistry:", "SectionRegistry:", "ConstraintRegistry:", "primitivo:")
-    no_negativos = [(cls.__name__, n) for e, cls in COMPONENTES if e.startswith(geometricos)
+    geometricos = ("ElementRegistry:", "SectionRegistry:", "ConstraintRegistry:")
+    # Un primitivo es geométrico si lo declara la spec de un elemento, una
+    # sección o una restricción (las fibras, ``Bond``); no lo es el mapa
+    # ``convergence:`` de un solver (``ConvergenceCriterion``).
+    primitivos_geometricos = {clase for s in SPECS.values()
+                              if s.kind in ("element", "section", "constraint")
+                              for clase in primitive_domains(s)}
+    no_negativos = [(cls.__name__, n) for e, cls in COMPONENTES
+                    if e.startswith(geometricos) or (e.startswith("primitivo:")
+                                                     and cls.__name__ in primitivos_geometricos)
                     for n, d in _dominios_de_la_firma(cls).items() if d == NonNegative.name]
     assert no_negativos == [("CircularPatch", "r_inner")]
     assert Positive.accepts(1e-300) and not Positive.accepts(0.0)

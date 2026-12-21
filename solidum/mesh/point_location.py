@@ -40,7 +40,7 @@ def inside_reference_cell(cell: str, xi, tol: float = INSIDE_TOL) -> bool:
         return bool(np.all(np.abs(xi) <= 1.0 + tol))
     if cell in ("tri", "tet"):
         return bool(np.all(xi >= -tol) and xi.sum() <= 1.0 + tol)
-    raise ValueError(f"celda de referencia desconocida: {cell!r}")
+    raise ValueError(f"celda de referencia desconocida: {cell!r}")  # clase C: REFERENCE_CELL es un atributo de la clase del elemento
 
 
 def shape_values(element, xi) -> np.ndarray:

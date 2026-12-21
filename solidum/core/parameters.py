@@ -39,7 +39,16 @@ pruebas comprueba una vez que cumplen su anotación y su marcador.
 
 Un error lleva todos los problemas de la llamada (``problems``) y nombra la
 clase y, en un elemento, su id: ``Truss2D(id=3): A debe ser positivo (se
-recibió -1.0).``
+recibió -1.0).`` El envoltorio también pone el componente delante de todo
+``InvalidParameterError`` que lance el constructor original (o el
+``from_yaml`` de la clase, que se envuelve igual): el texto del constructor
+no lleva el nombre del objeto que se construye
+(:meth:`InvalidParameterError.locate`).
+
+Si el rechazo de un dominio merece una explicación, el marcador la lleva:
+``NonNegative.with_note("El ablandamiento (H < 0) requiere una
+regularización no implementada")`` es el mismo dominio y su texto se añade
+al mensaje. Un marcador sólo actúa en un ``__init__`` envuelto.
 """
 from __future__ import annotations
 
@@ -67,20 +76,33 @@ __all__ = [
 class ParameterDomain:
     """Marcador del dominio de un parámetro numérico escalar, para
     ``Annotated[float, Positive]``. ``name`` es el valor de la clave
-    ``domain`` del bloque ``parameters`` de la spec."""
+    ``domain`` del bloque ``parameters`` de la spec.
 
-    __slots__ = ("name", "_ok", "text")
+    Si el rechazo merece una explicación (por qué el dominio es ése, qué
+    significa el valor límite), el marcador la lleva con :meth:`with_note`:
+    es el mismo dominio (mismo ``name``) y el gancho añade la nota al texto.
+    Así la regla y su explicación tienen una sola fuente. La identidad (y el
+    ``hash``) es la del objeto: no se define ``__eq__``."""
 
-    def __init__(self, name: str, ok, text: str):
+    __slots__ = ("name", "_ok", "text", "note")
+
+    def __init__(self, name: str, ok, text: str, note: str | None = None):
         self.name = name
         self._ok = ok
         self.text = text
+        self.note = note
 
     def accepts(self, x: float) -> bool:
         return bool(self._ok(x))
 
+    def with_note(self, note: str) -> "ParameterDomain":
+        """El mismo dominio con una explicación para el mensaje de rechazo
+        (una frase completa: «Es el paso temporal en segundos; …»)."""
+        return ParameterDomain(self.name, self._ok, self.text, note.strip().rstrip("."))
+
     def __repr__(self) -> str:
-        return {"positive": "Positive", "nonnegative": "NonNegative"}.get(self.name, self.name)
+        base = {"positive": "Positive", "nonnegative": "NonNegative"}.get(self.name, self.name)
+        return base if self.note is None else f"{base}.with_note({self.note!r})"
 
 
 #: Magnitud estrictamente positiva (área, espesor, inercias, módulo…).
@@ -282,7 +304,8 @@ def check_value(spec: ScalarSpec, value, default_is_none: bool):
                 normalized = int(x)
         for domain in spec.domains:
             if not domain.accepts(x):
-                return f"{domain.text} (se recibió {_show(value)})"
+                note = "" if domain.note is None else f". {domain.note}"
+                return f"{domain.text} (se recibió {_show(value)}){note}"
         return normalized
     return f"debe ser {_expected(kinds)} (se recibió {_show(value)})"
 
@@ -394,9 +417,9 @@ def _check_with_plan(plan: ParameterPlan, obj, args: tuple, kwargs: dict):
                 new_kwargs = dict(kwargs)
             new_kwargs[name] = verdict
     if problems:
-        label = _label(obj, plan, args, kwargs)
-        texts = [f"{label}: {p}." for p in problems]
-        raise InvalidParameterError(f"{label}: {'; '.join(problems)}.", texts)
+        texts = [f"{p}." for p in problems]
+        error = InvalidParameterError(f"{'; '.join(problems)}.", texts)
+        raise error.locate(_label(obj, plan, args, kwargs), obj)
     return (args if new_args is None else tuple(new_args),
             kwargs if new_kwargs is None else new_kwargs)
 
@@ -426,9 +449,14 @@ def install(cls) -> None:
     propio (un ``NamedTuple``), un ``__init__`` que no es una función de
     Python y un tipo que no admite atributos (``int``). Una clase con el
     ``__init__`` y el ``__new__`` de ``object`` es un componente sin
-    parámetros: recibe uno de firma ``()``."""
+    parámetros: recibe uno de firma ``()``.
+
+    Un ``InvalidParameterError`` que lanza el constructor original sale con
+    el componente delante (:meth:`InvalidParameterError.locate`); también el
+    de su ``from_yaml``, que se envuelve igual."""
     if not isinstance(cls, type):
         return
+    _install_from_yaml(cls)
     init = _effective_init(cls)
     if getattr(init, _SENTINEL, False):
         return
@@ -446,14 +474,45 @@ def install(cls) -> None:
     def __init__(self, *args, **kwargs):
         if not plan_cell:
             plan_cell.append(parameter_plan(init, excluded))
-        args, kwargs = _check_with_plan(plan_cell[0], self, args, kwargs)
-        init(self, *args, **kwargs)
+        plan = plan_cell[0]
+        args, kwargs = _check_with_plan(plan, self, args, kwargs)
+        try:
+            init(self, *args, **kwargs)
+        except InvalidParameterError as error:
+            error.locate(_label(self, plan, args, kwargs), self)
+            raise
 
     setattr(__init__, _SENTINEL, True)
     try:
         cls.__init__ = __init__
     except TypeError:  # tipo inmutable
         return
+
+
+def _install_from_yaml(cls) -> None:
+    """Envuelve el ``from_yaml`` efectivo de ``cls`` (si lo tiene) para que
+    sus errores lleven el componente, como los del constructor: la regla del
+    texto es una sola, «no escribas el nombre del componente» (ADR 0049,
+    punto 4). Idempotente, como :func:`install`."""
+    raw = None
+    for klass in cls.__mro__:
+        if "from_yaml" in klass.__dict__:
+            raw = klass.__dict__["from_yaml"]
+            break
+    if not isinstance(raw, classmethod) or getattr(raw.__func__, _SENTINEL, False):
+        return
+    func = raw.__func__
+
+    @functools.wraps(func)
+    def from_yaml(klass, *args, **kwargs):
+        try:
+            return func(klass, *args, **kwargs)
+        except InvalidParameterError as error:
+            error.locate(klass.__name__, klass)
+            raise
+
+    setattr(from_yaml, _SENTINEL, True)
+    cls.from_yaml = classmethod(from_yaml)
 
 
 _VALIDATED: list = []

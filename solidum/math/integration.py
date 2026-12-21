@@ -1,6 +1,7 @@
 # solidum_fem/solidum/math/integration.py
 import numpy as np
 from solidum.registry import QuadratureRegistry
+from solidum.core.errors import InvalidParameterError
 
 class GaussQuadrature:
     @staticmethod
@@ -278,7 +279,7 @@ def resolve_quadrature(quadrature, default_key: str, family: str):
         try:
             points, weights = quadrature
         except (TypeError, ValueError) as exc:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"quadrature={quadrature!r} no es ni una clave del registro "
                 f"({sorted(QuadratureRegistry._rules)}) ni una tupla (points, weights)."
             ) from exc
@@ -286,12 +287,12 @@ def resolve_quadrature(quadrature, default_key: str, family: str):
     points = list(points)
     weights = list(weights)
     if family not in _REFERENCE_MEASURE:
-        raise ValueError(f"Familia de cuadratura desconocida: {family!r}.")
+        raise InvalidParameterError(f"Familia de cuadratura desconocida: {family!r}.")
     measure = float(np.sum(weights))
     expected = _REFERENCE_MEASURE[family]
     dim = len(points[0]) if points else 0
     if dim != _REFERENCE_DIM[family] or abs(measure - expected) > 1e-9 * max(1.0, expected):
-        raise ValueError(
+        raise InvalidParameterError(
             f"Regla de cuadratura {key or quadrature!r} incompatible con la familia "
             f"{family!r}: suma de pesos {measure:.6g} (esperada {expected:.6g}) y "
             f"puntos de dimensión {dim} (esperada {_REFERENCE_DIM[family]})."

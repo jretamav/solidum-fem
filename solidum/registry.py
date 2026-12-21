@@ -24,19 +24,29 @@ Un objeto de familia se construye con ``cls(**datos)``; si su clase declara
 el método de clase ``from_yaml(data, resolve)``, el lector lo usa en su
 lugar y le pasa ``resolve(registro, id, contexto)`` para las referencias a
 objetos de otras familias ya construidas (ADR 0021 §2).
+
+Al registrar una clase, su ``__init__`` efectivo y su ``from_yaml`` quedan
+envueltos (ADR 0049, punto 4): el ``__init__`` comprueba antes de construir
+los escalares de la firma anotada, y los dos ponen el componente delante de
+todo ``InvalidParameterError`` que lance la construcción (``Quad4(id=12):
+…``; encadenado si un componente se construye dentro de otro). Un nombre que
+no está registrado lanza ``UnknownComponentError`` (marca de entrada; es
+también ``KeyError``).
 """
 from __future__ import annotations
 
 from typing import Any, Callable, ClassVar, Dict, Type
 
+from solidum.core.errors import UnknownComponentError
 from solidum.core.parameters import install as _install_parameter_check
 
 
 def _store(items: Dict[str, Type], name: str, klass: Type, label: str) -> None:
     """Inscribe ``klass`` bajo ``name`` avisando si pisa a otra clase distinta,
     y envuelve su ``__init__`` efectivo con la comprobación de su firma
-    anotada (ADR 0049, punto 4: :func:`solidum.core.parameters.install`), la
-    misma por cualquier camino que construya el objeto (YAML o guion).
+    anotada y su ``from_yaml`` con la ubicación de los errores (ADR 0049,
+    punto 4: :func:`solidum.core.parameters.install`), lo mismo por
+    cualquier camino que construya el objeto (YAML o guion).
 
     Con el descubrimiento recursivo el ganador de una colisión dependía del
     orden de importación, en silencio. Re-registrar el mismo objeto (p. ej.
@@ -155,7 +165,7 @@ class Registry:
     @classmethod
     def create(cls, name: str, **kwargs) -> Any:
         if name not in cls._items:
-            raise ValueError(
+            raise UnknownComponentError(
                 f"{cls._label()} '{name}' no registrado. "
                 f"Disponibles: {sorted(cls._items.keys())}"
             )
@@ -175,11 +185,12 @@ class Registry:
 
         Raises
         ------
-        KeyError
-            Si ``name`` no está registrado.
+        UnknownComponentError
+            Si ``name`` no está registrado (es ``KeyError`` y lleva la marca
+            de entrada: un nombre desconocido es un dato inválido, ADR 0049).
         """
         if name not in cls._items:
-            raise KeyError(
+            raise UnknownComponentError(
                 f"{cls._label()} '{name}' no registrado. "
                 f"Disponibles: {sorted(cls._items.keys())}"
             )
@@ -265,7 +276,7 @@ class QuadratureRegistry:
     @classmethod
     def get(cls, name: str) -> tuple:
         if name not in cls._rules:
-            raise ValueError(
+            raise UnknownComponentError(
                 f"Cuadratura '{name}' no registrada. "
                 f"Disponibles: {sorted(cls._rules.keys())}"
             )

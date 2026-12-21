@@ -150,17 +150,16 @@ class IsotropicDamageCrackBand2D(CrackBandMixin, IsotropicDamage2D):
                  integration: str = DEFAULT_INTEGRATION,
                  density: float | None = None,
                  softening: str = DEFAULT_SOFTENING):
-        owner = type(self).__name__
-        validate_crack_band_parameters(owner, E, nu, f_t, G_f, damage_max, density)
+        validate_crack_band_parameters(E, nu, f_t, G_f, damage_max, density)
         self.equivalent_strain, self._measure_code, self.k = parse_equivalent_strain(
-            owner, equivalent_strain, k, allowed=CRACK_BAND_EQUIVALENT_STRAINS)
-        self._integration_code = parse_integration(owner, integration)
+            equivalent_strain, k, allowed=CRACK_BAND_EQUIVALENT_STRAINS)
+        self._integration_code = parse_integration(integration)
         self._ratio = NO_STEP_RATIO
         self.E = float(E)
         self.f_t = float(f_t)
         self.G_f = float(G_f)
         self.kappa_0 = self.f_t / self.E
-        self._set_softening(owner, softening)
+        self._set_softening(softening)
         self.damage_max = float(damage_max)
         self.elastic_base = Elastic2D(E, nu, hypothesis=hypothesis)
         self.density = density

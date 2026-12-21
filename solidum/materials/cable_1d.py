@@ -3,7 +3,10 @@
 
 Ver docs/specs/CableMaterial1D.md para la especificación completa.
 """
+from typing import Annotated
+
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
 from solidum.registry import MaterialRegistry
 
 
@@ -36,13 +39,9 @@ class CableMaterial1D(Material):
     IS_UNILATERAL = True
     STATE_SCHEMA = {}
 
-    def __init__(self, E: float, density: float | None = None):
-        if E <= 0:
-            raise ValueError(f"CableMaterial1D: E debe ser > 0, se recibió {E}.")
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"CableMaterial1D: density={density} no puede ser negativa."
-            )
+    def __init__(self, E: Annotated[float, Positive],
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
         self.E = E
         self.density = density
 

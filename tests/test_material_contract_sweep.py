@@ -63,6 +63,7 @@ import numpy as np
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import solidum  # noqa: F401  — dispara el autodiscover que puebla el registro
+from solidum.core.errors import InvalidParameterError
 from solidum.core.material import Material
 from solidum.registry import MaterialRegistry, Registry
 
@@ -649,7 +650,9 @@ def _variantes(nombre):
     for h in ("plane_stress", "plane_strain"):
         try:
             out.append(MaterialRegistry.create(nombre, **MUESTRAS[nombre], hypothesis=h))
-        except NotImplementedError:
+        except InvalidParameterError as exc:
+            if "hypothesis" not in str(exc):
+                raise
             continue          # una hipótesis que el material no admite
     return out
 

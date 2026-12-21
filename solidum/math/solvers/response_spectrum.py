@@ -37,7 +37,7 @@ Referencias:
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Annotated, Callable
 
 import numpy as np
 
@@ -60,6 +60,8 @@ from solidum.results import (
     reaction_labels,
     reactions_from_residual,
 )
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive
 
 
 def spectrum_from_sa(spectrum_sa_fn: Callable[[float], float]) -> Callable[[float], float]:
@@ -216,26 +218,20 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
         self,
         assembler,
         *,
-        n_modes: int,
+        n_modes: Annotated[int, Positive],
         direction: np.ndarray | list | dict,
         spectrum: Callable[[float], float] | dict,
         combination: str = "SRSS",
-        damping: float = 0.05,
+        damping: Annotated[float, NonNegative] = 0.05,
         sigma: float = 0.0,
         lumping: str = "consistent",
     ):
-        if n_modes < 1:
-            raise ValueError(
-                f"ResponseSpectrumSolver: n_modes={n_modes} < 1."
-            )
+        # Tipo, finitud y signo de n_modes y damping: el gancho de la firma
+        # (ADR 0049, punto 4).
         if combination not in ("SRSS", "CQC"):
-            raise ValueError(
-                f"ResponseSpectrumSolver: combination='{combination}' "
+            raise InvalidParameterError(
+                f"combination='{combination}' "
                 f"no admitido. Valores: 'SRSS', 'CQC'."
-            )
-        if damping < 0.0:
-            raise ValueError(
-                f"ResponseSpectrumSolver: damping={damping} negativo."
             )
 
         self.assembler = assembler

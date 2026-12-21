@@ -47,6 +47,7 @@ from solidum.materials._softening import (
     evaluate_damage_law,
     parse_softening,
 )
+from solidum.core.errors import InvalidParameterError
 
 # Medidas que admiten las variantes; Rankine por omisión (decisión del
 # usuario, 2026-11-11, Q1 de la spec).
@@ -125,18 +126,18 @@ def implex_update(eps_eq, kappa_n, kappa_prev, d_n, err_n, ratio, E, kappa_0, to
     return d_tilde, kappa_new, kappa_n, abs(d_impl - d_tilde)
 
 
-def parse_integration(owner: str, integration) -> int:
+def parse_integration(integration) -> int:
     """Código de la integración (``'implicit'`` o ``'impl-ex'``)."""
     code = INTEGRATION_CODES.get(integration) if isinstance(integration, str) else None
     if code is None:
-        raise ValueError(
-            f"{owner}: integration={integration!r} no válida; use 'implicit' (por omisión) "
+        raise InvalidParameterError(
+            f"integration={integration!r} no válida; use 'implicit' (por omisión) "
             f"o 'impl-ex' (Oliver, Huespe y Cante 2008; requiere un solver que declare su "
             f"pseudo-tiempo, ADR 0034).")
     return code
 
 
-def validate_crack_band_parameters(owner: str, E, nu, f_t, G_f, damage_max, density) -> None:
+def validate_crack_band_parameters(E, nu, f_t, G_f, damage_max, density) -> None:
     """Validación temprana de los parámetros de la variante."""
     for name, value in (("E", E), ("f_t", f_t), ("G_f", G_f)):
         try:
@@ -144,13 +145,13 @@ def validate_crack_band_parameters(owner: str, E, nu, f_t, G_f, damage_max, dens
         except (TypeError, ValueError):
             ok = False
         if not ok:
-            raise ValueError(f"{owner}: {name} debe ser un número finito > 0 (recibido {value!r}).")
+            raise InvalidParameterError(f"{name} debe ser un número finito > 0 (recibido {value!r}).")
     if not (-1.0 < float(nu) < 0.5):
-        raise ValueError(f"{owner}: nu debe estar en (−1, 0.5) (recibido {nu!r}).")
+        raise InvalidParameterError(f"nu debe estar en (−1, 0.5) (recibido {nu!r}).")
     if not (0.0 < float(damage_max) < 1.0):
-        raise ValueError(f"{owner}: damage_max debe estar en (0, 1) (recibido {damage_max!r}).")
+        raise InvalidParameterError(f"damage_max debe estar en (0, 1) (recibido {damage_max!r}).")
     if density is not None and density < 0.0:
-        raise ValueError(f"{owner}: density={density} no puede ser negativa.")
+        raise InvalidParameterError(f"density={density} no puede ser negativa.")
 
 
 class CrackBandMixin:
@@ -162,8 +163,8 @@ class CrackBandMixin:
     métodos.
     """
 
-    def _set_softening(self, owner: str, softening) -> None:
-        self._softening_code = parse_softening(owner, softening)
+    def _set_softening(self, softening) -> None:
+        self._softening_code = parse_softening(softening)
         self.w_c = (float(hordijk_critical_opening(self.f_t, self.G_f))
                     if self._softening_code == HORDIJK else 0.0)
 
@@ -233,18 +234,18 @@ class CrackBandMixin:
         h = float(characteristic_length)
         name = type(self).__name__
         if not (math.isfinite(h) and h > 0.0):
-            raise ValueError(f"{name}: longitud característica h = {h} no válida (> 0).")
+            raise InvalidParameterError(f"{name}: longitud característica h = {h} no válida (> 0).")
         h_max = self.characteristic_length_limit
         if h >= h_max:
             params = (f"E = {self.E:.4g}, G_f = {self.G_f:.4g}, f_t = {self.f_t:.4g}, "
                       f"ℓ_ch = E·G_f/f_t² = {self.characteristic_length:.4g}")
             if self._softening_code == HORDIJK:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}: la longitud característica h = {h:.4g} supera el límite de la "
                     f"ley de Hordijk h_max = {HORDIJK_H_MAX_FACTOR:.4f}·ℓ_ch = {h_max:.4g} "
                     f"({params}): la respuesta tendría retroceso en el pico (el daño saltaría "
                     f"y la energía disipada superaría G_f/h). Use elementos más pequeños.")
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{name}: la longitud característica h = {h:.4g} supera el límite "
                 f"h_max = 2·E·G_f/f_t² = {h_max:.4g} ({params}): la rama de ablandamiento "
                 f"tendría retroceso en el propio material (la energía elástica en el pico ya "

@@ -12,6 +12,7 @@ from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
 from solidum.core.element_forces import axial_end_forces
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 
 class _TrussLine(LineElementMixin):
@@ -136,7 +137,7 @@ class Truss2D(_TrussLine, Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
         if len(nodes) != 2:
-            raise ValueError("El elemento Truss2D requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
         self.A = A
         super().__init__(element_id, nodes, material)
@@ -146,7 +147,7 @@ class Truss2D(_TrussLine, Element):
         dx, dy = coords2[0] - coords1[0], coords2[1] - coords1[1]
         self.L0 = math.sqrt(dx**2 + dy**2)
         if self.L0 == 0.0:
-            raise ValueError("La longitud del elemento no puede ser cero.")
+            raise InvalidParameterError("la longitud del elemento no puede ser cero.")
         self.c = dx / self.L0
         self.s = dy / self.L0
         # Un único punto de integración con deformación uniforme: h = L.
@@ -374,7 +375,7 @@ class Truss3D(_TrussLine, Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
         if len(nodes) != 2:
-            raise ValueError("El elemento Truss3D requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
         self.A = A
         super().__init__(element_id, nodes, material)
@@ -390,7 +391,7 @@ class Truss3D(_TrussLine, Element):
         dx, dy, dz = x2 - x1, y2 - y1, z2 - z1
         self.L0 = math.sqrt(dx**2 + dy**2 + dz**2)
         if self.L0 == 0.0:
-            raise ValueError("La longitud del elemento no puede ser cero.")
+            raise InvalidParameterError("la longitud del elemento no puede ser cero.")
 
         self.cx = dx / self.L0
         self.cy = dy / self.L0

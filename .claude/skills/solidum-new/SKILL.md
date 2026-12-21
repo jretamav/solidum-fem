@@ -64,7 +64,8 @@ Si faltan `kind` o `Name`, dedúcelos de la petición o de la spec; pregunta só
 
 ## Convenciones del proyecto
 
-- **Firma del constructor anotada** (ADR 0049, punto 4): anota cada parámetro; el registro comprueba con la firma, antes de construir, el tipo y la finitud de los escalares (`float`, `int`, `bool`, `str` y sus uniones con `None`), la falta de obligatorios y las claves desconocidas, y entrega como `int` un entero escrito `3.0`. Una magnitud que debe ser positiva va con `Annotated[float, Positive]` (`NonNegative` si el cero tiene significado propio; `from solidum.core.parameters import Positive`), y su `domain: positive` en `parameters` de la spec: no la compruebes también en el constructor. Sin `**kwargs`. Lo exige `tests/test_parameter_sweep.py`, que recorre todo componente registrado sin darlo de alta.
+- **Firma del constructor anotada** (ADR 0049, punto 4): anota cada parámetro; el registro comprueba con la firma, antes de construir, el tipo y la finitud de los escalares (`float`, `int`, `bool`, `str` y sus uniones con `None`), la falta de obligatorios y las claves desconocidas, y entrega como `int` un entero escrito `3.0`. El **signo de un solo parámetro** es un marcador, no un `if`: `Annotated[float, Positive]` (`NonNegative` si el cero vale; también en un `int`: `Annotated[int, Positive]` es «≥ 1»; `from solidum.core.parameters import Positive`), con su `domain: positive` en `parameters` de la spec; si el rechazo merece una explicación, `Positive.with_note("Frase completa")` (una constante de módulo si la comparten varias clases, como `HARDENING` de `solidum/materials/_domains.py`). Un marcador sólo actúa en un `__init__` que el registro envuelve (o en un primitivo con `validated_init`): nunca en un ayudante (función, método o `staticmethod`; lo rechaza una prueba). Sin `**kwargs`. Lo exige `tests/test_parameter_sweep.py`, que recorre todo componente registrado sin darlo de alta.
+- **Errores del constructor** (ADR 0049, punto 4, paso 2b): lo que no es el signo de un parámetro (rangos como ν ∈ (−1, 0.5), opciones de una lista, parámetros que se cruzan, datos no escalares, un material incompatible) se comprueba en el constructor y lanza `InvalidParameterError` (`from solidum.core.errors import InvalidParameterError`; es `ValueError`). **El mensaje no lleva el nombre del componente**: el registro antepone `Nombre(id=N): ` (también en `from_yaml`); sí nombra el objeto **ajeno** del que habla (un método del material llamado desde el constructor del elemento: `f"{type(self).__name__}: la longitud …"` en el material). Un error que el YAML no puede producir (mal uso del API, contrato de quien programa) lleva al lado `# clase C: <razón>`. Un nombre que no está en un registro ya sale marcado (`UnknownComponentError`). Lo exige `tests/test_constructor_errors_are_marked.py`, que recorre todo lo que ejecuta un constructor (también por métodos de otros objetos y funciones importadas dentro). Un método con nombre de contenedor (`add`, `get`, `update`…) de un objeto auxiliar sólo lo sigue si el receptor tiene tipo deducible: guarda el auxiliar como `self.t = Clase(...)` o en un parámetro anotado, no en una lista o un diccionario.
 - Material: hereda de `solidum.core.material.Material`. Decora con `@MaterialRegistry.register`. Implementa `compute_state(strain, state_vars=None) -> (stress, tangent, new_state_vars)` y declara `STATE_SCHEMA` (el barrido de contratos comprueba que coincide con el estado devuelto). El kernel por lotes (`BATCH_KERNEL`, `batch_params`, `batch_matrix`) es opcional; ver ADR 0014. Un material 2D que redefine `out_of_plane_stress` o `out_of_plane_strain` (σ_zz, ε_zz de la salida) declara cómo se linealiza en el estado de una etapa (ADR 0048 punto 4): `OUT_OF_PLANE_AFFINE = True` si la fórmula es afín en σ con las variables internas fijas (`ν·(σ_xx + σ_yy)`, la de `sigma_zz_plane_strain`), o `out_of_plane_<stress|strain>_tangent(σ, variables)` con su derivada respecto de σ (y `batch_out_of_plane_<stress|strain>_tangent` si tiene la versión por arreglos) si no lo es (p. ej. lineal a trozos por el signo de los principales). La declaración va en la clase que define la fórmula (una subclase que la redefine no hereda la del padre). Si el material es batchable y redefine `out_of_plane_strain` (el `E₃₃` del aviso de rango de los sólidos TL por familias; ADR 0046, paso 3), su versión por arreglos `batch_out_of_plane_strain(σ, S)` (o `None` si no la da) va en la misma clase o por debajo: la de `Material` recorre los puntos con la fórmula; una vectorizada heredada de un padre con otra fórmula sería falsa (lo exige un barrido de `tests/test_solid_tl_batch_output.py`). Lo exige un barrido de `tests/test_constitutive_hooks.py`, y `tests/test_material_contract_sweep.py` comprueba la afinidad y la tangente declaradas.
 - Element: hereda de `solidum.core.element.Element`. Decora con `@ElementRegistry.register`. Implementa `compute_element_state(u_e) -> (K_e, F_int_e)`. La base se encarga de `state_vars`, validación STRAIN_DIM, registro de DOFs, creación de `ElementState` y del `commit_state` **de lo que vive en `ElementState`** (variables internas y esfuerzos por punto de Gauss).
   - **Respuesta del material: sólo por los ganchos de la base** (ADR 0048, pieza P11): `self.material_response(g, strain)` → `(σ, D, estado de prueba)`, `self.section_response(g, e)` en marcos con sección, `self.interface_response(g, jump)` y `self.interface_energy(g, jump, trial)` en interfaces, y `self.material_probe(g, strain)` / `self.section_probe(g, e)` para consultas auxiliares fuera de la evaluación (p. ej. el esfuerzo en `u = 0`). El gancho lee `self.state.vars[g]`; no se le pasa el estado. **Exactamente una respuesta por punto en cada evaluación** (`compute_element_state` y la linealización): una tangente numérica o cualquier otra consulta al punto va por las sondas. Nunca `self.material.compute_state(...)`, `compute_traction`, `stored_energy` de la ley ni `getattr(self.section, ...)`, ni siquiera como alias: los rechaza `tests/test_constitutive_hooks.py` (un espía sobre la fábrica del elemento en el arnés de contrato y una prueba sintáctica; también en módulos de usuario). Tampoco redefinir los ganchos ni `linearized_response`, ni en la clase ni en un mixin (lo rechaza la base al definir la clase): una deformación transformada (sin la térmica) se calcula antes de llamar al gancho; la linealización en `u = 0` de un elemento de cinemática no lineal va en `compute_linearized_state`.
@@ -92,8 +93,12 @@ Con `--user <modulo>`, cada plantilla va en `solidum/user/<modulo>/<snake>.py` c
 ### material — `solidum/materials/<snake>.py`
 
 ```python
+from typing import Annotated
+
 import numpy as np
+from solidum.core.errors import InvalidParameterError
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
 from solidum.registry import MaterialRegistry
 
 
@@ -115,7 +120,13 @@ class {{Name}}(Material):
     # que llame al return mapping; sin él el material sigue el camino por elemento.
     # BATCH_KERNEL = _{{snake}}_batch
 
-    def __init__(self, {{params}}, density: float | None = None):
+    def __init__(self, E: Annotated[float, Positive], {{params}},
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de cada parámetro: el gancho de la firma (ADR
+        # 0049, punto 4), con su `domain` en la spec. Aquí sólo los rangos y
+        # los cruces, sin el nombre del material en el mensaje, p. ej.:
+        #     if not -1.0 < nu < 0.5:
+        #         raise InvalidParameterError(f"nu={nu} fuera del rango (-1, 0.5).")
         # density es opcional (ADR 0008): el material la declara solo si el
         # análisis la requiere. Consumidores que la necesitan (peso propio,
         # matriz de masa) fallan con ValueError si la encuentran como None.
@@ -144,6 +155,7 @@ class {{Name}}(Material):
 import numpy as np
 from typing import List
 from solidum.core.element import Element
+from solidum.core.errors import InvalidParameterError
 from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.registry import ElementRegistry
@@ -170,7 +182,8 @@ class {{Name}}(Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  {{params_extra}}):
         if len(nodes) != {{n_nodes}}:
-            raise ValueError(f"El elemento {{Name}} requiere exactamente {{n_nodes}} nodos.")
+            # El registro antepone "{{Name}}(id=N): " (ADR 0049, punto 4).
+            raise InvalidParameterError("requiere exactamente {{n_nodes}} nodos.")
         # Asignar atributos extra ANTES de super() para que estén disponibles
         # si la subclase necesita usarlos durante init.
         # TODO: self.{{param}} = {{param}}

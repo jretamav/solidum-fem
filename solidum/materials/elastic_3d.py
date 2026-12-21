@@ -5,11 +5,15 @@ Sin variantes de hipótesis (en 3D no aplican plane_stress/plane_strain).
 Convención Voigt 6D del proyecto: ``[xx, yy, zz, xy, yz, xz]`` con
 ``γ_ij = 2·ε_ij`` *engineering*.
 """
+from typing import Annotated
+
 import numpy as np
 
 from solidum.core.material import Material
+from solidum.core.parameters import NonNegative, Positive
 from solidum.materials._batch import linear_material_kernel
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 @MaterialRegistry.register
@@ -36,20 +40,15 @@ class Elastic3D(Material):
     STATE_SCHEMA = {}
     BATCH_KERNEL = linear_material_kernel
 
-    def __init__(self, E: float, nu: float, density: float | None = None):
-        if E <= 0.0:
-            raise ValueError(
-                f"Elastic3D: E={E} debe ser estrictamente positivo."
-            )
+    def __init__(self, E: Annotated[float, Positive], nu: float,
+                 density: Annotated[float, NonNegative] | None = None):
+        # Tipo, finitud y signo de E y density: el gancho de la firma (ADR
+        # 0049, punto 4). Aquí, el rango de ν.
         if not (-1.0 < nu < 0.5):
-            raise ValueError(
-                f"Elastic3D: nu={nu} fuera del rango admisible (-1, 0.5). "
+            raise InvalidParameterError(
+                f"nu={nu} fuera del rango admisible (-1, 0.5). "
                 "El límite ν → 0.5 (incompresible) requiere formulación "
                 "mixta u-p (no implementada)."
-            )
-        if density is not None and density < 0.0:
-            raise ValueError(
-                f"Elastic3D: density={density} no puede ser negativa."
             )
 
         self.E = float(E)

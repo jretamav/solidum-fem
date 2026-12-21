@@ -410,7 +410,7 @@ def fixed_stiffness_option(cls) -> str | None:
         return None
     option = getattr(cls, "FIXED_STIFFNESS_OPTION", None)
     if not isinstance(option, str):
-        raise TypeError(
+        raise TypeError(  # clase C: contrato de quien programa el solver (ADR 0048, punto 8)
             f"{cls.__name__}: FIXED_STIFFNESS es una propiedad de la instancia y la clase no "
             f"declara FIXED_STIFFNESS_OPTION, la opción booleana que la vuelve no lineal "
             f"(ADR 0048 punto 8).")
@@ -447,7 +447,7 @@ def fixed_stiffness(solver) -> bool:
     options = {}
     if option is not None:
         if not hasattr(solver, option):
-            raise TypeError(
+            raise TypeError(  # clase C: contrato de quien programa el solver (ADR 0048, punto 8)
                 f"{cls.__name__} declara FIXED_STIFFNESS_OPTION = {option!r} pero la instancia no "
                 f"tiene el atributo {option!r}: guarde la opción con su mismo nombre "
                 f"(self.{option} = …; ADR 0048 punto 8).")
@@ -515,8 +515,10 @@ def follower_capable_solvers() -> tuple[list[str], list[str]]:
     return follows, linear
 
 
-def follower_unsupported_error(solver_name: str):
-    """Error de un análisis que no admite la presión seguidora (texto E3)."""
+def follower_unsupported_error(solver_name: str) -> "UnsupportedFollowerLoadError":
+    """Error de un análisis que no admite la presión seguidora (texto E3).
+    El tipo de retorno anotado lo lee la guarda de los constructores
+    (``tests/test_constructor_errors_are_marked.py``)."""
     from solidum.core.follower_load import UnsupportedFollowerLoadError
     follows, linear = follower_capable_solvers()
     applies = (f"; {', '.join(linear)} la aplica{'n' if len(linear) > 1 else ''} sobre la "

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from typing import Optional, Tuple
+from solidum.core.errors import InvalidParameterError
 
 SHAPES = ("linear", "exponential", "bilinear")
 
@@ -36,31 +37,30 @@ MC2010_FINAL_OPENING_FACTOR = 5.0
 class SofteningCurve:
     """``T(κ)`` y su pendiente para una forma de ablandamiento dada.
 
-    ``owner`` es el nombre de la ley que la usa, para los mensajes de error.
     """
 
     def __init__(self, sigma_t0: float, G_f: float, K_e: float, shape: str, *,
                  knee_stress_ratio: Optional[float] = None,
                  final_opening_factor: Optional[float] = None,
-                 shapes: Tuple[str, ...] = SHAPES, owner: str = "SofteningCurve"):
+                 shapes: Tuple[str, ...] = SHAPES):
         if shape not in shapes:
-            raise ValueError(f"{owner}: softening debe ser uno de {shapes}, recibido {shape!r}.")
+            raise InvalidParameterError(f"softening debe ser uno de {shapes}, recibido {shape!r}.")
         self.sigma_t0 = sigma_t0
         self.kappa_0 = sigma_t0 / K_e
         self.K_e = K_e
         self.shape = shape
         self.H = G_f - 0.5 * sigma_t0 * self.kappa_0
         if self.H <= 0.0:
-            raise ValueError(
-                f"{owner}: se requiere K_e > σ_t0²/(2·G_F) para que la rama elástica no "
+            raise InvalidParameterError(
+                f"se requiere K_e > σ_t0²/(2·G_F) para que la rama elástica no "
                 f"consuma toda la energía (H = G_F − σ_t0·κ_0/2 > 0); con los parámetros "
                 f"recibidos H = {self.H:.3e} ≤ 0."
             )
 
         bilinear = shape == "bilinear"
         if not bilinear and (knee_stress_ratio is not None or final_opening_factor is not None):
-            raise ValueError(
-                f"{owner}: knee_stress_ratio y final_opening_factor sólo valen con "
+            raise InvalidParameterError(
+                f"knee_stress_ratio y final_opening_factor sólo valen con "
                 f"softening='bilinear' (recibido softening={shape!r})."
             )
         unit = self.H / sigma_t0
@@ -74,13 +74,13 @@ class SofteningCurve:
             r = MC2010_KNEE_STRESS_RATIO if knee_stress_ratio is None else float(knee_stress_ratio)
             c = MC2010_FINAL_OPENING_FACTOR if final_opening_factor is None else float(final_opening_factor)
             if not (0.0 < r < 1.0) or not (c > 0.0) or not math.isfinite(c):
-                raise ValueError(
-                    f"{owner}: la bilineal requiere 0 < knee_stress_ratio < 1 y "
+                raise InvalidParameterError(
+                    f"la bilineal requiere 0 < knee_stress_ratio < 1 y "
                     f"final_opening_factor > 0 (recibidos r = {r}, c = {c})."
                 )
             if not (r * c < 2.0) or not (c * (1.0 + r) > 2.0):
-                raise ValueError(
-                    f"{owner}: la bilineal requiere r·c < 2 (quiebre después del pico) y "
+                raise InvalidParameterError(
+                    f"la bilineal requiere r·c < 2 (quiebre después del pico) y "
                     f"c·(1 + r) > 2 (quiebre antes del final) para encerrar G_F; recibidos "
                     f"r = {r}, c = {c}."
                 )

@@ -33,6 +33,7 @@ from solidum.elements.frame._shared import hermite_consistent_mass, hrz_rotation
 from solidum.logging import get_logger
 from solidum.registry import ElementRegistry, MaterialRegistry, SectionRegistry
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("elements.frame3d")
 
@@ -116,16 +117,16 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
                  ref_vector: List[float] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
         if len(nodes) != 2:
-            raise ValueError("El elemento Frame3D requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
-        self._setup_constitution(element_id, material, section, n_ip,
+        self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "Iy": Iy, "Iz": Iz, "J": J},
                                  material_only={"nu": nu})
         if self.section is not None and self.section.GJ is None:
-            raise ValueError(
-                f"Frame3D(id={element_id}): la sección no declara GJ. Frame3D "
-                f"necesita la rigidez torsional elástica de la sección (torsión "
-                f"desacoplada T = GJ·θx'); declárela con GJ en la sección."
+            raise InvalidParameterError(
+                "la sección no declara GJ. Frame3D "
+                "necesita la rigidez torsional elástica de la sección (torsión "
+                "desacoplada T = GJ·θx'); declárela con GJ en la sección."
             )
         self.A = A
         self.Iy = Iy
@@ -196,7 +197,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         dz = z2 - z1
         L0 = math.sqrt(dx**2 + dy**2 + dz**2)
         if L0 == 0.0:
-            raise ValueError("La longitud del elemento no puede ser cero.")
+            raise InvalidParameterError("la longitud del elemento no puede ser cero.")
 
         x_local = np.array([dx, dy, dz]) / L0
 
@@ -220,8 +221,8 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         else:
             v_ref = np.asarray(ref_vector, dtype=float)
             if v_ref.shape != (3,):
-                raise ValueError(
-                    f"Frame3D (id={element_id}): ref_vector debe ser una lista "
+                raise InvalidParameterError(
+                    f"ref_vector debe ser una lista "
                     f"de 3 componentes; se recibió shape {v_ref.shape}."
                 )
 
@@ -229,10 +230,10 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         y_tilde = v_ref - np.dot(v_ref, x_local) * x_local
         ny = np.linalg.norm(y_tilde)
         if ny < 1e-10:
-            raise ValueError(
-                f"Frame3D (id={element_id}): ref_vector es paralelo al eje de "
-                f"la barra; no puede definir la orientación de la sección. "
-                f"Elija otro vector."
+            raise InvalidParameterError(
+                "ref_vector es paralelo al eje de "
+                "la barra; no puede definir la orientación de la sección. "
+                "Elija otro vector."
             )
         y_local = y_tilde / ny
         z_local = np.cross(x_local, y_local)

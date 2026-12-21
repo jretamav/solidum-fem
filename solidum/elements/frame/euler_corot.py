@@ -23,6 +23,7 @@ from solidum.elements.frame._shared import (
 )
 from solidum.registry import ElementRegistry, MaterialRegistry, SectionRegistry
 from solidum.results import ElementForces
+from solidum.core.errors import InvalidParameterError
 
 
 @ElementRegistry.register
@@ -86,9 +87,9 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
                  I: Annotated[float, Positive] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
         if len(nodes) != 2:
-            raise ValueError("El elemento Frame2DEulerCorot requiere exactamente 2 nodos.")
+            raise InvalidParameterError("requiere exactamente 2 nodos.")
 
-        self._setup_constitution(element_id, material, section, n_ip,
+        self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "I": I})
         self.A = A
         self.I = I
@@ -100,7 +101,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         self._dX = (dx0, dy0)
         self.L0 = math.sqrt(dx0**2 + dy0**2)
         if self.L0 == 0.0:
-            raise ValueError("La longitud del elemento no puede ser cero.")
+            raise InvalidParameterError("la longitud del elemento no puede ser cero.")
         self.alpha0 = math.atan2(dy0, dx0)
         if self.section is not None:
             self._B_basic = self._build_basic_B()

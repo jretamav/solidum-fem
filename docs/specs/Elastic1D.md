@@ -94,8 +94,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "uniaxialMaterial Elastic"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:

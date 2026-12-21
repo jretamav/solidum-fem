@@ -108,8 +108,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "TRNOPT,FULL (Newmark)"
 
 parameters:
-  - { name: t_end,     type: float, required: true,                desc: "Tiempo final del análisis (s)" }
-  - { name: dt,        type: float, required: true,                desc: "Paso temporal constante (s)" }
+  - { name: t_end,     type: float, domain: positive, required: true,                desc: "Tiempo final del análisis (s)" }
+  - { name: dt,        type: float, domain: positive, required: true,                desc: "Paso temporal constante (s)" }
   - { name: beta,      type: float, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration)" }
   - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark" }
   - { name: rayleigh,  type: dict,  required: false, default: null, desc: "Amortiguamiento Rayleigh: {alpha, beta} directos o {xi1, omega1, xi2, omega2} para calibración modal" }

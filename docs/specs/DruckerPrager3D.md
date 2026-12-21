@@ -253,17 +253,17 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial DruckerPrager"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: cohesion,   type: float, required: true,  desc: "Cohesión c_0 inicial (esfuerzo, >0)" }
+  - { name: cohesion,   type: float, domain: positive, required: true,  desc: "Cohesión c_0 inicial (esfuerzo, >0)" }
   - { name: phi_deg,    type: float, required: true,  desc: "Ángulo de fricción interna en grados; típico suelos 20-40°, hormigón 30-37°" }
   - { name: psi_deg,    type: float, required: false, default: null,
       desc: "Ángulo de dilatancia en grados. Default = phi_deg (asociada). Típico no asociada: ψ < φ, e.g. 0 o φ/2." }
-  - { name: H,          type: float, required: false, default: 0.0,
+  - { name: H,          type: float, domain: nonnegative, required: false, default: 0.0,
       desc: "Módulo de endurecimiento isótropo lineal de la cohesión H = dc/dε̄ᵖ (≥0), parametrización de de Souza Neto et al. (2008, §8.3); internamente H_k = ξ²·H con ξ = k_0/c_0 (§5). H=0 ⇒ perfectamente plástico." }
   - { name: variant,    type: str,   required: false, default: "outer_cone",
       desc: "outer_cone (default, circunscribe MC en compresión) | inner_cone (inscribe MC en extensión)" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(6,), state_vars=None) -> (σ: ndarray(6,), C_alg: ndarray(6,6), state_vars')"

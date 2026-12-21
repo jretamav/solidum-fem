@@ -75,6 +75,8 @@ tocar también éste.
 """
 import math
 
+from typing import Annotated
+
 import numpy as np
 from numba import njit
 
@@ -107,6 +109,8 @@ from solidum.materials._tension_compression import (
 )
 from solidum.materials.elastic_2d import Elastic2D
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import NonNegative
 
 # Índices de la fila de estado (orden de ``STATE_SCHEMA``, el del contrato de la spec).
 (CRACKED, THETA, WMAX_N, WMAX_T, W_N, W_T, SLIP, DMG_N, DMG_T, KC, DC, H,
@@ -1284,6 +1288,11 @@ def _fsc_2d_batch(strain, S_old, S_new, params, C, sigma, C_out, flag):
     return C_tan
 
 
+#: ν ≥ 0, con la razón que da el mensaje de rechazo (ADR 0049, punto 4).
+_NU_DOMAIN = NonNegative.with_note(
+    'El límite de la longitud característica que garantiza una sola solución del problema local (spec §8) se dedujo para 0 ≤ ν < 0.5')
+
+
 @MaterialRegistry.register
 class FixedSmearedCrack2D(CrackBandMixin, Material):
     """
@@ -1363,7 +1372,7 @@ class FixedSmearedCrack2D(CrackBandMixin, Material):
     # θ es el ángulo de la normal de la grieta (spec Quad4TL §14, Q11).
     STATE_ANGLE_KINDS = {'theta': 'normal'}
 
-    def __init__(self, E: float, nu: float, f_t: float, G_f: float,
+    def __init__(self, E: float, nu: Annotated[float, _NU_DOMAIN], f_t: float, G_f: float,
                  hypothesis: str = 'plane_stress',
                  softening: str = DEFAULT_SOFTENING,
                  damage_max: float = CRACK_BAND_DAMAGE_MAX,
@@ -1371,26 +1380,21 @@ class FixedSmearedCrack2D(CrackBandMixin, Material):
                  density: float | None = None,
                  f_c: float | None = None, G_c: float | None = None,
                  beta: float | None = None):
-        owner = type(self).__name__
-        validate_crack_band_parameters(owner, E, nu, f_t, G_f, damage_max, density)
-        if float(nu) < 0.0:
-            raise ValueError(
-                f"{owner}: nu = {nu} < 0 no se admite: el límite de la longitud "
-                f"característica que garantiza una sola solución del problema local "
-                f"(spec §8) se dedujo para 0 ≤ ν < 0.5.")
-        self._integration_code = parse_integration(owner, integration)
+        # ν ≥ 0, con su razón: el gancho de la firma (ADR 0049, punto 4).
+        validate_crack_band_parameters(E, nu, f_t, G_f, damage_max, density)
+        self._integration_code = parse_integration(integration)
         self._ratio = NO_STEP_RATIO
         self.E = float(E)
         self.nu = float(nu)
         self.f_t = float(f_t)
         self.G_f = float(G_f)
         self.kappa_0 = self.f_t / self.E
-        self._set_softening(owner, softening)
+        self._set_softening(softening)
         self.damage_max = float(damage_max)
         # Aplastamiento del concreto entre grietas (spec §4): las piezas y la
         # validación del modelo 2; sin f_c ni G_c la compresión es elástica.
         self.beta, self.f_c, self.G_c, self._kappa_c0 = parse_compression(
-            owner, f_c, G_c, DEFAULT_BETA if beta is None else beta, self.f_t, self.E)
+            f_c, G_c, DEFAULT_BETA if beta is None else beta, self.f_t, self.E)
         self.elastic_base = Elastic2D(E, nu, hypothesis=hypothesis)
         self.density = density
         # IMPL-EX: tangente secante, simétrica sin aplastamiento; con él, la
@@ -1419,12 +1423,12 @@ class FixedSmearedCrack2D(CrackBandMixin, Material):
         h = float(characteristic_length)
         name = type(self).__name__
         if not (math.isfinite(h) and h > 0.0):
-            raise ValueError(f"{name}: longitud característica h = {h} no válida (> 0).")
+            raise InvalidParameterError(f"{name}: longitud característica h = {h} no válida (> 0).")
         h_max = self.characteristic_length_limit
         if h >= h_max:
             ley = ("0.7382·ℓ_ch/(1 + ν), ley de Hordijk" if self._softening_code == HORDIJK
                    else "ℓ_ch/(1 + ν), ley exponencial")
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{name}: la longitud característica h = {h:.4g} supera el límite "
                 f"h_max = {h_max:.4g} ({ley}; E = {self.E:.4g}, ν = {self.nu:.4g}, "
                 f"G_f = {self.G_f:.4g}, f_t = {self.f_t:.4g}, ℓ_ch = E·G_f/f_t² = "

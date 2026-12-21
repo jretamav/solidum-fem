@@ -8,9 +8,12 @@ Spec ``docs/specs/CohesiveDamageIsotropic.md``.
 """
 from __future__ import annotations
 
+from typing import Annotated
+
 import numpy as np
 
 from solidum.core.interface_material import InterfaceMaterial
+from solidum.core.parameters import Positive
 from solidum.materials.interface._softening import SofteningCurve
 from solidum.registry import InterfaceMaterialRegistry
 
@@ -92,19 +95,9 @@ class CohesiveDamageIsotropic(InterfaceMaterial):
     SOFTENING_EXPONENTIAL = 'exponential'
     _VALID_SOFTENING = (SOFTENING_LINEAR, SOFTENING_EXPONENTIAL)
 
-    def __init__(self, sigma_t0: float, G_f: float, K_e: float, softening: str):
-        if sigma_t0 <= 0.0:
-            raise ValueError(
-                f"CohesiveDamageIsotropic: sigma_t0 debe ser > 0 (recibido {sigma_t0})."
-            )
-        if G_f <= 0.0:
-            raise ValueError(
-                f"CohesiveDamageIsotropic: G_f debe ser > 0 (recibido {G_f})."
-            )
-        if K_e <= 0.0:
-            raise ValueError(
-                f"CohesiveDamageIsotropic: K_e debe ser > 0 (recibido {K_e})."
-            )
+    def __init__(self, sigma_t0: Annotated[float, Positive], G_f: Annotated[float, Positive],
+                 K_e: Annotated[float, Positive], softening: str):
+        # Tipo, finitud y signo: el gancho de la firma (ADR 0049, punto 4).
         self.sigma_t0 = sigma_t0
         self.G_f = G_f
         self.K_e = K_e
@@ -115,8 +108,7 @@ class CohesiveDamageIsotropic(InterfaceMaterial):
         # elástica consumiría toda la energía y ω saltaría a 1 en cuanto
         # κ > κ_0, disipando más que G_F sin aviso.
         self._curve = SofteningCurve(sigma_t0, G_f, K_e, softening,
-                                     shapes=self._VALID_SOFTENING,
-                                     owner="CohesiveDamageIsotropic")
+                                     shapes=self._VALID_SOFTENING)
         self.kappa_0 = self._curve.kappa_0       # umbral del salto equivalente
         # Magnitudes de la spec de esta ley: apertura crítica (lineal) y
         # energía del ablandamiento (exponencial).

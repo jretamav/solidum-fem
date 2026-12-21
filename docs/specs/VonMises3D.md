@@ -207,12 +207,12 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial J2Plasticity"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,      type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: sigma_y, type: float, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
-  - { name: H,       type: float, required: false, default: 0.0,
+  - { name: sigma_y, type: float, domain: positive, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
+  - { name: H,       type: float, domain: nonnegative, required: false, default: 0.0,
       desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:

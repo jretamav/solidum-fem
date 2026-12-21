@@ -36,6 +36,7 @@ import math
 from numba import njit
 
 from solidum.constants import DAMAGE_MAX
+from solidum.core.errors import InvalidParameterError
 
 # Códigos de la ley (viajan en ``batch_params``).
 EXPONENTIAL = 0
@@ -177,12 +178,12 @@ def evaluate_damage_law(kappa, kappa_0, law, alpha, w_c, h, cap):
     return omega, (1.0 - omega) * (1.0 / kappa + alpha), saturated
 
 
-def parse_softening(owner: str, softening) -> int:
+def parse_softening(softening) -> int:
     """Código de la ley de ablandamiento (``'exponential'`` o ``'hordijk'``)."""
     code = SOFTENING_CODES.get(softening) if isinstance(softening, str) else None
     if code is None:
-        raise ValueError(
-            f"{owner}: softening={softening!r} no válida; use 'exponential' (por omisión, "
+        raise InvalidParameterError(
+            f"softening={softening!r} no válida; use 'exponential' (por omisión, "
             f"en la deformación total) o 'hordijk' (en la apertura de grieta, Cornelissen, "
             f"Hordijk y Reinhardt 1986).")
     return code

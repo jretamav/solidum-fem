@@ -43,6 +43,7 @@ from solidum.core.element_state import ElementState
 from solidum.core.interface_material import InterfaceMaterial, component_names
 from solidum.core.parameters import Positive
 from solidum.registry import InterfaceMaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 INTEGRATIONS = ("nodal", "gauss")
 
@@ -355,18 +356,17 @@ class InterfaceElement(LocalJumpElement):
     def __init__(self, element_id: int, nodes, material: InterfaceMaterial,
                  integration: str = "nodal",
                  thickness: Annotated[float, Positive] = 1.0):
-        name = type(self).__name__
         dim = self.JUMP_DIM
         if len(nodes) != 2 * self.N_FACE_NODES:
-            raise ValueError(f"{name}(id={element_id}): necesita {2 * self.N_FACE_NODES} "
+            raise InvalidParameterError(f"necesita {2 * self.N_FACE_NODES} "
                              f"nodos (cara A y cara B); tiene {len(nodes)}.")
         if not isinstance(material, InterfaceMaterial) or not material.accepts("surface", dim):
-            raise ValueError(
-                f"{name}(id={element_id}): la ley {type(material).__name__} no es un "
+            raise InvalidParameterError(
+                f"la ley {type(material).__name__} no es un "
                 f"material de interfaz de superficie con {dim} componentes "
                 f"(interface_materials con GEOMETRY='surface').")
         if integration not in INTEGRATIONS:
-            raise ValueError(f"{name}(id={element_id}): integration debe ser uno de "
+            raise InvalidParameterError(f"integration debe ser uno de "
                              f"{INTEGRATIONS} (recibido {integration!r}).")
         self.integration = integration
         self.thickness = float(thickness) if dim == 2 else 1.0
@@ -401,13 +401,12 @@ class InterfaceElement(LocalJumpElement):
         return np.array([n, s1, np.cross(n, s1)]), J
 
     def _build_geometry(self) -> None:
-        name = f"{type(self).__name__}(id={self.id})"
         d, nf = self.JUMP_DIM, self.N_FACE_NODES
         face = FACE_CELLS[self.FACE_CELL]
         XA, XB = self._face_coordinates()
         shape = face.shape
         if face.degenerate is not None and face.degenerate(XA):
-            raise ValueError(f"{name}: la cara A es degenerada ({face.degenerate_message}).")
+            raise InvalidParameterError(f"la cara A es degenerada ({face.degenerate_message}).")
         pts = face.points(self.integration)
 
         # Ejes y medida de cada punto: en Gauss, en el punto, con w·J; en la
@@ -427,7 +426,7 @@ class InterfaceElement(LocalJumpElement):
             measure = np.array([wq * self.local_axes(XA, xi)[1]
                                 for xi, wq in zip(pts, face.gauss_weights)])
         if not np.all(measure > 0.0):
-            raise ValueError(f"{name}: la cara A es degenerada (medida ≤ 0).")
+            raise InvalidParameterError("la cara A es degenerada (medida ≤ 0).")
         self.size = float(np.sum(measure)) ** (1.0 / (d - 1))   # h: longitud o √área
 
         tol = GAP_TOLERANCE * self.size
@@ -437,13 +436,13 @@ class InterfaceElement(LocalJumpElement):
             R, _ = self.local_axes(XA, xi_axes)
             gap = R @ (N @ XB - N @ XA)
             if np.any(np.abs(gap[1:]) > tol):
-                raise ValueError(
-                    f"{name}: el par no está sobre la normal de la cara A (desfase "
+                raise InvalidParameterError(
+                    f"el par no está sobre la normal de la cara A (desfase "
                     f"tangencial {np.max(np.abs(gap[1:])):.3g} > {tol:.3g}).")
             g0 = float(gap[0])
             if g0 < -tol:
-                raise ValueError(
-                    f"{name}: las caras se interpenetran al inicio (holgura inicial "
+                raise InvalidParameterError(
+                    f"las caras se interpenetran al inicio (holgura inicial "
                     f"{g0:.6g}, tolerancia {tol:.3g}).")
             if abs(g0) <= tol:
                 g0 = 0.0
@@ -453,8 +452,8 @@ class InterfaceElement(LocalJumpElement):
             pos.append(N @ XA)
         self.g0 = np.array(g0_all)
         if np.any(self.g0 != 0.0) and not self.material.ACCEPTS_INITIAL_GAP:
-            raise ValueError(
-                f"{name}: la ley {type(self.material).__name__} no admite holgura inicial "
+            raise InvalidParameterError(
+                f"la ley {type(self.material).__name__} no admite holgura inicial "
                 f"y las caras están separadas (holgura máxima {np.max(self.g0):.6g}).")
         R_all = np.array(R_all)                             # (n_g, d, d)
 

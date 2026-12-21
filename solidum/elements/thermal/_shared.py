@@ -28,6 +28,7 @@ from solidum.core.thermal_material import ThermalMaterial
 from solidum.registry import ThermalMaterialRegistry
 from solidum.math.distributed_loads import body_load
 from solidum.math.mass_lumping import lump_hrz
+from solidum.core.errors import InvalidParameterError
 
 
 class _ThermalSolid(Element):
@@ -77,8 +78,8 @@ class _ThermalSolid(Element):
         from solidum.registry import QuadratureRegistry
 
         if len(nodes) != self.N_NODES:
-            raise ValueError(
-                f"{type(self).__name__}(id={element_id}): requiere "
+            raise InvalidParameterError(
+                f"requiere "
                 f"{self.N_NODES} nodos, recibió {len(nodes)}."
             )
 
@@ -119,12 +120,12 @@ class _ThermalSolid(Element):
         """
         mat = self.material
         if mat is None:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): requiere un material "
+            raise InvalidParameterError(
+                "requiere un material "
                 "térmico; no admite construirse sin material."
             )
         if not isinstance(mat, ThermalMaterial):
-            raise TypeError(
+            raise TypeError(  # clase C: el lector toma el material de la familia térmica (REFERENCE_KWARGS); sólo un guion pasa otro
                 f"{type(self).__name__}(id={self.id}): el material "
                 f"{type(mat).__name__} no pertenece a la familia térmica "
                 "(ThermalMaterial). Los elementos térmicos consumen materiales "
@@ -134,8 +135,8 @@ class _ThermalSolid(Element):
             )
         mat_dim = getattr(mat, "FLUX_DIM", None)
         if mat_dim is not None and mat_dim != self.FLUX_DIM:
-            raise ValueError(
-                f"{type(self).__name__}(id={self.id}): incompatibilidad "
+            raise InvalidParameterError(
+                f"incompatibilidad "
                 f"dimensional. El elemento requiere FLUX_DIM={self.FLUX_DIM} "
                 f"pero el material {type(mat).__name__} declara "
                 f"FLUX_DIM={mat_dim}. Construya el material con la dimensión "

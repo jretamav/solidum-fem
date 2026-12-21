@@ -9,6 +9,7 @@ import numpy as np
 from solidum.core.material import Material
 from solidum.materials._batch import linear_material_kernel
 from solidum.registry import MaterialRegistry
+from solidum.core.errors import InvalidParameterError
 
 
 @MaterialRegistry.register
@@ -103,15 +104,15 @@ class Orthotropic2D(Material):
         """
         for nombre, valor in (("E1", E1), ("E2", E2), ("G12", G12)):
             if valor <= 0.0:
-                raise ValueError(
-                    f"Orthotropic2D: {nombre}={valor} debe ser estrictamente "
+                raise InvalidParameterError(
+                    f"{nombre}={valor} debe ser estrictamente "
                     f"positivo (requisito de definición positiva de C)."
                 )
 
         limite = np.sqrt(E1 / E2)
         if abs(nu12) >= limite:
-            raise ValueError(
-                f"Orthotropic2D: nu12={nu12} viola la admisibilidad ortótropa "
+            raise InvalidParameterError(
+                f"nu12={nu12} viola la admisibilidad ortótropa "
                 f"|nu12| < sqrt(E1/E2) = {limite:.4f}. El criterio NO es el "
                 f"isótropo (-1, 0.5): en un material muy ortótropo nu12 > 0.5 "
                 f"puede ser legítimo. Revise E1, E2 y nu12, y compruebe que "
@@ -120,8 +121,8 @@ class Orthotropic2D(Material):
             )
 
         if density is not None and density < 0.0:
-            raise ValueError(
-                f"Orthotropic2D: density={density} no puede ser negativa."
+            raise InvalidParameterError(
+                f"density={density} no puede ser negativa."
             )
 
     # ------------------------------------------------------------------

@@ -234,7 +234,7 @@ admission:
 
 parameters:
   - { name: E, type: float, required: true, desc: "módulo de Young del concreto entre grietas [Pa]" }
-  - { name: nu, type: float, required: true, desc: "relación de Poisson del concreto entre grietas" }
+  - { name: nu, type: float, domain: nonnegative, required: true, desc: "relación de Poisson del concreto entre grietas" }
   - { name: f_t, type: float, required: true, desc: "resistencia a tracción [Pa]" }
   - { name: G_f, type: float, required: true, desc: "energía de fractura [N/m]" }
   - { name: hypothesis, type: str, required: false, desc: "plane_stress (por omisión, como los demás materiales 2D) | plane_strain" }

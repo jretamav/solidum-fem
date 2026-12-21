@@ -158,14 +158,14 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "MAZARS, ENDO_ISOT_BETON (daño escalar isótropo; MAZARS con la deformación equivalente de Mazars)"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young intacto" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson" }
-  - { name: kappa_0,    type: float, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0. Con las tres medidas κ_0 = f_t/E" }
-  - { name: alpha,      type: float, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
+  - { name: kappa_0,    type: float, domain: positive, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0. Con las tres medidas κ_0 = f_t/E" }
+  - { name: alpha,      type: float, domain: positive, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
   - { name: hypothesis, type: str,   required: false, default: "plane_stress", desc: "plane_stress | plane_strain (delegado a Elastic2D interno)" }
   - { name: equivalent_strain, type: str, required: false, default: "energy", desc: "energy (Simó-Ju 1987) | mazars (Mazars 1986) | modified_von_mises (de Vree et al. 1995)" }
   - { name: k,          type: float, required: false, default: null, desc: "f_c/f_t (≥ 1); obligatorio con modified_von_mises y no admitido con las otras medidas" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(3,), state_vars=None) -> (σ: ndarray(3,), C_tan: ndarray(3,3), state_vars')"
