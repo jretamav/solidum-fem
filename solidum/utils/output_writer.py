@@ -1474,7 +1474,7 @@ class OutputWriter:
                          f"resultados del último paso convergido: paso {n}, factor {factor:.6g}.")
         try:
             self.finish()
-        except Exception as err:  # noqa: BLE001 — no tapar el error del análisis
+        except Exception as err:  # noqa: BLE001  # captura: al cerrar un análisis ya detenido, un fallo de la escritura no tapa el error del análisis (se registra)
             _log.error(f"No se pudieron cerrar los resultados del análisis detenido: {err}")
             return
         if self.branch:
@@ -1535,7 +1535,7 @@ class OutputWriter:
             from solidum.post.plots import ResultFiles, make_plots
             try:
                 make_plots(ResultFiles(self.base_dir, self.base_name, self.history_file), self.plots)
-            except (FileNotFoundError, ValueError, ImportError) as exc:
+            except (FileNotFoundError, ValueError, ImportError) as exc:  # captura: D2 (ADR 0049): lo que sólo falla al dibujar, con los resultados ya escritos, sale como [ERROR] y código 0
                 # Los resultados ya están escritos: un fallo de una figura no
                 # invalida el análisis; se corrige el YAML y se regeneran con
                 # solidum-post (= python -m solidum.post).
@@ -1820,7 +1820,7 @@ class _ElementProbe:
         if self.var in FORCE_COMPONENTS:
             try:
                 ef = el.internal_forces(np.zeros(self.writer.domain.total_dofs))
-            except Exception:  # noqa: BLE001 — un elemento sin el contrato no lo admite
+            except Exception:  # noqa: BLE001  # captura: sondeo de si un elemento admite la columna (salida; la revisa el paso 5 del ADR 0049)
                 return False
             return ef is not None and self.var in ef.components
         if point_quantity(el).kind == JUMP:

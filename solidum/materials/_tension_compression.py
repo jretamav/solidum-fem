@@ -249,10 +249,10 @@ def parse_compression(f_c, G_c, beta, f_t: float, E: float):
             f"elástica.")
     for name, value in (("f_c", f_c), ("G_c", G_c)):
         try:
-            ok = math.isfinite(float(value)) and float(value) > 0.0
+            x = float(value)
         except (TypeError, ValueError):
-            ok = False
-        if not ok:
+            x = math.nan
+        if not (math.isfinite(x) and x > 0.0):
             raise InvalidParameterError(
                 f"{name} debe ser un número finito > 0 (recibido {value!r}); "
                 f"f_c es la resistencia a compresión uniaxial en valor absoluto.")

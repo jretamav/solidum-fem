@@ -1140,7 +1140,8 @@ class TestYaml:
     def test_material_y_seccion_a_la_vez(self, tmp_path):
         texto = _VOLADIZO_2D.replace("nodes: [2, 3], section: 7",
                                      "nodes: [2, 3], section: 7, material: 1, A: 0.15, I: 3.0e-3")
-        with pytest.raises(ValueError, match="no ambos"):
+        with pytest.raises(YamlValidationError,
+                           match=r"elements\[1\]: Frame2DEuler\(id=2\): .*no ambos"):
             YamlParser(str(_escribir(tmp_path, texto))).parse()
 
     def test_marco_inelastico_con_material_se_rechaza(self, tmp_path):
@@ -1149,7 +1150,8 @@ class TestYaml:
             "  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}\n"
             "  - {id: 2, type: Elastoplastic1D, E: 2.0e11, sigma_y: 2.5e8}\n",
         ).replace("nodes: [2, 3], section: 7", "nodes: [2, 3], material: 2, A: 0.15, I: 3.0e-3")
-        with pytest.raises(ValueError, match="FiberSection"):
+        with pytest.raises(YamlValidationError,
+                           match=r"elements\[1\]: Frame2DEuler\(id=2\): .*FiberSection"):
             YamlParser(str(_escribir(tmp_path, texto))).parse()
 
 
@@ -1714,7 +1716,7 @@ class TestDisplacesYaml:
 
     @pytest.mark.parametrize("cambio, patrones", [
         (("area: 5.1e-4, displaces: 1}", "area: 5.1e-4, displaces: 9}"),
-         [r"sections\[0\] \(id=7\), patches\[1\]\.displaces",
+         [r"sections\[0\] \(id=7\): FiberSection: patches\[1\]\.displaces",
           r"referencia a material inexistente \(9\)"]),
         (("material: 2, displaces: 1}", "material: 2, displaces: 9}"),
          [r"fibers\[0\]\.displaces", r"referencia a material inexistente \(9\)"]),

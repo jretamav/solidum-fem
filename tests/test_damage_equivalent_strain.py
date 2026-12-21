@@ -516,8 +516,9 @@ def test_yaml_von_mises_modificado_sin_k_se_rechaza():
     path = _escribir(_YAML_QUAD4.format(E=E, nu=NU, k0=KAPPA_0, alpha=ALPHA, delta=DELTA,
                                         extra=", equivalent_strain: modified_von_mises"))
     try:
-        from solidum.utils.yaml_parser import YamlParser
-        with pytest.raises(ValueError, match="exige el parámetro"):
+        from solidum.utils.yaml_parser import YamlParser, YamlValidationError
+        with pytest.raises(YamlValidationError,
+                           match=r"materials\[0\] \(id=1\): IsotropicDamage2D: .*exige el parámetro"):
             YamlParser(path).parse()
     finally:
         os.remove(path)

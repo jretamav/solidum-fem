@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import warnings
 
+from solidum.core.errors import InvalidParameterError
 from solidum.math.linalg.base import LinearAlgebraSolver, StiffnessProperties
 from solidum.math.linalg.iterative import (
     HAS_PYAMG as _HAS_PYAMG,
@@ -53,21 +54,21 @@ def _parse_override(override: str) -> tuple[str, dict]:
     valores válidos ante cualquier otra forma."""
     key, sep, option = override.lower().partition(":")
     if key not in _REGISTRY:
-        raise ValueError(
+        raise InvalidParameterError(
             f"Backend algebraico desconocido: '{override}'. "
             f"Disponibles: {available_overrides()}."
         )
     if not sep:
         return key, {}
     if key != "iterative" or option not in _ITERATIVE_PRECONDITIONERS:
-        raise ValueError(
+        raise InvalidParameterError(
             f"Backend algebraico desconocido: '{override}'. Sólo 'iterative' "
             f"admite sufijo, y el precondicionador debe ser uno de "
             f"{list(_ITERATIVE_PRECONDITIONERS)}. Disponibles: "
             f"{available_overrides()}."
         )
     if option == "amg" and not _HAS_PYAMG:
-        raise ValueError(
+        raise InvalidParameterError(
             f"linear_algebra 'iterative:amg' requiere pyamg, que "
             f"{_PYAMG_UNAVAILABLE_REASON} (`pip install solidum-fem[iterative]`). Alternativas: "
             "'iterative:none', 'iterative:jacobi' o 'auto'."
@@ -90,7 +91,7 @@ def is_valid_override(override: str | None) -> bool:
         return True
     try:
         _parse_override(str(override))
-    except ValueError:
+    except InvalidParameterError:
         return False
     return True
 

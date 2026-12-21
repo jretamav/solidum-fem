@@ -91,5 +91,6 @@ class TestRecetaDeElemento:
 @pytest.mark.skipif(not PLACA.is_file(), reason="placa.msh no disponible")
 def test_elemento_incompatible_con_la_celda(tmp_path):
     """Un cuadrilátero térmico no puede ocupar una celda triangular."""
-    with pytest.raises(ValueError, match="'Quad4Thermal' tiene 4 nodos y la celda gmsh 'triangle', 3"):
+    with pytest.raises(YamlValidationError,
+                       match="mesh: el elemento 'Quad4Thermal' tiene 4 nodos y la celda gmsh 'triangle', 3"):
         _parsear(tmp_path, PLACA, _TERMICO, "mesh_element: Quad4Thermal\n")

@@ -369,7 +369,7 @@ def resolve_line_loads(domain, entries, name: str = "line_loads") -> tuple:
                                            f"{ctx}.elements")
             else:
                 elements = select_elements(domain, sel, f"{ctx}.elements")
-        except ValueError as exc:
+        except ValueError as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
             errors.append(str(exc))
             continue
         bad = [el for el in elements if not getattr(el, "LINE_LOADS", False)]
@@ -393,7 +393,7 @@ def resolve_line_loads(domain, entries, name: str = "line_loads") -> tuple:
                 if d not in fields:
                     fields[d] = load_field(spec[key], d, normal=False, context=f"{ctx}.{key}")
                 loads.append((el, fields[d], local, projected))
-        except (ExpressionError, ValueError) as exc:
+        except (ExpressionError, ValueError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
             errors.append(str(exc))
     return loads, errors
 

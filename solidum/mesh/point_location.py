@@ -17,6 +17,8 @@ from typing import Iterable, Optional, Tuple
 
 import numpy as np
 
+from solidum.core.errors import InvalidParameterError
+
 # Dimensión de cada celda de referencia y su centro (punto de arranque de
 # Newton). ``tri``/``tet``: coordenadas de área o volumen ξ_k ≥ 0, Σξ_k ≤ 1;
 # ``quad``/``hex``: el cubo [-1, 1]^d.
@@ -47,7 +49,7 @@ def shape_values(element, xi) -> np.ndarray:
     """Funciones de forma ``N_i(ξ)`` del elemento en un punto natural."""
     N = element.batch_shape_functions(np.asarray(xi, dtype=float).reshape(1, -1))
     if N is None:
-        raise ValueError(
+        raise ValueError(  # clase C: contrato del elemento; is_locatable filtra antes a los que no declaran sus funciones de forma
             f"{type(element).__name__} no declara sus funciones de forma "
             f"(BATCH_SHAPE_FUNCTIONS o batch_shape_functions): no se pueden "
             f"localizar puntos en él."
@@ -57,15 +59,21 @@ def shape_values(element, xi) -> np.ndarray:
 
 def is_locatable(element, ndim: int) -> bool:
     """``True`` si el elemento es un sólido isoparamétrico de dimensión
-    ``ndim`` con celda de referencia y funciones de forma."""
+    ``ndim`` con celda de referencia y funciones de forma.
+
+    Se decide con lo que la clase declara (``REFERENCE_CELL`` y
+    ``BATCH_SHAPE_FUNCTIONS`` o su propio ``batch_shape_functions``), no
+    probando a evaluarlas: un fallo en las funciones de forma de un elemento
+    nuevo debe verse como tal, no como «no localizable» (revisión del plan
+    del paso 3 del ADR 0049)."""
+    from solidum.core.element import Element
     cell = getattr(element, "REFERENCE_CELL", None)
     if CELL_DIMENSION.get(cell) != ndim:
         return False
-    try:
-        shape_values(element, _CELL_CENTER[cell])
-    except (ValueError, TypeError, NotImplementedError):
-        return False
-    return True
+    cls = type(element)
+    if getattr(cls, "BATCH_SHAPE_FUNCTIONS", None) is not None:
+        return True
+    return getattr(cls, "batch_shape_functions", None) is not Element.batch_shape_functions
 
 
 def natural_coordinates(element, x, *, coords: Optional[np.ndarray] = None,
@@ -115,7 +123,7 @@ class PointLocator:
         self.ndim = ndim
         self.elements = sorted(elements, key=lambda e: e.id)
         if not self.elements:
-            raise ValueError("PointLocator: no hay elementos donde localizar puntos.")
+            raise InvalidParameterError("PointLocator: no hay elementos donde localizar puntos.")
         self._coords = [e.get_coordinate_matrix(ndim=ndim) for e in self.elements]
         lo = np.array([c.min(axis=0) for c in self._coords])
         hi = np.array([c.max(axis=0) for c in self._coords])

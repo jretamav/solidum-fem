@@ -48,7 +48,7 @@ def free_boundary(elements: Iterable, dim: int,
         Si ``dim`` no es 2 ni 3.
     """
     if dim not in _ATTR:
-        raise ValueError(f"free_boundary: dim debe ser 2 (lados) o 3 (caras); recibido {dim!r}.")
+        raise ValueError(f"free_boundary: dim debe ser 2 (lados) o 3 (caras); recibido {dim!r}.")  # clase C: dim lo calcula quien llama (2 o 3); otro valor es mal uso del API
     attr = _ATTR[dim]
     need = None if dofs is None else set(dofs)
     count: dict[frozenset, list] = {}

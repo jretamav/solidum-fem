@@ -7,8 +7,10 @@ import numpy as np
 from typing import NamedTuple
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
+from collections.abc import Hashable
 from solidum.core.domain import Domain
-from solidum.core.errors import ModelInputError
+from solidum.core.errors import (FailedReference, InvalidParameterError, ModelInputError,
+                                 try_build)
 from solidum.core.element import Element
 from solidum.core.load_vector import has_load
 from solidum.autodiscover import initialize as _ensure_registries_initialized
@@ -70,6 +72,10 @@ class YamlValidationError(ModelInputError):
         lines = [f"  [{i+1}] {e}" for i, e in enumerate(errors)]
         super().__init__("\n\nEl archivo YAML contiene los siguientes errores:\n" + "\n".join(lines))
 
+    @property
+    def problems(self) -> list[str]:
+        return list(self.errors)
+
 
 from solidum.core.element import BATCH_FORMULATIONS, TOTAL_LAGRANGIAN  # noqa: E402
 
@@ -99,7 +105,7 @@ def total_lagrangian_variant(name: str) -> str | None:
              if ElementRegistry.get(n).BATCH_FORMULATION == TOTAL_LAGRANGIAN
              and cls in ElementRegistry.get(n).__bases__]
     if len(found) > 1:
-        raise ValueError(f"{name}: más de una variante de Lagrangiano total registrada {found}.")
+        raise ValueError(f"{name}: más de una variante de Lagrangiano total registrada {found}.")  # clase C: dos clases registradas como variante TL de un mismo sólido (error de los componentes)
     return found[0] if found else None
 
 
@@ -344,29 +350,42 @@ class YamlParser:
         if not isinstance(data, dict) or not data:
             raise YamlValidationError(["El archivo YAML está vacío o no tiene formato de mapa clave-valor."])
 
+        for _phase, methods in self.READ_PHASES:
+            for name in methods:
+                getattr(self, name)(data)
+        return self.domain
+
+    #: Fases de la lectura (ADR 0049, punto 3), como dato: los métodos de
+    #: cada una, en orden. Cada método acumula sus errores y lanza al final
+    #: un :class:`YamlValidationError` (barrera por método): la lectura se
+    #: detiene en el primero que falla, y lo que referencia a un objeto
+    #: fallido no añade errores en cadena. De aquí salen también las raíces
+    #: de la guarda de los errores del lector y el alcance del barrido de
+    #: mutaciones (``tests/test_reader_errors_are_marked.py``).
+    READ_PHASES = (
+        ("forma y datos", ("_read_form",)),
+        ("familias", ("_parse_families",)),
+        ("malla", ("_parse_nodes", "_parse_mesh_or_elements")),
+        ("interfaces y restricciones", ("_parse_interfaces", "_parse_constraints")),
+        ("selectores, cargas, etapas y salida", (
+            "_parse_boundary_conditions", "_parse_linear_constraints", "_parse_nodal_masses",
+            "_parse_point_loads_config", "_parse_thermal_loads_config", "_parse_body_force",
+            "_parse_distributed_loads", "_parse_stages_and_output")),
+    )
+
+    def _read_form(self, data: dict) -> None:
+        """Fase (i): forma y datos del archivo, sin construir nada."""
         # Los módulos de usuario se cargan antes de validar: aportan tipos de
         # elemento, materiales y secciones que la validación debe conocer.
         errors = self._load_user_modules(data)
         if errors:
             raise YamlValidationError(errors)
-
         errors = self._validate(data)
         if errors:
             raise YamlValidationError(errors)
 
-        self._parse_nodes(data)
-        self._parse_families(data)
-        self._parse_mesh_or_elements(data)
-        self._parse_interfaces(data)
-        self._parse_constraints(data)
-        self._parse_boundary_conditions(data)
-        self._parse_linear_constraints(data)
-        self._parse_nodal_masses(data)
-        self._parse_point_loads_config(data)
-        self._parse_thermal_loads_config(data)
-        self._parse_body_force(data)
-        self._parse_distributed_loads(data)
-
+    def _parse_stages_and_output(self, data: dict) -> None:
+        """Salida, solver, etapas y figuras (fase v)."""
         self.output_config = data.get('output', {})
         self.solver_config = data.get('solver', {})
         self.stages = None
@@ -405,7 +424,6 @@ class YamlParser:
         # (las etapas los cambian en el dominio, ADR 0026 §7).
         self._root_boundary_conditions = {nid: dict(n.boundary_conditions)
                                           for nid, n in self.domain.nodes.items()}
-        return self.domain
 
     def for_stage(self, stage: dict) -> "YamlParser":
         """Lector de una etapa: el mismo modelo, con las cargas y el solver de
@@ -568,7 +586,7 @@ class YamlParser:
             try:
                 targets = list(self._boundary_condition_targets(
                     stage['boundary_conditions'], f"stages[{i}]."))
-            except (ValueError, YamlValidationError) as exc:
+            except (ValueError, YamlValidationError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
                 errors.append(str(exc))
                 continue
             tied = sorted({(n.id, d) for n, d, _ in targets if (n.id, d) in slaves})
@@ -607,7 +625,7 @@ class YamlParser:
         for name in requested:
             try:
                 load_user_module(name)
-            except ValueError as exc:
+            except ModelInputError as exc:
                 errors.append(f"user_modules: {exc}")
         return errors
 
@@ -783,6 +801,8 @@ class YamlParser:
                             f"{ctx}: parámetro '{kw}' no aceptado por '{elem['type']}'. "
                             f"Admitidos: {advertised}."
                         )
+        elif elements_data:
+            errors.append("El bloque 'elements' debe ser una lista de diccionarios.")
 
         # --- Malla desde la geometría (ADR 0035) o por bloques (ADR 0037) ---
         mesh_decl = data.get('mesh')
@@ -982,12 +1002,17 @@ class YamlParser:
 
     def _parse_nodes(self, data: dict):
         nodes_data = data.get('nodes', [])
-        if not nodes_data: return
-        if isinstance(nodes_data, list):
-            for node_dict in nodes_data:
-                self.domain.add_node(node_dict['id'], node_dict['coords'])
-        else:
-            raise ValueError("El bloque 'nodes' debe ser una lista de diccionarios.")
+        if not nodes_data:
+            return
+        if not isinstance(nodes_data, list):
+            raise ValueError("El bloque 'nodes' debe ser una lista de diccionarios.")  # clase C: inalcanzable, _validate lo rechaza
+        errors = []
+        for i, node_dict in enumerate(nodes_data):
+            _, problems = try_build(f"nodes[{i}] (id={node_dict['id']})", self.domain.add_node,
+                                    node_dict['id'], node_dict['coords'])
+            errors += problems
+        if errors:
+            raise YamlValidationError(errors)
 
     def _parse_families(self, data: dict):
         """Construye los objetos de cada familia a partir de su sección (ADR
@@ -1001,71 +1026,93 @@ class YamlParser:
         construye con él (ADR 0021 §2): así resuelve las referencias a
         objetos de familias ya construidas que lleva anidadas (una sección
         por fibras referencia materiales dentro de sus parches). El resto se
-        construye con ``cls(**datos)``. Los errores de las referencias y de
-        los datos de los objetos con ``from_yaml`` se acumulan y se lanzan
-        juntos como :class:`YamlValidationError`, con el contexto de cada uno.
+        construye con ``cls(**datos)``. Cada objeto se construye con
+        :func:`~solidum.core.errors.try_build`: los errores de todos se
+        acumulan, con su lugar (``materials[2] (id=3): …``), y se lanzan
+        juntos como :class:`YamlValidationError` al final. Un objeto que
+        referencia a otro declarado pero fallido no añade un error más
+        (:class:`~solidum.core.errors.FailedReference`).
         """
         errors: list = []
         self._built_families: set = set()
+        self._declared_ids = {
+            fam.YAML_SECTION: {m['id'] for m in (data.get(fam.YAML_SECTION) or [])}
+            for fam in Registry.families()}
+        # Objetos cuya construcción falló con un error anotado, y señales
+        # «referencia a un objeto fallido» emitidas por el resolutor.
+        self._failed_objects: set = set()
+        self._failed_references: list = []
         for fam in Registry.families():
             objects = self.family_objects.setdefault(fam.YAML_SECTION, {})
             for i, mat_data in enumerate(data.get(fam.YAML_SECTION, []) or []):
                 kwargs = {k: v for k, v in mat_data.items() if k not in ('id', 'type')}
-                builder = getattr(fam.get(mat_data['type']), 'from_yaml', None)
-                if not callable(builder):
-                    objects[mat_data['id']] = fam.create(mat_data['type'], **kwargs)
-                    continue
                 where = f"{fam.YAML_SECTION}[{i}] (id={mat_data['id']})"
-                try:
-                    objects[mat_data['id']] = builder(kwargs, self._resolver(where))
-                except YamlValidationError as exc:
-                    errors.extend(exc.errors)
-                except (ValueError, TypeError) as exc:
-                    errors.append(f"{where}: {exc}")
+                builder = getattr(fam.get(mat_data['type']), 'from_yaml', None)
+                if callable(builder):
+                    obj, problems = try_build(where, builder, kwargs, self._resolver())
+                else:
+                    obj, problems = try_build(where, fam.create, mat_data['type'], **kwargs)
+                if obj is not None:
+                    objects[mat_data['id']] = obj
+                elif problems:
+                    self._failed_objects.add((fam.YAML_SECTION, mat_data['id']))
+                errors += problems
             self._built_families.add(fam.YAML_SECTION)
+        self._check_failed_references(errors)
         if errors:
             raise YamlValidationError(errors)
 
-    def _resolver(self, where: str):
+    def _check_failed_references(self, errors: list) -> None:
+        """Una señal «referencia a un objeto fallido» calla un componente:
+        sólo vale si el error de ese objeto está en la lista de la misma fase.
+        Si no, es un fallo de Solidum, nunca un componente que desaparece en
+        silencio (revisión del diff del paso 3a, H1)."""
+        if self.__dict__.get('_failed_references') and not errors:
+            raise RuntimeError(f"Referencias a objetos fallidos sin error anotado: "  # clase C: invariante del lector (la señal sin su error)
+                               f"{self._failed_references}.")
+
+    def _resolver(self):
         """Función ``resolve(registro, id, contexto)`` que recibe
         ``from_yaml``: devuelve el objeto de id ``id`` de la familia
-        ``registro``, que debe estar ya construida, o lanza
-        :class:`YamlValidationError` con un mensaje que nombra el objeto que
-        la pide (``where``) y el ``contexto`` de la referencia dentro de él."""
+        ``registro``, que debe estar ya construida. Una referencia inválida
+        lanza :class:`~solidum.core.errors.InvalidParameterError` con el
+        ``contexto`` (``patches[0].material: …``): el envoltorio de
+        ``from_yaml`` le antepone el componente y :func:`try_build`, el lugar
+        del YAML. Una referencia a un objeto declarado cuya construcción falló
+        lanza :class:`~solidum.core.errors.FailedReference`: su error ya está
+        en la lista."""
         def resolve(registry, ident, context: str):
             section = getattr(registry, 'YAML_SECTION', None)
-            ctx = f"{where}, {context}"
             if section is None:
-                raise YamlValidationError([
-                    f"{ctx}: {getattr(registry, '__name__', registry)} no es una "
-                    f"familia con sección YAML; no se puede referenciar por id."
-                ])
+                raise RuntimeError(f"{context}: {getattr(registry, '__name__', registry)} no es una "  # clase C: el from_yaml pide un registro sin sección (error del componente)
+                                   f"familia con sección YAML; no se puede referenciar por id.")
             if section not in self._built_families:
-                raise YamlValidationError([
-                    f"{ctx}: la familia '{section}' todavía no está construida; sólo "
-                    f"se pueden referenciar familias definidas antes."
-                ])
+                raise RuntimeError(f"{context}: la familia '{section}' todavía no está construida; "  # clase C: el orden de las familias lo fija el registro (error del componente)
+                                   f"sólo se pueden referenciar familias definidas antes.")
             objects = self.family_objects.get(section, {})
+            declared = self._declared_ids.get(section, set())
             # Un booleano no es un id, aunque en Python True == 1: sin esta
             # guarda 'displaces: true' (leído como una bandera) resolvería en
             # silencio al objeto de id 1.
             if isinstance(ident, bool):
-                raise YamlValidationError([
-                    f"{ctx}: {ident!r} no es un id de {registry.YAML_LABEL}: se "
+                raise InvalidParameterError(
+                    f"{context}: {ident!r} no es un id de {registry.YAML_LABEL}: se "
                     f"esperaba el id de un objeto declarado en '{section}' (ids "
-                    f"declarados: {sorted(objects, key=str)})."
-                ])
-            try:
-                found = ident in objects
-            except TypeError:
-                found = False
-            if not found:
-                raise YamlValidationError([
-                    f"{ctx}: referencia a {registry.YAML_LABEL} inexistente "
-                    f"({ident!r}): no está declarado en '{section}' (ids "
-                    f"declarados: {sorted(objects, key=str)})."
-                ])
-            return objects[ident]
+                    f"declarados: {sorted(declared, key=str)}).")
+            hashable = isinstance(ident, Hashable)
+            if hashable and ident in objects:
+                return objects[ident]
+            if hashable and (section, ident) in self._failed_objects:
+                # Su error ya está en la lista: no se añade otro en cadena.
+                self._failed_references.append(f"{context}: {section} {ident!r}")
+                raise FailedReference(f"{context}: {section} {ident!r} no se pudo construir.")
+            if hashable and ident in declared:
+                raise RuntimeError(f"{context}: {section} {ident!r} está declarado pero no se "  # clase C: invariante del lector (declarado, ni construido ni fallido con su error)
+                                   f"construyó ni tiene un error anotado.")
+            raise InvalidParameterError(
+                f"{context}: referencia a {registry.YAML_LABEL} inexistente "
+                f"({ident!r}): no está declarado en '{section}' (ids "
+                f"declarados: {sorted(declared, key=str)}).")
         return resolve
 
     def _parse_mesh_or_elements(self, data: dict):
@@ -1080,7 +1127,12 @@ class YamlParser:
                 from pathlib import Path as _Path
                 from solidum.mesh.gmsh_geometry import mesh_from_geometry, options_from_block
                 block = mesh_file if isinstance(mesh_file, dict) else {'geometry': mesh_file}
-                mesh_path = str(mesh_from_geometry(options_from_block(block, _Path(base_dir or "."))))
+                # Sus mensajes ya dicen 'mesh.geometry' o 'mesh.parameters'.
+                made, problems = try_build(
+                    None, mesh_from_geometry, options_from_block(block, _Path(base_dir or ".")))
+                if made is None:
+                    raise YamlValidationError(problems)
+                mesh_path = str(made)
             else:
                 mesh_path = os.path.join(base_dir, mesh_file)
                 if not os.path.exists(mesh_path):
@@ -1107,31 +1159,45 @@ class YamlParser:
             if errors:
                 raise YamlValidationError(errors)
 
-            gmsh_parser = GmshParser(mesh_path)
-            self.domain = gmsh_parser.parse(default_spec, group_specs)
+            # Un problema por receta que falla, ya con el lugar de la receta
+            # ('where' de _mesh_spec): no se antepone otro.
+            domain, problems = try_build(None, GmshParser(mesh_path).parse,
+                                         default_spec, group_specs)
+            if domain is None:
+                raise YamlValidationError(problems)
+            self.domain = domain
             from solidum.mesh.quality import log_mesh_quality
             log_mesh_quality(self.domain)
         else:
             elements_data = data.get('elements', [])
-            if isinstance(elements_data, list):
-                for elem_dict in elements_data:
-                    e_type = elem_dict['type']
-                    nodes = [self.domain.get_node(nid) for nid in elem_dict['nodes']]
-                    # `quadrature` viaja como CLAVE del registro: todos los
-                    # elementos (2D, 3D y térmicos) la resuelven en su
-                    # constructor vía ``resolve_quadrature`` y guardan
-                    # ``quadrature_key`` para diagnósticos. Materializarla aquí
-                    # como tupla rompía los sólidos 3D (auditoría 2026-09-22).
-                    kwargs = {k: v for k, v in elem_dict.items() if k not in ('id', 'type', 'nodes')}
-                    # Cada referencia declarada por el elemento se sustituye
-                    # por el objeto de su familia (ADR 0020, P3).
-                    for kw, fam in ElementRegistry.get(e_type).REFERENCE_KWARGS.items():
-                        if kw in kwargs:
-                            kwargs[kw] = self.family_objects[fam.YAML_SECTION][kwargs[kw]]
-                    self.domain.add_element(ElementRegistry.create(
-                        e_type, element_id=elem_dict['id'], nodes=nodes, **kwargs))
-            elif elements_data:
-                raise ValueError("El bloque 'elements' debe ser una lista de diccionarios.")
+            if not isinstance(elements_data, list):
+                if elements_data:
+                    raise ValueError("El bloque 'elements' debe ser una lista de diccionarios.")  # clase C: inalcanzable, _validate lo rechaza
+                return
+            errors = []
+            for i, elem_dict in enumerate(elements_data):
+                e_type = elem_dict['type']
+                nodes = [self.domain.get_node(nid) for nid in elem_dict['nodes']]
+                # `quadrature` viaja como CLAVE del registro: todos los
+                # elementos (2D, 3D y térmicos) la resuelven en su
+                # constructor vía ``resolve_quadrature`` y guardan
+                # ``quadrature_key`` para diagnósticos. Materializarla aquí
+                # como tupla rompía los sólidos 3D (auditoría 2026-09-22).
+                kwargs = {k: v for k, v in elem_dict.items() if k not in ('id', 'type', 'nodes')}
+                # Cada referencia declarada por el elemento se sustituye
+                # por el objeto de su familia (ADR 0020, P3).
+                for kw, fam in ElementRegistry.get(e_type).REFERENCE_KWARGS.items():
+                    if kw in kwargs:
+                        kwargs[kw] = self.family_objects[fam.YAML_SECTION][kwargs[kw]]
+                # El lugar sin el id: el constructor ya pone 'Quad4(id=4)'.
+                element, problems = try_build(f"elements[{i}]", ElementRegistry.create, e_type,
+                                              element_id=elem_dict['id'], nodes=nodes, **kwargs)
+                if element is None:
+                    errors += problems
+                    continue
+                self.domain.add_element(element)
+            if errors:
+                raise YamlValidationError(errors)
 
     def _mesh_defaults(self, data: dict) -> dict:
         return {
@@ -1261,9 +1327,11 @@ class YamlParser:
                     'quadrature': quadrature}
         # Sólo un 'element' escrito en el propio grupo convierte en elementos
         # sus celdas de contorno (p. ej. barras de línea dentro de un sólido);
-        # el heredado de 'mesh_element' no.
+        # el heredado de 'mesh_element' no. 'where' es el lugar de la receta
+        # en los mensajes del lector de Gmsh.
         return {'element': element, 'kwargs': kwargs, 'optional': optional,
-                'explicit_element': 'element' in props, 'kinematics': kinematics}
+                'explicit_element': 'element' in props, 'kinematics': kinematics,
+                'where': ctx}
 
     def _parse_boundary_conditions(self, data: dict):
         for node, dof, value in self._boundary_condition_targets(data):
@@ -1499,13 +1567,14 @@ class YamlParser:
             kwargs = dict(name=entry['name'], integration=entry.get('integration', 'nodal'),
                           element=entry.get('element'))
             law = self.family_objects['interface_materials'][entry['material']]
-            try:
-                if 'pair' in entry:
-                    made = pair_interfaces(self.domain, *entry['pair'], law, **kwargs)
-                else:
-                    made = split_interfaces(self.domain, entry['split'], law, **kwargs)
-            except ValueError as exc:
-                errors.append(f"{where}: {exc}")
+            if 'pair' in entry:
+                made, problems = try_build(where, pair_interfaces, self.domain, *entry['pair'],
+                                           law, **kwargs)
+            else:
+                made, problems = try_build(where, split_interfaces, self.domain, entry['split'],
+                                           law, **kwargs)
+            if made is None:
+                errors += problems
                 continue
             self.applied_interfaces.append(made)
         if errors:
@@ -1549,17 +1618,24 @@ class YamlParser:
         self.applied_constraints = []
         errors = []
         for i, entry in enumerate(data.get('constraints') or []):
-            where = f"constraints[{i}] ({entry['type']})"
+            # El lugar sin el tipo: el constructor y 'apply' ya lo nombran
+            # ('EmbeddedReinforcement: …').
+            where = f"constraints[{i}]"
             cls = ConstraintRegistry.get(entry['type'])
             kwargs = {k: v for k, v in entry.items() if k != 'type'}
-            try:
-                builder = getattr(cls, 'from_yaml', None)
-                obj = builder(kwargs, self._resolver(where)) if callable(builder) else cls(**kwargs)
-                self.applied_constraints.append(obj.apply(self.domain))
-            except YamlValidationError as exc:
-                errors.extend(exc.errors)
-            except (ValueError, TypeError) as exc:
-                errors.append(f"{where}: {exc}")
+            builder = getattr(cls, 'from_yaml', None)
+            if callable(builder):
+                obj, problems = try_build(where, builder, kwargs, self._resolver())
+            else:
+                obj, problems = try_build(where, cls, **kwargs)
+            if obj is not None:
+                # Tras un error, 'apply' deja el dominio a medio modificar (no
+                # es atómico): el lector lo descarta al lanzar al final.
+                made, problems = try_build(where, obj.apply, self.domain)
+                if made is not None:
+                    self.applied_constraints.append(made)
+            errors += problems
+        self._check_failed_references(errors)
         if errors:
             raise YamlValidationError(errors)
 
@@ -1824,7 +1900,7 @@ class YamlParser:
                                  for nid in self._group_node_ids(entry['group_name'], ctx)]
                     else:
                         nodes = self._nodes_by_coord(entry, context=ctx)
-                except ValueError as exc:
+                except ValueError as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
                     errors.append(str(exc))
                     continue
                 split_error = (self._split_node_error(entry['node_id'], ctx)
@@ -1985,7 +2061,7 @@ class YamlParser:
             ctx = f"point_loads_by_coord[{i}]"
             try:
                 ids = [n.id for n in self._nodes_by_coord(spec, context=ctx)]
-            except ValueError:
+            except ValueError:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
                 continue                    # el error de siempre, al construir F_ext
             error = self._split_selection_error(ids, ctx, "la carga")
             if error:
@@ -1994,7 +2070,7 @@ class YamlParser:
             ctx = f"point_loads_by_group[{i}]"
             try:
                 ids = self._group_node_ids(loads.get('group_name'), ctx)
-            except ValueError:
+            except ValueError:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
                 continue
             error = self._split_selection_error(ids, ctx, "la carga")
             if error:
@@ -2049,7 +2125,7 @@ class YamlParser:
         """Convierte una secuencia YAML a np.ndarray (2,) ó (3,)."""
         try:
             arr = np.asarray(value, dtype=float).ravel()
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
             raise YamlValidationError(
                 [f"{name}: no se pudo interpretar como vector numérico: {value!r} ({exc})."]
             )

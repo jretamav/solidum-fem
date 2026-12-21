@@ -65,7 +65,7 @@ import numpy as np
 import pytest
 
 import solidum  # noqa: F401  (carga los registros)
-from solidum.core.errors import ModelInputError
+from solidum.core.errors import FailedReference, ModelInputError, try_build
 from solidum.core.follower_load import UnsupportedFollowerLoadError
 from solidum.core.parameters import validated_classes
 from solidum.registry import Registry
@@ -282,6 +282,9 @@ def _clases_del_receptor(cls, func, receptor) -> tuple:
     si es ``self.x``, en el ``__init__`` de la clase (``x = Clase(...)``,
     ``self.x = Clase(...)``, ``self.x = parametro_anotado``)."""
     out: list = []
+    if isinstance(receptor, ast.Call):
+        # Clase(...).metodo(...): el tipo es la clase construida.
+        return _tipos_del_valor(func, receptor)
     if isinstance(receptor, ast.Name):
         out += _clases_anotadas(func, receptor.id)
         funciones = [func]
@@ -311,6 +314,20 @@ def _clases_del_receptor(cls, func, receptor) -> tuple:
     return tuple(out)
 
 
+def _subclases(cls) -> list:
+    """``cls`` y sus subclases de Solidum (todas las generaciones)."""
+    out, pila, vistas = [], [cls], set()
+    while pila:
+        k = pila.pop()
+        if k in vistas:
+            continue
+        vistas.add(k)
+        if _de_solidum(k):
+            out.append(k)
+        pila.extend(type.__subclasses__(k))      # también para k = type
+    return out
+
+
 def _por_mro(cls, nombre, despues_de=None):
     mro = cls.__mro__
     if despues_de is not None and despues_de in mro:
@@ -329,8 +346,23 @@ def _duena(cls, func):
     return None
 
 
+#: Señales que no son un error del modelo, con las únicas funciones que
+#: pueden lanzarlas: el ayudante del lector las convierte en «sin objeto y
+#: sin error nuevo» (``try_build``; ADR 0049, punto 3, fallido ≠ no
+#: declarado). En cualquier otro sitio, un componente desaparecería en
+#: silencio (revisión del diff del paso 3a, H1).
+LUGARES_DE_LAS_SENALES = {
+    FailedReference: {"solidum.utils.yaml_parser.YamlParser._resolver"},
+}
+
+
 def _marcada(clase) -> bool:
     return isinstance(clase, type) and issubclass(clase, (ModelInputError, *EXCEPCIONES))
+
+
+def _senal_admitida(clase, funcion: str) -> bool:
+    return any(isinstance(clase, type) and issubclass(clase, s) and funcion in lugares
+               for s, lugares in LUGARES_DE_LAS_SENALES.items())
 
 
 def _retorno_marcado(func) -> bool:
@@ -345,10 +377,14 @@ def _retorno_marcado(func) -> bool:
         import annotationlib
         anotacion = annotationlib.get_annotations(
             func, format=annotationlib.Format.STRING).get("return")
-    if isinstance(anotacion, str):
-        espacio = dict(func.__globals__)
-        if _arbol(func) is not None:
-            espacio.update(_ligados(func)[1])
+    espacio = None
+    for _ in range(2):   # -> "Clase" con anotaciones diferidas: dos niveles de texto
+        if not isinstance(anotacion, str):
+            break
+        if espacio is None:
+            espacio = dict(func.__globals__)
+            if _arbol(func) is not None:
+                espacio.update(_ligados(func)[1])
         try:
             anotacion = eval(anotacion, espacio)  # noqa: S307 — anotación del propio código
         except Exception:  # noqa: BLE001
@@ -434,7 +470,7 @@ class _Recorrido:
             obj = _DINAMICO
         bien = False
         if isinstance(obj, type):
-            bien = _marcada(obj)
+            bien = _marcada(obj) or _senal_admitida(obj, nombre)
         elif isinstance(exc, ast.Call) and obj not in (_DINAMICO, _NO_RESUELTO):
             bien = _retorno_marcado(obj)
         elif (isinstance(exc, ast.Call) and isinstance(llamado, ast.Attribute)
@@ -478,6 +514,7 @@ class _Recorrido:
                 else:
                     # Clase.metodo(...): el método con el MRO de esa clase
                     self.seguir(base if isinstance(base, type) else None, obj)
+                    self.fabrica(cls, func, n, obj, duena, nombre)
             return
         if isinstance(f, ast.Name):
             obj = _resolver(func, f)
@@ -485,6 +522,14 @@ class _Recorrido:
                 self.fallos.append(f"{nombre}: llamada no resuelta {f.id}")
             elif obj is not _DINAMICO:
                 self.seguir(None, obj)
+                self.fabrica(cls, func, n, obj, duena, nombre)
+
+    def fabrica(self, cls, func, n, obj, duena, nombre):
+        """``try_build(lugar, fábrica, ...)`` (por su nombre o calificado,
+        ``errors.try_build``) llama a la fábrica: se sigue como si la llamada
+        estuviera escrita."""
+        if obj is try_build and len(n.args) >= 2:
+            self.llamada(cls, func, ast.Call(func=n.args[1], args=[], keywords=[]), duena, nombre)
 
     def propiedad(self, cls, func, n):
         v = n.value
@@ -518,20 +563,31 @@ class _Recorrido:
             self.visitar(contexto, f)
 
     def despachar(self, nombre_metodo, tipos=()):
-        """Un método de un objeto que no se resuelve estáticamente: el de las
-        clases que puede ser el receptor (``tipos``: parámetro anotado o valor
-        asignado, :func:`_clases_del_receptor`) y, por su nombre, el de todas
-        las clases de Solidum. Un nombre de método de los contenedores de
-        Python (``values``, ``get``, ``add``…) por su nombre arrastraría
-        código que ningún constructor alcanza (*medido*: 65 ``raise`` de la
-        salida y del cálculo): ése sólo se sigue en las clases del receptor.
-        Hueco que queda: un receptor sin tipo deducible (el elemento de una
-        lista, el valor de un diccionario) con un método de nombre de
-        contenedor."""
+        """Un método de un objeto que no se resuelve estáticamente.
+
+        Si el receptor tiene tipo deducido (``tipos``: parámetro anotado o
+        valor asignado, :func:`_clases_del_receptor`), se sigue el método en
+        esos tipos y en sus subclases de Solidum, y sólo en ellos si alguno lo
+        define (revisión del plan del paso 3: ``gmsh_parser.parse(...)``
+        por su nombre arrastraba ``YamlParser.parse`` y con él toda la fase
+        de selectores y cargas, *medido*). Sin tipo, o si ninguno lo define,
+        por su nombre en todas las clases de Solidum. Un nombre de método de
+        los contenedores de Python (``values``, ``get``, ``add``…) por su
+        nombre arrastraría código que ningún constructor alcanza (*medido*:
+        65 ``raise`` de la salida y del cálculo): ése sólo se sigue en las
+        clases del receptor. Hueco que queda: un receptor sin tipo deducible
+        (el elemento de una lista, el valor de un diccionario) con un método
+        de nombre de contenedor."""
+        encontrado = False
         for a in tipos:
-            f = _funcion(_por_mro(a, nombre_metodo)) if _por_mro(a, nombre_metodo) is not None else None
-            if f is not None and _de_solidum(f):
-                self.visitar(a, f)
+            for k in _subclases(a):
+                obj = _por_mro(k, nombre_metodo)
+                f = _funcion(obj) if obj is not None else None
+                if f is not None and _de_solidum(f):
+                    encontrado = True
+                    self.visitar(k, f)
+        if encontrado:
+            return
         for k, f in self.metodos.get(nombre_metodo, ()):
             if nombre_metodo in _CONTENEDORES and not any(issubclass(k, a) for a in tipos):
                 continue

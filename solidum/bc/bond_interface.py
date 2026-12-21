@@ -29,6 +29,7 @@ from typing import ClassVar
 import numpy as np
 
 from solidum.core.element import Element
+from solidum.core.errors import InvalidParameterError
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.elements.interface import INTEGRATIONS, LocalJumpElement
@@ -105,21 +106,21 @@ class BondSlipInterface(LocalJumpElement):
         name = type(self).__name__
         n_bar = len(bar.nodes)
         if n_bar not in (2, 3):
-            raise ValueError(f"{name}(id={element_id}): la barra debe tener 2 o 3 nodos.")
+            raise ValueError(f"{name}(id={element_id}): la barra debe tener 2 o 3 nodos.")  # clase C: objeto del tipo equivocado (EmbeddedReinforcement sólo construye barras de 2 o 3 nodos)
         if integration not in INTEGRATIONS:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{name}(id={element_id}): integration debe ser uno de {INTEGRATIONS} "
                 f"(recibido {integration!r}).")
         dim = sum(1 for d in bar.DOF_NAMES if d in TRANSLATIONS)
         if not isinstance(law, InterfaceMaterial) or not law.accepts("line", dim):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{name}(id={element_id}): la ley {type(law).__name__} no es un material "
                 f"de interfaz de línea con {dim} componentes (GEOMETRY='line').")
         if not diameter > 0.0:
-            raise ValueError(f"{name}(id={element_id}): diameter debe ser > 0.")
+            raise InvalidParameterError(f"{name}(id={element_id}): diameter debe ser > 0.")
         perimeter = np.pi * diameter if perimeter is None else perimeter
         if not perimeter > 0.0:
-            raise ValueError(f"{name}(id={element_id}): perimeter debe ser > 0.")
+            raise InvalidParameterError(f"{name}(id={element_id}): perimeter debe ser > 0.")
 
         self.DOF_NAMES = list(TRANSLATIONS[:dim])
         self.JUMP_DIM = dim
@@ -146,7 +147,7 @@ class BondSlipInterface(LocalJumpElement):
         for g, x in enumerate(points):
             xi_h = natural_coordinates(host, x)
             if xi_h is None:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}(id={element_id}): el punto {np.round(x, 12).tolist()} del "
                     f"tramo no se localiza en el anfitrión {host.id}.")
             Nh = shape_values(host, xi_h)

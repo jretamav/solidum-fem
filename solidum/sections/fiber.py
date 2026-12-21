@@ -547,7 +547,7 @@ class FiberSection(Section):
                 raise InvalidParameterError(f"{ctx}: cada parche debe ser un diccionario.")
             entry = dict(entry)
             shape = entry.pop("shape", None)
-            patch_cls = _PATCH_SHAPES.get(shape)
+            patch_cls = _PATCH_SHAPES.get(shape) if isinstance(shape, str) else None
             if patch_cls is None:
                 raise InvalidParameterError(
                     f"{ctx}: shape={shape!r} desconocida. Admitidas: "
@@ -584,13 +584,11 @@ class FiberSection(Section):
             return prim_cls(material=material, **entry)
         except InvalidParameterError as exc:
             # El primitivo ya se nombra (``validated_init``); se le antepone
-            # su lugar en el YAML sin perder la lista de problemas.
+            # su lugar en el YAML sin perder la lista de problemas. Un error
+            # sin la marca es un fallo de Solidum y sale con su traza (ADR
+            # 0049, punto 5).
             exc.locate(ctx, entry)
             raise
-        except (TypeError, ValueError) as exc:  # el paso 3 del ADR 0049 retira esta captura (punto 5)
-            # Sin la marca: un error sin marca de un primitivo es un fallo de
-            # Solidum, no un dato inválido (revisión del diff del paso 2b, Q3).
-            raise ValueError(f"{ctx}: {exc}") from exc  # clase C: re-envuelve un error sin marca; lo retira el paso 3
 
     # ------------------------------------------------------------------
     # Contrato de Section

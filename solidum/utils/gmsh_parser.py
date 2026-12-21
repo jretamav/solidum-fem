@@ -41,6 +41,8 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.core.domain import Domain
+from solidum.core.errors import (InvalidParameterError, ModelInputError, located_problems,
+                                 stopped_building)
 from solidum.logging import get_logger
 from solidum.registry import ElementRegistry
 
@@ -98,7 +100,7 @@ def _match(points_from, points_to, what: str) -> list[int]:
     for p in np.asarray(points_to, dtype=float):
         hits = np.flatnonzero(np.all(np.abs(a - p) < 1e-9, axis=1))
         if len(hits) != 1:
-            raise ValueError(what)
+            raise InvalidParameterError(what)
         perm.append(int(hits[0]))
     return perm
 
@@ -130,10 +132,19 @@ class GmshParser:
             Argumentos que se pasan sólo si el constructor los acepta
             (``thickness``, ``quadrature``: ``Tri3`` no tiene cuadratura);
             un valor ``None`` no se pasa.
+        ``where`` (opcional)
+            Lugar de la receta en los mensajes (el lector del YAML pone
+            ``mesh_physical_groups['Dominio']``); por omisión, ``grupo
+            'Dominio'`` o ``malla``.
+
+        Raises
+        ------
+        InvalidParameterError
+            Con un problema por receta que falla (ADR 0049, punto 3): el
+            primer elemento que no se puede construir detiene su receta, y el
+            texto dice cuántos quedan sin construir; las demás recetas siguen.
+            También si la malla no tiene celdas admitidas o elementos.
         """
-        from solidum.core.element import TOTAL_LAGRANGIAN
-        from solidum.utils.yaml_parser import (
-            _constructor_kwargs, missing_total_lagrangian, total_lagrangian_variant)
         group_specs = group_specs or {}
         _log.info(f"Leyendo malla Gmsh desde: {self.filepath} ...")
         mesh = meshio.read(self.filepath, file_format="gmsh")
@@ -144,7 +155,7 @@ class GmshParser:
             _log.warning(f"  -> Celdas gmsh no admitidas, se ignoran: {unsupported}")
         dims = [_CELL_DIM[_CELL_REFERENCE[b.type][0]] for b in mesh.cells if b.type in _CELL_REFERENCE]
         if not dims:
-            raise RuntimeError("Error crítico: la malla no tiene celdas admitidas "
+            raise InvalidParameterError("la malla no tiene celdas admitidas "
                                f"({sorted(_CELL_REFERENCE)}).")
         mesh_dim = max(dims)
 
@@ -176,6 +187,13 @@ class GmshParser:
             self.domain.add_node(i + 1, [float(c) for c in coords])
         _log.info(f"  -> Nodos importados: {len(self.domain.nodes)} (malla {mesh_dim}D)")
 
+        # Por receta (un grupo con receta propia, o la de la malla): cuántas
+        # celdas son elementos, cuántos se construyeron y el primer error. El
+        # primer elemento que falla detiene su receta, no las demás (ADR 0049,
+        # punto 3): un error de la receta no se repite por cada elemento.
+        total: dict = {}
+        built: dict = {}
+        failed: dict = {}
         elem_id = 1
         for i, block in enumerate(mesh.cells):
             if block.type not in _CELL_REFERENCE:
@@ -196,36 +214,64 @@ class GmshParser:
                 name = spec.get('element') or cell_default
                 if name is None:
                     continue
-                if spec.get('kinematics') == TOTAL_LAGRANGIAN:
-                    # La celda por omisión, a su variante de Lagrangiano total
-                    # (ADR 0046 punto 1; la explícita ya viene traducida y sin
-                    # variante ya es error en la receta, spec Quad4TL Q14).
-                    variant = total_lagrangian_variant(name)
-                    if variant is None:
-                        raise ValueError(missing_total_lagrangian(
-                            name, mesh_level=group_name not in group_specs))
-                    name = variant
-                cls = ElementRegistry.get(name)
-                nodes = self._ordered_nodes(cls, name, block.type, ref_cell, ref_coords,
-                                            connectivity, group_name)
-                accepted, var_kw = _constructor_kwargs(cls)
-                kwargs = dict(spec.get('kwargs', {}))
-                kwargs.update({k: v for k, v in spec.get('optional', {}).items()
-                               if v is not None and (var_kw or k in accepted)})
-                self.domain.add_element(ElementRegistry.create(
-                    name, element_id=elem_id, nodes=nodes, **kwargs))
+                recipe = group_name if group_name in group_specs else None
+                total[recipe] = total.get(recipe, 0) + 1
+                if recipe in failed:
+                    continue
+                try:
+                    element = self._element(spec, name, group_name, group_specs, block.type,
+                                            ref_cell, ref_coords, connectivity, elem_id)
+                except ModelInputError as error:
+                    failed[recipe] = error
+                    continue
+                self.domain.add_element(element)
+                built[recipe] = built.get(recipe, 0) + 1
                 elem_id += 1
+        if failed:
+            # Un problema por receta fallida, con el lugar de la receta: el
+            # del YAML si el lector lo puso ('where'), o el grupo.
+            problems = []
+            for recipe, error in failed.items():
+                spec = default_spec if recipe is None else group_specs[recipe]
+                where = spec.get('where') or ("malla" if recipe is None else f"grupo {recipe!r}")
+                problems += located_problems(where, stopped_building(
+                    error, total[recipe] - built.get(recipe, 0), total[recipe]))
+            raise InvalidParameterError.from_problems(problems)
 
         if len(self.domain.elements) == 0:
-            raise RuntimeError("Error crítico: No se importó ningún elemento. Revisa que tu malla "
+            raise InvalidParameterError("no se importó ningún elemento. Revisa que tu malla "
                                "tenga superficies (2D) o volúmenes (3D).")
         if self.n_reoriented:
             _log.info(f"  -> {self.n_reoriented} elemento(s) reorientado(s) (jacobiano negativo en la malla).")
         _log.info(f"  -> Elementos importados: {len(self.domain.elements)}")
         return self.domain
 
+    def _element(self, spec, name, group_name, group_specs, cell_type, ref_cell, ref_coords,
+                 connectivity, elem_id):
+        """Elemento de una celda con la receta ``spec``; los errores del dato
+        (receta, celda, constructor) llevan la marca de entrada."""
+        from solidum.core.element import TOTAL_LAGRANGIAN
+        from solidum.utils.yaml_parser import (
+            _constructor_kwargs, missing_total_lagrangian, total_lagrangian_variant)
+        if spec.get('kinematics') == TOTAL_LAGRANGIAN:
+            # La celda por omisión, a su variante de Lagrangiano total (ADR
+            # 0046 punto 1; la explícita ya viene traducida y sin variante ya
+            # es error en la receta, spec Quad4TL Q14).
+            variant = total_lagrangian_variant(name)
+            if variant is None:
+                raise InvalidParameterError(missing_total_lagrangian(
+                    name, mesh_level=group_name not in group_specs))
+            name = variant
+        cls = ElementRegistry.get(name)
+        nodes = self._ordered_nodes(cls, name, cell_type, ref_cell, ref_coords, connectivity)
+        accepted, var_kw = _constructor_kwargs(cls)
+        kwargs = dict(spec.get('kwargs', {}))
+        kwargs.update({k: v for k, v in spec.get('optional', {}).items()
+                       if v is not None and (var_kw or k in accepted)})
+        return ElementRegistry.create(name, element_id=elem_id, nodes=nodes, **kwargs)
+
     # ------------------------------------------------------------------
-    def _permutations(self, cls, name, cell_type, ref_cell, ref_coords, group_name):
+    def _permutations(self, cls, name, cell_type, ref_cell, ref_coords):
         """(permutación meshio → elemento, reflexión del elemento, celda de
         referencia del elemento o None) para la pareja (celda, elemento)."""
         key = (cell_type, cls)
@@ -234,17 +280,17 @@ class GmshParser:
         ref_nodes = getattr(cls, "REFERENCE_NODES", None)
         n_cls = len(ref_nodes) if ref_nodes is not None else getattr(cls, "N_NODES", None)
         if n_cls is not None and n_cls != len(ref_coords):
-            raise ValueError(
-                f"Grupo {group_name!r}: el elemento '{name}' tiene {n_cls} nodos y la celda "
-                f"gmsh '{cell_type}', {len(ref_coords)}.")
+            raise InvalidParameterError(
+                f"el elemento '{name}' tiene {n_cls} nodos y la celda gmsh '{cell_type}', "
+                f"{len(ref_coords)}.")
         if ref_nodes is None:
             out = (list(range(len(ref_coords))), None, None)
         else:
             cls_cell = getattr(cls, "REFERENCE_CELL", None)
-            what = (f"Grupo {group_name!r}: los nodos de referencia del elemento '{name}' "
-                    f"(celda {cls_cell!r}) no corresponden a los de la celda gmsh '{cell_type}'.")
+            what = (f"los nodos de referencia del elemento '{name}' (celda {cls_cell!r}) no "
+                    f"corresponden a los de la celda gmsh '{cell_type}'.")
             if cls_cell is not None and cls_cell != ref_cell:
-                raise ValueError(what)
+                raise InvalidParameterError(what)
             perm = _match(ref_coords, ref_nodes, what)
             flip = None
             if _CELL_DIM[ref_cell] >= 2:
@@ -255,14 +301,14 @@ class GmshParser:
         self._perm_cache[key] = out
         return out
 
-    def _ordered_nodes(self, cls, name, cell_type, ref_cell, ref_coords, connectivity, group_name):
-        perm, flip, cell = self._permutations(cls, name, cell_type, ref_cell, ref_coords, group_name)
+    def _ordered_nodes(self, cls, name, cell_type, ref_cell, ref_coords, connectivity):
+        perm, flip, cell = self._permutations(cls, name, cell_type, ref_cell, ref_coords)
         nodes = [self.domain.get_node(int(connectivity[k]) + 1) for k in perm]
         if flip is None or cell is None:
             return nodes
         det = _center_jacobian_det(cell, [n.coordinates for n in nodes[:_N_CORNERS[cell]]])
         if abs(det) <= 1e-14 * max(1.0, _scale(nodes)) ** _CELL_DIM[cell]:
-            raise ValueError(f"Elemento '{name}' degenerado (jacobiano nulo) con los nodos "
+            raise InvalidParameterError(f"Elemento '{name}' degenerado (jacobiano nulo) con los nodos "
                              f"{[n.id for n in nodes]}.")
         if det < 0.0:
             self.n_reoriented += 1

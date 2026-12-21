@@ -24,6 +24,8 @@ import importlib
 import pkgutil
 import sys
 
+from solidum.core.errors import InvalidParameterError
+
 
 def available_user_modules() -> list:
     """Nombres de los módulos de usuario instalados (subpaquetes públicos)."""
@@ -55,7 +57,7 @@ def load_user_module(name: str):
     fallar en vez de devolver un módulo a medio registrar."""
     disponibles = available_user_modules()
     if name not in disponibles:
-        raise ValueError(
+        raise InvalidParameterError(
             f"Módulo de usuario '{name}' desconocido. Disponibles: {disponibles}."
         )
     from solidum.autodiscover import _discover_package
@@ -66,7 +68,7 @@ def load_user_module(name: str):
         module = importlib.import_module(package)
         reassigned = _reassigned(snapshot)
         if reassigned:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"Módulo de usuario '{name}': reasigna entradas ya registradas "
                 f"({'; '.join(reassigned)}). Un módulo de usuario sólo puede "
                 f"añadir entradas a los registros, nunca sustituirlas: da a sus "

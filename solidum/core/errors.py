@@ -23,7 +23,18 @@ class ModelInputError(Exception):
 
     Gemela de :class:`AnalysisStoppedError`: un error concreto la hereda
     **además** de la clase de Python que describe su naturaleza.
+
+    ``problems`` es la lista de textos del error, uno por problema, igual en
+    toda la familia: ``python -m solidum`` los numera y :func:`try_build` les
+    antepone el lugar, sin preguntar por el tipo concreto.
     """
+
+    @property
+    def problems(self) -> list[str]:
+        """Textos del error, uno por problema. Por omisión, el texto entero;
+        las clases que juntan varios (:class:`InvalidParameterError`, el
+        error del lector del YAML) dan su lista."""
+        return [str(self)]
 
 
 class InvalidParameterError(ModelInputError, ValueError):
@@ -33,6 +44,14 @@ class InvalidParameterError(ModelInputError, ValueError):
     anotada, :mod:`solidum.core.parameters`), o una combinación que el
     constructor rechaza (parámetros que se cruzan o fuera de su rango,
     material incompatible con el elemento, número de nodos).
+
+    También lo lanza una función pública que construye el modelo (los
+    generadores de malla, de interfaces y de refuerzo, ``Domain.add_node``)
+    ante un valor inválido de quien la llama: es la clase del valor inválido
+    llegue por donde llegue (ADR 0049, punto 1). Y una opción del dato que
+    exige una dependencia opcional que no está instalada (Gmsh para mallar un
+    ``.geo``, pyamg para ``linear_algebra: iterative:amg``): quien la elige
+    puede instalarla o elegir otra opción.
 
     Hereda de ``ValueError`` porque es lo que capturan los guiones y las
     pruebas de los constructores. ``problems`` es la lista de textos de la
@@ -59,8 +78,20 @@ class InvalidParameterError(ModelInputError, ValueError):
         # se reutiliza.
         self._owner_id: int | None = None
         self._owner_type_id: int | None = None
-        self.problems = list(self._raw)
+        self._problems = list(self._raw)
         super().__init__(message)
+
+    @classmethod
+    def from_problems(cls, problems: list[str]) -> InvalidParameterError:
+        """Error con la lista ``problems`` (uno por problema) y, como
+        mensaje, su unión."""
+        if len(problems) == 1:
+            return cls(problems[0], problems)
+        return cls("; ".join(p.rstrip(".") for p in problems) + ".", problems)
+
+    @property
+    def problems(self) -> list[str]:
+        return list(self._problems)
 
     @property
     def located(self) -> bool:
@@ -82,9 +113,9 @@ class InvalidParameterError(ModelInputError, ValueError):
         self._owner_type_id = id(owner if isinstance(owner, type) else type(owner))
         self._labels.insert(0, label)
         prefix = "".join(f"{x}: " for x in self._labels)
-        self.problems = [prefix + p for p in self._raw]
+        self._problems = [prefix + p for p in self._raw]
         if len(self._raw) == 1:
-            text = self.problems[0]
+            text = self._problems[0]
         else:
             text = prefix + "; ".join(p.rstrip(".") for p in self._raw) + "."
         self.args = (text,)
@@ -98,6 +129,73 @@ class UnknownComponentError(InvalidParameterError, KeyError):
     ``Registry.get``; el texto se muestra sin las comillas de ``KeyError``."""
 
     __str__ = BaseException.__str__
+
+
+class FailedReference(Exception):
+    """Señal, no error: un objeto referencia a otro que **se declaró pero no
+    se pudo construir** (su error ya está en la lista del lector). Quien la
+    recibe la convierte en «sin objeto y sin error nuevo»
+    (:func:`try_build`): un material inválido no debe producir, además, un
+    falso «no está declarado» en cada sección que lo usa (ADR 0049, punto 3:
+    fallido ≠ no declarado).
+
+    No lleva la marca de entrada ni es ``ValueError``: ni el envoltorio de un
+    ``from_yaml`` ni una captura de ``ValueError`` la confunden con un dato
+    inválido. Sólo la lanza el resolutor del lector (``YamlParser._resolver``,
+    que la guarda de los errores admite sólo ahí) y el lector comprueba, al
+    terminar cada fase, que cada señal corresponde a un error ya anotado: si
+    no, es un fallo de Solidum (``RuntimeError``), nunca un componente que
+    desaparece en silencio (revisión del diff del paso 3a, H1)."""
+
+
+def try_build(where: str | None, factory, /, *args, **kwargs):
+    """Construye ``factory(*args, **kwargs)`` sin lanzar los errores del
+    modelo: devuelve ``(objeto, [])`` o ``(None, problemas)``.
+
+    Captura sólo la marca de entrada (:class:`ModelInputError`; un error de
+    programación sale con su traza) y antepone ``where`` (el lugar del dato,
+    ``materials[2] (id=3)``, ``mesh.structured.blocks[0]``) a cada uno de
+    sus ``problems``; sin ``where``, los deja como vienen (el error ya trae
+    su lugar). Ante :class:`FailedReference` devuelve ``(None, [])``.
+
+    Es la pieza común del lector del YAML y de los generadores que
+    construyen componentes repetidos (ADR 0049, punto 4): así todos acumulan
+    y ubican los errores igual. Una fábrica devuelve el objeto que construye:
+    si devuelve ``None``, es un fallo de Solidum (``RuntimeError``), porque
+    ``(None, [])`` sólo significa «referencia a un objeto fallido, cuyo error
+    ya está anotado»."""
+    try:
+        made = factory(*args, **kwargs)
+    except FailedReference:
+        return None, []
+    except ModelInputError as error:
+        return None, located_problems(where, error)
+    if made is None:
+        raise RuntimeError(f"{where or 'try_build'}: la fábrica {factory!r} no devolvió nada; "  # clase C: contrato de la fábrica
+                           f"debe devolver el objeto construido.")
+    return made, []
+
+
+def located_problems(where: str | None, error: ModelInputError) -> list[str]:
+    """Los ``problems`` de ``error`` con ``where`` delante (sin ``where``,
+    tal cual)."""
+    if not where:
+        return list(error.problems)
+    return [f"{where}: {p}" for p in error.problems]
+
+
+def stopped_building(error: ModelInputError, remaining: int, total: int,
+                     unit: str = "elementos", *, where: str | None = None
+                     ) -> InvalidParameterError:
+    """Error de una receta repetida (un bloque de malla, un grupo de Gmsh,
+    los tramos de una barra embebida) que se detiene en el primer componente
+    que falla: sus ``problems`` (con ``where`` delante, si se da) y, en el
+    último, cuántos quedan sin construir. Un error de la receta no se repite
+    por cada elemento, y el texto es el mismo en todos los generadores."""
+    problems = located_problems(where, error) or [str(error)]
+    end = "" if problems[-1].endswith(".") else "."
+    problems[-1] = f"{problems[-1]}{end} Quedan {remaining} de {total} {unit} sin construir."
+    return InvalidParameterError.from_problems(problems)
 
 
 class AnalysisStoppedError(Exception):

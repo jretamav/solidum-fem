@@ -20,7 +20,8 @@ construir, el envoltorio comprueba:
   ``None``, ``Optional`` o ``Annotated``): tipo, finitud de todo número y el
   marcador. Un ``int`` acepta un número de valor entero y lo entrega como
   ``int`` (``3.0`` y ``np.int64(3)`` son 3; ``3.5`` se rechaza: decisión del
-  usuario H12); ni ``int`` ni ``float`` aceptan un booleano; un arreglo de
+  usuario H12) si cabe en int64 y, escrito con decimales, si no pasa de 2⁵³
+  (``1e308`` se rechaza); ni ``int`` ni ``float`` aceptan un booleano; un arreglo de
   NumPy de dimensión 0 numérico vale como su escalar de Python. Un parámetro cuyo valor por
   omisión es ``None`` acepta ``None``. Las anotaciones de objetos,
   contenedores y ``Callable``, y las uniones que los incluyen, son
@@ -68,7 +69,7 @@ from solidum.core.errors import InvalidParameterError
 __all__ = [
     "ParameterDomain", "Positive", "NonNegative", "DOMAINS",
     "install", "validated_init", "validated_classes", "parameter_plan",
-    "check_value", "check_call", "VALID", "EXCLUDED",
+    "check_value", "check_call", "VALID", "EXCLUDED", "float_array",
     "ScalarSpec", "PlanEntry", "ParameterPlan",
 ]
 
@@ -118,6 +119,11 @@ EXCLUDED = frozenset({"self", "nodes", "element_id", "assembler"})
 
 _SCALARS = (float, int, bool, str)
 _MAXF = sys.float_info.max
+#: Un entero cabe en int64 (los arreglos y los índices de NumPy); escrito
+#: con decimales, sólo es exacto hasta 2⁵³ (revisión del plan del paso 3 del
+#: ADR 0049: ``ny: 1e308`` llegaba como un ``int`` enorme).
+_MAXI = 2 ** 63 - 1
+_MAX_EXACT = 2.0 ** 53
 _KIND_TEXT = {float: "un número", int: "un entero", bool: "true o false", str: "un texto"}
 _SENTINEL = "__solidum_validated__"
 
@@ -289,6 +295,8 @@ def check_value(spec: ScalarSpec, value, default_is_none: bool):
             x = int(value)
             if float in kinds and not -_MAXF <= x <= _MAXF:
                 return f"debe ser un número finito (se recibió {_show(value)})"
+            if float not in kinds and not -_MAXI <= x <= _MAXI:
+                return f"es un entero demasiado grande (se recibió {_show(value)})"
             normalized = x if float not in kinds and type(value) is not int else _OK
         else:
             try:
@@ -301,6 +309,13 @@ def check_value(spec: ScalarSpec, value, default_is_none: bool):
             if float not in kinds:
                 if not x.is_integer():
                     return f"debe ser un entero (se recibió {_show(value)})"
+                # Escrito con decimales, un entero sólo es exacto hasta 2⁵³
+                # (revisión del plan del paso 3 del ADR 0049).
+                if abs(x) > _MAXI:
+                    return f"es un entero demasiado grande (se recibió {_show(value)})"
+                if abs(x) > _MAX_EXACT:
+                    return (f"escrito con decimales no es un entero exacto: escríbalo sin "
+                            f"decimales (se recibió {_show(value)})")
                 normalized = int(x)
         for domain in spec.domains:
             if not domain.accepts(x):
@@ -348,10 +363,10 @@ def _checker(spec: ScalarSpec, default_is_none: bool):
     if int in kinds:
         if ok is None:
             def check(v):
-                return _OK if type(v) is int else slow(v)
+                return _OK if type(v) is int and -_MAXI <= v <= _MAXI else slow(v)
         else:
             def check(v):
-                return _OK if type(v) is int and ok(v) else slow(v)
+                return _OK if type(v) is int and -_MAXI <= v <= _MAXI and ok(v) else slow(v)
         return check
     if str in kinds and ok is None:
         def check(v):
@@ -533,3 +548,35 @@ def validated_init(cls):
 def validated_classes() -> list:
     """Clases decoradas con :func:`validated_init`."""
     return list(_VALIDATED)
+
+
+def _non_numbers(value) -> bool:
+    """¿Hay en ``value`` (anidado en listas o tuplas) un booleano, un texto
+    o ``None``? NumPy los convertiría a número en silencio (``True`` → 1.0,
+    ``'1.5'`` → 1.5, ``None`` → nan)."""
+    if isinstance(value, (list, tuple)):
+        return any(_non_numbers(v) for v in value)
+    if isinstance(value, np.ndarray):
+        return value.dtype.kind not in "iuf"
+    return value is None or isinstance(value, (bool, np.bool_, str, bytes))
+
+
+def float_array(value, name: str) -> np.ndarray:
+    """``value`` (una lista del YAML, una tupla, un arreglo) como arreglo de
+    ``float``, o :class:`InvalidParameterError` que nombra el parámetro si
+    no son números finitos: un texto, un booleano, ``None``, un diccionario,
+    listas de longitudes distintas, ``.nan`` o ``.inf``. Es la conversión
+    explícita de un parámetro no escalar (ADR 0049, punto 4): la forma la
+    comprueba después quien la usa."""
+    if _non_numbers(value):
+        raise InvalidParameterError(
+            f"{name} debe ser una lista de números (se recibió {_show(value)})")
+    try:
+        array = np.asarray(value, dtype=float)
+    except (TypeError, ValueError):
+        raise InvalidParameterError(
+            f"{name} debe ser una lista de números (se recibió {_show(value)})") from None
+    if not np.all(np.isfinite(array)):
+        raise InvalidParameterError(
+            f"{name} debe tener sólo números finitos (se recibió {_show(value)})")
+    return array

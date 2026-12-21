@@ -139,7 +139,7 @@ def test_grupos_fisicos_del_geo_llegan_al_modelo(tmp_path, gmsh):
 
 
 def test_parametro_inexistente_en_el_geo_es_un_error(tmp_path, gmsh):
-    with pytest.raises(ValueError, match=r"\['hh'\] no aparecen en placa.geo"):
+    with pytest.raises(YamlValidationError, match=r"mesh.parameters: \['hh'\] no aparecen en placa.geo"):
         _parse(tmp_path, f"""\
             mesh:
               geometry: {GEO}

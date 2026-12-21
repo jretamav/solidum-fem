@@ -13,6 +13,7 @@ función recibe el valor de esas unidades en las del usuario (``MPa``,
 """
 from __future__ import annotations
 
+import inspect
 import math
 from typing import Sequence
 
@@ -79,7 +80,12 @@ def confinement_effectiveness_rectangular(b_c: float, d_c: float, s_clear: float
     d_c = _positive(d_c, "d_c")
     s_clear = _nonnegative(s_clear, "s_clear")
     rho_cc = _ratio(rho_cc, "rho_cc")
-    w = [float(_nonnegative(x, "w_clear")) for x in w_clear]
+    try:
+        items = list(w_clear)
+    except TypeError:
+        raise InvalidParameterError(
+            f"w_clear debe ser una lista de anchos libres (se recibió {w_clear!r}).") from None
+    w = [float(_nonnegative(x, "w_clear")) for x in items]
     k = ((1.0 - sum(x * x for x in w) / (6.0 * b_c * d_c))
          * (1.0 - s_clear / (2.0 * b_c)) * (1.0 - s_clear / (2.0 * d_c)) / (1.0 - rho_cc))
     if k <= 0.0:
@@ -184,16 +190,23 @@ def mander_confined_concrete(fc0: float, *, f_yh: float, eps_su: float, k_e,
 def _effectiveness(k_e, circular: bool) -> float:
     if isinstance(k_e, dict):
         geometry = dict(k_e)
-        try:
-            if circular:
-                return confinement_effectiveness_circular(**geometry)
-            return confinement_effectiveness_rectangular(**geometry)
-        except TypeError as exc:
+        fn = confinement_effectiveness_circular if circular else confinement_effectiveness_rectangular
+        # Las claves contra la firma, antes de llamar: atrapar el TypeError de
+        # la llamada haría pasar un fallo de la función por un dato inválido
+        # (ADR 0049, punto 5; revisión del diff del paso 3a, H3).
+        params = inspect.signature(fn).parameters
+        unknown = sorted(set(geometry) - set(params))
+        missing = [n for n, p in params.items()
+                   if p.default is inspect.Parameter.empty and n not in geometry]
+        if unknown or missing:
             shape = "circular" if circular else "rectangular"
+            detail = "; ".join(([f"no admite {unknown}"] if unknown else [])
+                               + ([f"faltan {missing}"] if missing else []))
             raise InvalidParameterError(
                 f"geometría de k_e no válida para la sección "
-                f"{shape} ({exc}). Circular: s_clear, d_s, rho_cc, spiral; "
-                f"rectangular: b_c, d_c, s_clear, w_clear, rho_cc.") from exc
+                f"{shape} ({detail}). Circular: s_clear, d_s, rho_cc, spiral; "
+                f"rectangular: b_c, d_c, s_clear, w_clear, rho_cc.")
+        return fn(**geometry)
     k_e = _positive(k_e, "k_e")
     if k_e > 1.0 + 1e-12:
         raise InvalidParameterError(f"k_e = {k_e} > 1.")

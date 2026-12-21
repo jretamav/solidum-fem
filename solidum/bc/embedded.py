@@ -37,7 +37,7 @@ from solidum.bc.bond_interface import INTEGRATIONS, BondSlipInterface, Interface
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.material import Material
-from solidum.core.parameters import Positive, validated_init
+from solidum.core.parameters import Positive, float_array, validated_init
 from solidum.mesh.point_location import PointLocator, is_locatable, shape_values
 from solidum.registry import (
     ConstraintRegistry,
@@ -45,7 +45,7 @@ from solidum.registry import (
     InterfaceMaterialRegistry,
     MaterialRegistry,
 )
-from solidum.core.errors import InvalidParameterError
+from solidum.core.errors import InvalidParameterError, ModelInputError, stopped_building
 
 # Elemento 1D por omisión según la dimensión del sólido.
 _DEFAULT_ELEMENT = {2: "Truss2D", 3: "Truss3D"}
@@ -196,7 +196,7 @@ class EmbeddedReinforcement:
                  subdivisions: Annotated[int, Positive] = 1,
                  element_kwargs: Optional[dict] = None,
                  bond: Bond | dict | None = None):
-        pts = np.asarray(points, dtype=float)
+        pts = float_array(points, "points")
         if pts.ndim != 2 or pts.shape[0] < 2 or pts.shape[1] not in (2, 3):
             raise InvalidParameterError(
                 "'points' debe ser una lista de al menos dos "
@@ -272,7 +272,14 @@ class EmbeddedReinforcement:
 
     def apply(self, domain) -> EmbeddedBar:
         """Crea en ``domain`` los nodos, los elementos 1D y las restricciones
-        de la barra. Si el dominio ya estaba numerado, lo renumera."""
+        de la barra. Si el dominio ya estaba numerado, lo renumera.
+
+        Un dato que no encaja con el dominio (un punto fuera de los
+        anfitriones, un elemento de la barra que no se puede construir) lanza
+        ``InvalidParameterError``. **No es atómico**: los nodos de la barra se
+        crean antes que sus elementos, así que tras un error el dominio queda a
+        medio modificar y no debe reutilizarse (el lector del YAML lo
+        descarta)."""
         hosts = self._host_elements(domain)
         locator = PointLocator(hosts, self.ndim)
         h_min = float(locator.sizes.min())
@@ -282,7 +289,7 @@ class EmbeddedReinforcement:
         for x in positions:
             hit = locator.locate(x)
             if hit is None:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"EmbeddedReinforcement: el punto {np.round(x, 12).tolist()} de la "
                     f"barra no está dentro de ningún elemento anfitrión.")
             located.append(hit)
@@ -300,7 +307,7 @@ class EmbeddedReinforcement:
             for x in mids:
                 hit = locator.locate(x)
                 if hit is None:
-                    raise ValueError(
+                    raise InvalidParameterError(
                         f"EmbeddedReinforcement: el punto medio {np.round(x, 12).tolist()} "
                         f"de un tramo no está dentro de ningún anfitrión.")
                 mid_hits.append(hit)
@@ -316,14 +323,21 @@ class EmbeddedReinforcement:
             next_node += 1
         step = n_el_nodes - 1
         element_ids = []
-        for k in range(0, len(node_ids) - 1, step):
+        starts = range(0, len(node_ids) - 1, step)
+        for done, k in enumerate(starts):
             ends = [node_ids[k], node_ids[k + step]]
             ids = ends if step == 1 else ends + [node_ids[k + 1]]
-            el = element_cls(next_element, [domain.nodes[i] for i in ids], self.material,
-                             A=self.area, **self.element_kwargs)
+            try:
+                el = element_cls(next_element, [domain.nodes[i] for i in ids], self.material,
+                                 A=self.area, **self.element_kwargs)
+            except ModelInputError as error:
+                # La receta es la misma en todos los tramos: el primero que
+                # falla detiene la barra (ADR 0049, punto 3).
+                raise stopped_building(error, len(starts) - done, len(starts),
+                                       where="EmbeddedReinforcement") from error
             missing = set(dofs) - set(el.DOF_NAMES)
             if missing or len(el.nodes) != n_el_nodes:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"EmbeddedReinforcement: {self.element} no es un elemento 1D de "
                     f"{n_el_nodes} nodos con traslaciones {list(dofs)}.")
             domain.add_element(el)
@@ -366,16 +380,16 @@ class EmbeddedReinforcement:
         if self.hosts is None:
             hosts = [e for e in domain.elements.values() if is_locatable(e, self.ndim)]
             if not hosts:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"EmbeddedReinforcement: el dominio no tiene elementos de sólido "
                     f"{self.ndim}D donde embeber la barra.")
             return hosts
         missing = [h for h in self.hosts if h not in domain.elements]
         if missing:
-            raise ValueError(f"EmbeddedReinforcement: anfitriones inexistentes {missing}.")
+            raise InvalidParameterError(f"EmbeddedReinforcement: anfitriones inexistentes {missing}.")
         wrong = [h for h in self.hosts if not is_locatable(domain.elements[h], self.ndim)]
         if wrong:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"EmbeddedReinforcement: los elementos {wrong} no son sólidos "
                 f"isoparamétricos {self.ndim}D con funciones de forma.")
         return [domain.elements[h] for h in self.hosts]
@@ -405,7 +419,7 @@ class EmbeddedReinforcement:
             hit = locator.locate(p + min(t + probe, 1.0) * d)
             if hit is None:
                 x = p + min(t + probe, 1.0) * d
-                raise ValueError(
+                raise InvalidParameterError(
                     f"EmbeddedReinforcement: la barra sale de los anfitriones cerca de "
                     f"{np.round(x, 9).tolist()}.")
             index = hit[0]
@@ -433,7 +447,7 @@ def _line_node_count(element_cls) -> int:
     ref = getattr(element_cls, "REFERENCE_NODES", None)
     n = 2 if ref is None else len(ref)
     if n not in (2, 3):
-        raise ValueError(
+        raise InvalidParameterError(
             f"EmbeddedReinforcement: {element_cls.__name__} tiene {n} nodos; la barra "
             f"admite elementos de línea de dos o tres nodos.")
     return n

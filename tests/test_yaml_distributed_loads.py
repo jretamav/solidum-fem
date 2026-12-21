@@ -97,7 +97,7 @@ class TestExpresiones:
             compile_expression("1 +* x")
 
     def test_potencia_enorme_desborda_en_vez_de_colgar(self):
-        with pytest.raises(OverflowError):
+        with pytest.raises(ExpressionError, match="no se puede evaluar"):
             compile_expression("9**9**9**9")(0.0, 0.0, 0.0)
 
     def test_la_normal_solo_en_las_cargas_de_contorno(self):

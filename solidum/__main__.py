@@ -52,14 +52,9 @@ def main(argv=None) -> int:
 
 
 def _input_errors_text(exc) -> str:
-    """Texto de un error de entrada: el de ``YamlValidationError`` ya trae su
-    lista numerada; los demás (``InvalidParameterError`` de un constructor)
-    se numeran igual, uno por problema."""
-    from solidum.utils.yaml_parser import YamlValidationError
-    if isinstance(exc, YamlValidationError):
-        return str(exc)
-    problems = getattr(exc, "problems", None) or [str(exc)]
-    return "\n".join(f"  [{i}] {p}" for i, p in enumerate(problems, start=1))
+    """Texto de un error de entrada: sus ``problems`` (uno por problema,
+    igual en toda la familia de la marca, ADR 0049 punto 2), numerados."""
+    return "\n".join(f"  [{i}] {p}" for i, p in enumerate(exc.problems, start=1))
 
 
 if __name__ == "__main__":

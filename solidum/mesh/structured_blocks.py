@@ -41,6 +41,7 @@ from typing import Callable
 import numpy as np
 
 from solidum.core.domain import Domain
+from solidum.core.errors import try_build
 from solidum.logging import get_logger
 from solidum.mesh.boundary import free_boundary
 from solidum.mesh.structured import DIAGONALS, axis_lines, structured_mesh
@@ -244,15 +245,19 @@ def build_structured_mesh(structured: dict, recipe: Callable, errors: list) -> D
     dom = Domain()
     side_groups: dict[str, tuple[list, list]] = {}
     for ctx, name, element, kwargs, lines, block in plans:
-        exclude = None
-        if "exclude" in block:
-            exclude = _block_predicate(block["exclude"], lines, block.get("mapping"))
-        try:
-            mesh = structured_mesh(element, lines=lines, mapping=_mapping(block.get("mapping")),
+        def mesh_block(lines=lines, block=block, element=element, kwargs=kwargs):
+            exclude = None
+            if "exclude" in block:
+                exclude = _block_predicate(block["exclude"], lines, block.get("mapping"))
+            return structured_mesh(element, lines=lines, mapping=_mapping(block.get("mapping")),
                                    exclude=exclude, diagonal=block.get("diagonal"),
                                    merge_tol=merge_tol, domain=dom, **kwargs)
-        except ValueError as exc:
-            errors.append(f"{ctx}: {exc}")
+        # Un bloque que falla deja de construirse (el generador dice cuántos
+        # elementos quedan) y el lector sigue con los demás (ADR 0049,
+        # punto 3). Tras un error, el dominio a medio llenar se descarta.
+        mesh, problems = try_build(ctx, mesh_block)
+        if mesh is None:
+            errors.extend(problems)
             continue
         entities = {1: ((0,), (1,)), 2: getattr(mesh.elements[0], "EDGE_NODES", None),
                     3: getattr(mesh.elements[0], "FACE_NODES", None)}[mesh.dim]
@@ -307,9 +312,8 @@ def _predicate_groups(dom: Domain, groups: dict, errors: list) -> None:
         pred = compile_predicate(cond, POSITION, {"near": near})
         try:
             inside = {i for i, c in coords.items() if pred(*c)}
-        except (ArithmeticError, ValueError, TypeError) as exc:
-            errors.append(f"mesh.structured.groups[{name!r}]: la condición {cond!r} no se puede "
-                          f"evaluar: {exc}.")
+        except ExpressionError as exc:
+            errors.append(f"mesh.structured.groups[{name!r}]: {exc}")
             continue
         if not inside:
             errors.append(f"mesh.structured.groups[{name!r}]: ningún nodo cumple {cond!r}.")

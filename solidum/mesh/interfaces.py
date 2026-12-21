@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from solidum.core.dof_names import TEMPERATURE
+from solidum.core.errors import InvalidParameterError, ModelInputError, located_problems
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.node import Node
 from solidum.core.point_quantity import FLUX, JUMP, STRAIN, point_quantity
@@ -76,10 +77,10 @@ def _interface_class(dim: int, n_face: int, element=None):
         from solidum.registry import ElementRegistry
         cls = ElementRegistry.get(element) if isinstance(element, str) else element
         if not (isinstance(cls, type) and issubclass(cls, InterfaceElement)):
-            raise ValueError(f"element={element!r} no es un elemento de interfaz de espesor nulo "
+            raise InvalidParameterError(f"element={element!r} no es un elemento de interfaz de espesor nulo "
                              f"(subclase de InterfaceElement).")
         if cls.JUMP_DIM != dim or cls.N_FACE_NODES != n_face:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"element={cls.__name__} une {_SIDE_WORD.get(cls.JUMP_DIM, word)}s de "
                 f"{cls.N_FACE_NODES} nodos en {cls.JUMP_DIM}D; los {word}s del grupo tienen "
                 f"{n_face} nodos en {dim}D.")
@@ -89,16 +90,16 @@ def _interface_class(dim: int, n_face: int, element=None):
         return fits[0]
     if not fits:
         known = sorted({c.N_FACE_NODES for c in _interface_classes(True) if c.JUMP_DIM == dim})
-        raise ValueError(
+        raise InvalidParameterError(
             f"los {word}s del grupo tienen {n_face} nodos: hay elementos de interfaz {dim}D para "
             f"{word}s de {known} nodos; los de {n_face} no existen todavía.")
-    raise ValueError(f"hay varios elementos de interfaz para {word}s de {n_face} nodos "
+    raise InvalidParameterError(f"hay varios elementos de interfaz para {word}s de {n_face} nodos "
                      f"({sorted(c.__name__ for c in fits)}): declare cuál con 'element'.")
 
 
 def _check_integration(integration) -> None:
     if integration not in INTEGRATIONS:
-        raise ValueError(f"integration debe ser uno de {list(INTEGRATIONS)} "
+        raise InvalidParameterError(f"integration debe ser uno de {list(INTEGRATIONS)} "
                          f"(recibido {integration!r}).")
 
 
@@ -132,7 +133,7 @@ def _solids(domain) -> tuple[int, list]:
             found[dim].append(el)
     dims = [d for d in (2, 3) if found[d]]
     if len(dims) != 1:
-        raise ValueError("las interfaces necesitan un modelo de sólidos 2D o 3D con lados "
+        raise InvalidParameterError("las interfaces necesitan un modelo de sólidos 2D o 3D con lados "
                          "declarados (EDGE_NODES o FACE_NODES)"
                          + ("; hay de los dos." if len(dims) == 2 else "; no hay ninguno."))
     return dims[0], found[dims[0]]
@@ -185,12 +186,12 @@ def _group_faces(domain, groups: list[str], index: dict, solids, dim: int) -> li
     phys = getattr(domain, "physical_groups", None) or {}
     cells_all = getattr(domain, "physical_group_cells", None) or {}
     if not phys:
-        raise ValueError("el modelo no tiene grupos (los da una malla de Gmsh o una malla "
+        raise InvalidParameterError("el modelo no tiene grupos (los da una malla de Gmsh o una malla "
                          "estructurada vía 'mesh').")
     nodes, cells = set(), set()
     for g in groups:
         if g not in phys:
-            raise ValueError(f"grupo {g!r} inexistente. Disponibles: {sorted(phys)}.")
+            raise InvalidParameterError(f"grupo {g!r} inexistente. Disponibles: {sorted(phys)}.")
         nodes |= set(phys[g])
         cells |= {frozenset(c) for c in cells_all.get(g, ())}
     word = _SIDE_WORD[dim]
@@ -201,13 +202,13 @@ def _group_faces(domain, groups: list[str], index: dict, solids, dim: int) -> li
     else:
         region = next((el for el in solids if all(n.id in nodes for n in el.nodes)), None)
         if region is not None:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"el grupo {', '.join(map(repr, groups))} contiene todos los nodos del elemento "
                 f"{region.id}: es una región, no un{'a' if dim == 3 else ''} "
                 f"{'superficie' if dim == 3 else 'línea'} de {word}s.")
         faces = candidates
     if not faces:
-        raise ValueError(
+        raise InvalidParameterError(
             f"el grupo {', '.join(map(repr, groups))} no contiene ningún {word} de los sólidos "
             f"(¿es un grupo de puntos o de otra dimensión? En Gmsh, una "
             f"{'superficie' if dim == 3 else 'curva'} interior debe estar incrustada en la "
@@ -224,18 +225,18 @@ def _classes_for(faces, dim: int, element) -> dict:
 
 def _check_material(material, dim: int) -> None:
     if not isinstance(material, InterfaceMaterial) or not material.accepts("surface", dim):
-        raise ValueError(
+        raise InvalidParameterError(
             f"la ley {type(material).__name__} no es un material de interfaz de superficie con "
             f"{dim} componentes (interface_materials con GEOMETRY='surface').")
 
 
 def _check_new_groups(domain, name: str) -> list[str]:
     if name in getattr(domain, "interfaces", {}):
-        raise ValueError(f"ya hay una interfaz {name!r}; elija otro 'name'.")
+        raise InvalidParameterError(f"ya hay una interfaz {name!r}; elija otro 'name'.")
     names = [f"{name}_a", f"{name}_b"]
     taken = [n for n in names if n in (getattr(domain, "physical_groups", None) or {})]
     if taken:
-        raise ValueError(f"los grupos {taken} ya existen; elija otro 'name' para la interfaz.")
+        raise InvalidParameterError(f"los grupos {taken} ya existen; elija otro 'name' para la interfaz.")
     return names
 
 
@@ -244,7 +245,7 @@ def _thickness(ea, eb, dim: int) -> float:
     deben tener el mismo (spec ``Interface2D4`` §6)."""
     ta, tb = float(getattr(ea, "thickness", 1.0)), float(getattr(eb, "thickness", 1.0))
     if dim == 2 and not math.isclose(ta, tb, rel_tol=1e-12):
-        raise ValueError(
+        raise InvalidParameterError(
             f"los sólidos de los dos lados tienen espesores distintos ({ta:g} en el elemento "
             f"{ea.id}, {tb:g} en el {eb.id}): el espesor de la interfaz no está definido.")
     return ta
@@ -261,6 +262,18 @@ def _build(cls, eid: int, nodes_a: list, nodes_b_by_a: list, material, integrati
     if cls.JUMP_DIM == 2:
         kwargs["thickness"] = thickness
     return cls(eid, nodes, material, **kwargs)
+
+
+def _faces_error(errors: list[list[str]]) -> InvalidParameterError:
+    """Los errores de los elementos de interfaz que no se pueden crear, uno
+    por cara hasta ``_SHOW``. Cada cara se intenta aunque falle otra: sus
+    errores son de la geometría de cada cara (la ley y la integración ya se
+    comprobaron para todas)."""
+    problems = [p for face in errors[:_SHOW] for p in face]
+    if len(errors) > _SHOW:
+        problems.append(f"otros {len(errors) - _SHOW} elemento(s) de interfaz tampoco se pueden "
+                        f"crear (se muestran los {_SHOW} primeros).")
+    return InvalidParameterError.from_problems(problems)
 
 
 def _fmt(ids, domain, dim) -> str:
@@ -329,12 +342,12 @@ def pair_interfaces(domain, group_a: str, group_b: str, material, *, name: str,
     for faces, g in ((faces_a, group_a), (faces_b, group_b)):
         interior = [f for f in faces if len(index[f]) > 1]
         if interior:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{len(interior)} {word}(s) del grupo {g!r} son interiores (los comparten dos "
                 f"elementos): pair une {word}s del contorno de dos cuerpos; un {word} interior "
                 f"se separa con split.")
     if set(faces_a) & set(faces_b):
-        raise ValueError(f"los grupos {group_a!r} y {group_b!r} comparten {word}s.")
+        raise InvalidParameterError(f"los grupos {group_a!r} y {group_b!r} comparten {word}s.")
 
     b_ids = sorted({i for f in faces_b for i in f})
     XB = np.array([_coords(domain.nodes[i], dim) for i in b_ids])
@@ -360,11 +373,11 @@ def pair_interfaces(domain, group_a: str, group_b: str, material, *, name: str,
                 conflicts.add(i)
         oriented.append((el, ids, n))
     if unmatched:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(unmatched)} nodo(s) de {group_a!r} sin pareja en {group_b!r} sobre la normal "
             f"de su {word} (desfase tangencial > 10⁻⁶·h): {_fmt(sorted(unmatched), domain, dim)}.")
     if conflicts:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(conflicts)} nodo(s) de {group_a!r} tienen parejas distintas según el {word} "
             f"desde el que se buscan: {_fmt(sorted(conflicts), domain, dim)}.")
     taken: dict[int, list] = {}
@@ -373,7 +386,7 @@ def pair_interfaces(domain, group_a: str, group_b: str, material, *, name: str,
     shared = {b: a for b, a in taken.items() if len(a) > 1}
     if shared:
         b, a = next(iter(sorted(shared.items())))
-        raise ValueError(
+        raise InvalidParameterError(
             f"el emparejamiento no es uno a uno: {len(shared)} nodo(s) de {group_b!r} son pareja "
             f"de varios nodos de {group_a!r} (p. ej. {b} de {sorted(a)}).")
 
@@ -393,12 +406,12 @@ def pair_interfaces(domain, group_a: str, group_b: str, material, *, name: str,
             continue
         plan.append((el, el_b, ids, partners))
     if missing:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(missing)} {word}(s) de {group_a!r} sin {word} de {group_b!r} enfrente (los "
             f"pares de sus nodos no forman un {word} del grupo); el primero tiene los nodos "
             f"{missing[0]}.")
     if facing:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(facing)} {word}(s) de {group_a!r} no miran a su {word} de {group_b!r} (las dos "
             f"normales exteriores apuntan al mismo lado: ¿son los grupos de las caras que se "
             f"tocan?); el primero tiene los nodos {facing[0]}.")
@@ -411,11 +424,10 @@ def pair_interfaces(domain, group_a: str, group_b: str, material, *, name: str,
             created.append(_build(cls, eid + len(created), [domain.nodes[i] for i in ids],
                                   [domain.nodes[i] for i in partners], material, integration,
                                   _thickness(el, el_b, dim)))
-        except ValueError as exc:
-            errors.append(f"{word} {ids} – {partners}: {exc}")
+        except ModelInputError as exc:
+            errors.append(located_problems(f"{word} {ids} – {partners}", exc))
     if errors:
-        raise ValueError(f"{len(errors)} elemento(s) de interfaz no se pueden crear; "
-                         + "; ".join(errors[:_SHOW]) + (" …" if len(errors) > _SHOW else ""))
+        raise _faces_error(errors)
     for e in created:
         domain.add_element(e)
     domain.interfaces[name] = tuple(e.id for e in created)
@@ -507,12 +519,12 @@ def split_interfaces(domain, groups, material, *, name: str,
     classes = _classes_for(faces, dim, element)
     boundary = [f for f in faces if len(index[f]) == 1]
     if boundary:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(boundary)} {word}(s) del grupo están en el contorno (un solo elemento): split "
             f"separa {word}s interiores; el primero tiene los nodos {sorted(boundary[0])}.")
     shared = [f for f in faces if len(index[f]) > 2]
     if shared:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(shared)} {word}(s) del grupo los comparten más de dos elementos (malla no "
             f"conforme o regiones superpuestas); el primero tiene los nodos {sorted(shared[0])}.")
     for f in faces:
@@ -534,19 +546,19 @@ def split_interfaces(domain, groups, material, *, name: str,
             plan[p] = comps
             foreign += [(p, e) for e in touching[p] if e.id not in solid_ids]
     if not plan:
-        raise ValueError(f"el grupo no separa ningún nodo: todos sus nodos son extremos (puntas) "
+        raise InvalidParameterError(f"el grupo no separa ningún nodo: todos sus nodos son extremos (puntas) "
                          f"de los {word}s.")
     if foreign:
         thermal = [(p, e) for p, e in foreign
                    if point_quantity(e).kind == FLUX or TEMPERATURE in getattr(e, "DOF_NAMES", ())]
         if thermal:
             p, e = thermal[0]
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{len(thermal)} elemento(s) térmicos tocan nodos que se duplicarían (p. ej. "
                 f"{type(e).__name__} {e.id} en el nodo {p}): separar el campo de temperatura en la "
                 f"interfaz no está disponible (el contacto térmico queda fuera de este bloque).")
         p, e = foreign[0]
-        raise ValueError(
+        raise InvalidParameterError(
             f"{len(foreign)} elemento(s) que no son sólidos mecánicos tocan nodos que se "
             f"duplicarían (p. ej. {type(e).__name__} {e.id} en el nodo {p}): no se sabe a qué "
             f"lado de la interfaz pertenecen.")
@@ -599,11 +611,10 @@ def split_interfaces(domain, groups, material, *, name: str,
         try:
             _build(classes[len(ids_a)], eid + j, [provisional(i) for i in ids_a],
                    [provisional(i) for i in ids_b], material, integration, _thickness(ea, eb, dim))
-        except ValueError as exc:
-            errors.append(f"{word} {sorted(key)}: {exc}")
+        except ModelInputError as exc:
+            errors.append(located_problems(f"{word} {sorted(key)}", exc))
     if errors:
-        raise ValueError(f"{len(errors)} elemento(s) de interfaz no se pueden crear; "
-                         + "; ".join(errors[:_SHOW]) + (" …" if len(errors) > _SHOW else ""))
+        raise _faces_error(errors)
 
     # Mutación (todo validado).
     for p, ids in copies.items():
@@ -654,7 +665,7 @@ def _check_no_references(domain, node_ids) -> None:
     if found:
         detail = "; ".join(f"{k} {v[:_SHOW]}{' …' if len(v) > _SHOW else ''}"
                            for k, v in found.items())
-        raise ValueError(
+        raise ValueError(  # clase C: llamadas fuera de orden desde el API (el lector aplica 'interfaces' antes que apoyos, masas y refuerzos)
             f"nodos que se duplicarían ya tienen {detail}: no se sabe a qué lado de la interfaz "
             f"pertenecen. Cree las interfaces antes de declararlos (en el YAML, el bloque "
             f"'interfaces' ya se aplica antes).")

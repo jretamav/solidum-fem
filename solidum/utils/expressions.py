@@ -34,6 +34,8 @@ from typing import Callable
 
 import numpy as np
 
+from solidum.core.errors import ModelInputError
+
 #: Funciones admitidas en una expresión.
 FUNCTIONS = {
     "sin": math.sin, "cos": math.cos, "tan": math.tan,
@@ -55,8 +57,10 @@ _COMPARE = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
 _BOOL = (ast.And, ast.Or)
 
 
-class ExpressionError(ValueError):
-    """Expresión de carga no admitida o que no se puede evaluar."""
+class ExpressionError(ModelInputError, ValueError):
+    """Expresión del YAML no admitida, que no se puede evaluar o cuyo valor no
+    es un número finito. Lleva la marca de entrada (ADR 0049, punto 10): es
+    un dato del archivo, también si se descubre al evaluarla."""
 
 
 class _AsFloat(ast.NodeTransformer):
@@ -137,12 +141,53 @@ def _compile(text, variables, functions: dict, logical: bool):
                 {"__builtins__": {}, **functions, **CONSTANTS})
 
 
+def _where(variables, args) -> str:
+    """El punto de una evaluación: ``x = (…)`` y, con la normal, ``n = (…)``."""
+    values = [float(a) for a in args]
+    if tuple(variables[:3]) == POSITION and len(values) >= 3:
+        text = f"x = {tuple(values[:3])}"
+        if len(values) >= 6:
+            text += f", n = {tuple(values[3:6])}"
+        return text
+    return ", ".join(f"{v} = {a}" for v, a in zip(variables, values))
+
+
+def _evaluated(fn, text: str, variables, *, finite: bool):
+    """La función compilada ``fn`` de la expresión ``text``, con su
+    evaluación vigilada: un error aritmético o de dominio (``sqrt`` de un
+    negativo, división entre cero, desbordamiento) y, con ``finite``, un
+    valor no finito son :class:`ExpressionError` con la expresión y el
+    punto. Es la única función que atrapa los errores de una expresión del
+    usuario (ADR 0049, punto 10; la guarda de las capturas la exime por su
+    nombre)."""
+    n_variables = len(variables)
+
+    def evaluate(*args):
+        if len(args) != n_variables:
+            # Fuera del try: es un fallo de quien llama, no de la expresión.
+            raise TypeError(f"la expresión {text!r} se evalúa con {n_variables} valores "  # clase C: aridad equivocada de quien llama (no del YAML)
+                            f"({', '.join(variables)}); se recibieron {len(args)}.")
+        try:
+            # float(): una potencia de un negativo da un complejo.
+            value = float(fn(*args)) if finite else fn(*args)
+        except (ArithmeticError, ValueError, TypeError) as exc:
+            raise ExpressionError(f"la expresión {text!r} no se puede evaluar en "
+                                  f"{_where(variables, args)}: {exc}.") from None
+        if finite and not math.isfinite(value):
+            raise ExpressionError(f"la expresión {text!r} vale {value} en "
+                                  f"{_where(variables, args)}: no es un número finito.")
+        return value
+    return evaluate
+
+
 def compile_expression(text: str, variables=POSITION) -> Callable[..., float]:
     """Función ``f(*variables) -> float`` de la expresión ``text``.
 
     Lanza :class:`ExpressionError` si la expresión no es sintácticamente
-    válida o usa algo que no está en la lista blanca."""
-    return _compile(text, variables, FUNCTIONS, logical=False)
+    válida o usa algo que no está en la lista blanca; la función compilada
+    la lanza si no se puede evaluar en un punto o su valor no es finito."""
+    return _evaluated(_compile(text, variables, FUNCTIONS, logical=False), text, variables,
+                      finite=True)
 
 
 def compile_predicate(text: str, variables=POSITION,
@@ -152,7 +197,8 @@ def compile_predicate(text: str, variables=POSITION,
     Como :func:`compile_expression`, más las comparaciones ``< <= > >=``,
     ``and``, ``or`` y ``not``. ``functions`` añade funciones a la lista
     blanca (p. ej. ``near``)."""
-    fn = _compile(text, variables, {**FUNCTIONS, **(functions or {})}, logical=True)
+    fn = _evaluated(_compile(text, variables, {**FUNCTIONS, **(functions or {})}, logical=True),
+                    text, variables, finite=False)
     return lambda *args: bool(fn(*args))
 
 
@@ -175,11 +221,14 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
         raise ExpressionError(f"{context}: se esperaban {n_components} componentes; se recibió "
                               f"{values!r}.")
     if not any(isinstance(v, str) for v in items):
-        try:
-            arr = np.array([float(v) for v in items])
-        except (TypeError, ValueError):
-            raise ExpressionError(f"{context}: {values!r} no es un número ni una expresión.") \
-                from None
+        arr = np.empty(len(items))
+        for k, v in enumerate(items):
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                raise ExpressionError(f"{context}: {values!r} no es un número ni una expresión.") \
+                    from None
+            arr[k] = x
         return float(arr[0]) if scalar else arr
     names = POSITION + NORMAL if normal else POSITION
     parts = []
@@ -200,12 +249,11 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
     def evaluate(x, n=None):
         args = _padded(x) + (_padded(n) if normal else ())
         out = np.empty(len(parts))
-        for k, (f, text) in enumerate(parts):
+        for k, (f, _text) in enumerate(parts):
             try:
                 out[k] = f(*args)
-            except (ArithmeticError, ValueError, TypeError) as exc:
-                raise ExpressionError(f"{context}: la expresión {text!r} no se puede evaluar en "
-                                      f"x = {_padded(x)}: {exc}.") from None
+            except ExpressionError as exc:
+                raise ExpressionError(f"{context}: {exc}") from None
         return float(out[0]) if scalar else out
 
     if normal:

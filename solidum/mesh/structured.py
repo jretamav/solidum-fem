@@ -57,6 +57,7 @@ from typing import Callable
 import numpy as np
 
 from solidum.core.domain import Domain
+from solidum.core.errors import InvalidParameterError, ModelInputError, stopped_building
 from solidum.core.node import Node
 from solidum.registry import ElementRegistry
 
@@ -122,12 +123,12 @@ def axis_lines(segments, origin: float = 0.0) -> np.ndarray:
     out = [float(origin)]
     for k, seg in enumerate(segments):
         if len(seg) not in (2, 3):
-            raise ValueError(f"Tramo {k}: se espera (length, n) o (length, n, ratio); "
+            raise InvalidParameterError(f"Tramo {k}: se espera (length, n) o (length, n, ratio); "
                              f"se recibió {seg!r}.")
         length, n = float(seg[0]), seg[1]
         ratio = float(seg[2]) if len(seg) == 3 else 1.0
         if not (length > 0.0) or int(n) != n or n < 1 or not (ratio > 0.0):
-            raise ValueError(f"Tramo {k}: length > 0, n entero ≥ 1 y ratio > 0; se recibió "
+            raise InvalidParameterError(f"Tramo {k}: length > 0, n entero ≥ 1 y ratio > 0; se recibió "
                              f"{seg!r}.")
         n = int(n)
         if n == 1 or ratio == 1.0:
@@ -161,7 +162,7 @@ def _in_cell(cell: str, vertices, xi: np.ndarray) -> np.ndarray:
 def _side(side: str, dim: int):
     sides = _SIDES[dim]
     if side not in sides:
-        raise ValueError(f"Lado {side!r} desconocido; lados: {', '.join(sides)}.")
+        raise InvalidParameterError(f"Lado {side!r} desconocido; lados: {', '.join(sides)}.")
     return "xyz".index(side[0]), (0.0 if side.endswith("min") else 1.0)
 
 
@@ -212,27 +213,27 @@ def _grid(n, lines, size, origin, dim):
     """Divisiones y transformación ``ξ → X`` (referencia → caja) por eje."""
     if lines is None:
         if n is None:
-            raise ValueError("Falta 'divisions' (o 'lines').")
+            raise InvalidParameterError("Falta 'divisions' (o 'lines').")
         n = tuple(int(d) for d in n)
         if len(n) != dim or min(n) < 1:
-            raise ValueError(f"divisions={n}: se esperan {dim} enteros positivos.")
+            raise InvalidParameterError(f"divisions={n}: se esperan {dim} enteros positivos.")
         size = np.ones(dim) if size is None else np.asarray(size, dtype=np.float64)
         origin = np.zeros(dim) if origin is None else np.asarray(origin, dtype=np.float64)
         return n, lambda ref: origin + ref * size
     if size is not None or origin is not None:
-        raise ValueError("Con 'lines' no se dan 'size' ni 'origin': las líneas ya fijan la caja.")
+        raise InvalidParameterError("Con 'lines' no se dan 'size' ni 'origin': las líneas ya fijan la caja.")
     if len(lines) != dim:
-        raise ValueError(f"'lines' necesita {dim} ejes; se recibieron {len(lines)}.")
+        raise InvalidParameterError(f"'lines' necesita {dim} ejes; se recibieron {len(lines)}.")
     axes = []
     for a, ln in enumerate(lines):
         ln = np.asarray(ln, dtype=np.float64)
         if ln.ndim != 1 or ln.size < 2 or np.any(np.diff(ln) <= 0.0):
-            raise ValueError(f"lines[{a}]: se esperan al menos dos coordenadas estrictamente "
+            raise InvalidParameterError(f"lines[{a}]: se esperan al menos dos coordenadas estrictamente "
                              "crecientes.")
         axes.append(ln)
     n_lines = tuple(ln.size - 1 for ln in axes)
     if n is not None and tuple(int(d) for d in n) != n_lines:
-        raise ValueError(f"divisions={tuple(n)} no coincide con las {n_lines} celdas de 'lines'.")
+        raise InvalidParameterError(f"divisions={tuple(n)} no coincide con las {n_lines} celdas de 'lines'.")
     knots = [np.arange(k + 1, dtype=np.float64) for k in n_lines]
     return n_lines, lambda ref: np.array(
         [np.interp(ref[a] * n_lines[a], knots[a], axes[a]) for a in range(dim)])
@@ -275,20 +276,30 @@ def structured_mesh(element, divisions=None, *, size=None, origin=None, lines=No
     **element_kwargs :
         Argumentos del constructor del elemento (``material``,
         ``thickness``, ``quadrature``...).
+
+    Raises
+    ------
+    InvalidParameterError
+        Un dato inválido (divisiones, líneas, ``diagonal``, un ``exclude``
+        que quita todas las celdas) o el primer elemento que no se puede
+        construir: la malla se detiene ahí (es la misma receta para todos) y
+        el mensaje dice cuántos quedan sin construir (ADR 0049, punto 3).
+        Con ``domain``, **no es atómico**: los nodos y elementos creados antes
+        del error quedan en el dominio, que no debe reutilizarse.
     """
     cls = ElementRegistry.get(element) if isinstance(element, str) else element
     cell = cls.REFERENCE_CELL
     if cls.REFERENCE_NODES is None or cell not in _CELL_VERTICES:
-        raise ValueError(
+        raise InvalidParameterError(
             f"{cls.__name__}: el generador necesita REFERENCE_CELL en "
             f"{sorted(_CELL_VERTICES)} y REFERENCE_NODES (ADR 0022).")
     dim = _DIM[cell]
     if diagonal is not None and cell != "tri":
-        raise ValueError(f"'diagonal' sólo se aplica a triángulos; {cls.__name__} tiene "
+        raise InvalidParameterError(f"'diagonal' sólo se aplica a triángulos; {cls.__name__} tiene "
                          f"celdas {cell!r}.")
     diagonal = diagonal or "right"
     if diagonal not in DIAGONALS:
-        raise ValueError(f"diagonal={diagonal!r}: se admite uno de {', '.join(DIAGONALS)}.")
+        raise InvalidParameterError(f"diagonal={diagonal!r}: se admite uno de {', '.join(DIAGONALS)}.")
     n, to_box = _grid(divisions, lines, size, origin, dim)
     ref_nodes = np.asarray(cls.REFERENCE_NODES, dtype=np.float64)
     local_entities = {1: _LINE_ENDS, 2: getattr(cls, "EDGE_NODES", None),
@@ -327,11 +338,12 @@ def structured_mesh(element, divisions=None, *, size=None, origin=None, lines=No
     ids: dict[tuple, int] = {}
     next_node = max(dom.nodes, default=0) + 1
     next_elem = max(dom.elements, default=0) + 1
-    for index in np.ndindex(*n):
+    n_cells = int(np.prod(n))
+    for done, index in enumerate(np.ndindex(*n)):
         if exclude is not None and exclude(physical((np.array(index) + 0.5) / n)):
             mesh.excluded += 1
             continue
-        for vertices in _cell_partition(cell, diagonal, index):
+        for part, vertices in enumerate(_cell_partition(cell, diagonal, index)):
             nodes = []
             for xi in ref_nodes:
                 ref = (np.array(index) + _in_cell(cell, vertices, xi)) / n
@@ -348,7 +360,18 @@ def structured_mesh(element, divisions=None, *, size=None, origin=None, lines=No
                     ids[key] = nid
                     mesh.reference[nid] = ref
                 nodes.append(dom.nodes[ids[key]])
-            el = cls(next_elem, nodes, **element_kwargs)
+            try:
+                el = cls(next_elem, nodes, **element_kwargs)
+            except ModelInputError as error:
+                # El primer elemento que falla detiene el bloque: un error de
+                # la receta no se repite por cada elemento (ADR 0049, punto 3).
+                # Con 'exclude' no se sabe cuántos elementos tendría: se
+                # cuentan las celdas.
+                if exclude is not None:
+                    raise stopped_building(error, n_cells - done, n_cells, "celdas") from error
+                parts = len(_cell_partition(cell, diagonal, index))
+                total = n_cells * parts
+                raise stopped_building(error, total - (done * parts + part), total) from error
             dom.add_element(el)
             mesh.elements.append(el)
             next_elem += 1
@@ -359,5 +382,5 @@ def structured_mesh(element, divisions=None, *, size=None, origin=None, lines=No
                     if np.all(np.abs(refs[:, axis] - value) < _ON_SIDE_TOL):
                         mesh.boundary[side].append((el, k))
     if not mesh.elements:
-        raise ValueError("'exclude' quita todas las celdas del bloque.")
+        raise InvalidParameterError("'exclude' quita todas las celdas del bloque.")
     return mesh

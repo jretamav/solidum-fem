@@ -7,6 +7,7 @@ from numbers import Real
 from typing import Dict, TYPE_CHECKING
 
 from solidum.core.dof_names import MECHANICAL, ROTATIONS, TRANSLATIONS
+from solidum.core.errors import InvalidParameterError
 from solidum.core.node import Node
 from solidum.logging import get_logger
 
@@ -143,7 +144,7 @@ class Domain:
         rígida, simetría no alineada con ejes globales.
         """
         if len(masters) != len(coefficients):
-            raise ValueError(
+            raise InvalidParameterError(
                 "masters y coefficients deben tener la misma longitud "
                 f"({len(masters)} vs {len(coefficients)})."
             )
@@ -156,7 +157,7 @@ class Domain:
 
     def add_node(self, node_id: int, coordinates: list[float]) -> Node:
         if node_id in self.nodes:
-            raise ValueError(f"El nodo {node_id} ya existe.")
+            raise InvalidParameterError(f"El nodo {node_id} ya existe.")
         new_node = Node(node_id, coordinates)
         self.nodes[node_id] = new_node
         return new_node
@@ -176,7 +177,7 @@ class Domain:
             dominio vivo.
         """
         if element.id in self.elements:
-            raise ValueError(f"El elemento {element.id} ya existe.")
+            raise InvalidParameterError(f"El elemento {element.id} ya existe.")
         self._check_not_in_other_domain(element)
         self.elements[element.id] = element
         element._domain_ref = weakref.ref(self)
@@ -224,29 +225,29 @@ class Domain:
         """
         el = self.elements.get(element_id)
         if el is None:
-            raise ValueError(f"reassign_element_nodes: no hay ningún elemento {element_id}.")
+            raise ValueError(f"reassign_element_nodes: no hay ningún elemento {element_id}.")  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
         ids = [n.id for n in el.nodes]
         for old_id, new_id in mapping.items():
             if old_id not in ids:
-                raise ValueError(f"reassign_element_nodes: el elemento {element_id} no tiene el "
+                raise ValueError(f"reassign_element_nodes: el elemento {element_id} no tiene el "  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
                                  f"nodo {old_id} (tiene {ids}).")
             new = self.nodes.get(new_id)
             if new is None:
-                raise ValueError(f"reassign_element_nodes: no hay ningún nodo {new_id}.")
+                raise ValueError(f"reassign_element_nodes: no hay ningún nodo {new_id}.")  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
             old = el.nodes[ids.index(old_id)]
             if tuple(map(float, new.coordinates)) != tuple(map(float, old.coordinates)):
-                raise ValueError(
+                raise ValueError(  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
                     f"reassign_element_nodes: el nodo {new_id} {list(new.coordinates)} no está "
                     f"en la posición del nodo {old_id} {list(old.coordinates)}; el elemento "
                     f"{element_id} guarda la geometría que calculó al construirse.")
         new_ids = list(mapping.values())
         if len(set(new_ids)) != len(new_ids):
-            raise ValueError(f"reassign_element_nodes: el mapa {mapping} lleva dos nodos viejos "
+            raise ValueError(f"reassign_element_nodes: el mapa {mapping} lleva dos nodos viejos "  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
                              f"al mismo nuevo; el elemento {element_id} quedaría con un nodo "
                              f"repetido.")
         repeated = sorted(set(new_ids) & (set(ids) - set(mapping)))
         if repeated:
-            raise ValueError(f"reassign_element_nodes: el elemento {element_id} ya tiene los "
+            raise ValueError(f"reassign_element_nodes: el elemento {element_id} ya tiene los "  # clase C: ids que genera split_interfaces; otro mapa es mal uso del API
                              f"nodos {repeated}; quedarían repetidos.")
         nodes = [self.nodes[mapping[n.id]] if n.id in mapping else n for n in el.nodes]
         for node in nodes:
@@ -287,7 +288,7 @@ class Domain:
     def _check_not_in_other_domain(self, element) -> None:
         other = element.domain
         if other is not None and other is not self:
-            raise ValueError(
+            raise ValueError(  # clase C: mal uso del API (un objeto ya en otro dominio)
                 f"El elemento {element.id} ya pertenece a otro dominio; un elemento sólo puede "
                 f"estar en un dominio (cree uno nuevo, o use copy.deepcopy del dominio entero).")
 

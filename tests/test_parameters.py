@@ -19,7 +19,7 @@ import pytest
 
 from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.parameters import (
-    NonNegative, Positive, check_call, install, parameter_plan, validated_classes,
+    NonNegative, Positive, check_call, float_array, install, parameter_plan, validated_classes,
     validated_init,
 )
 from solidum.registry import Registry
@@ -85,6 +85,25 @@ class TestEscalares:
     def test_un_entero_rechaza_lo_que_no_tiene_valor_entero(self, valor):
         with pytest.raises(InvalidParameterError, match="n_ip debe ser"):
             _viga(n_ip=valor)
+
+    @pytest.mark.parametrize("valor, texto", [
+        (1e308, "n_ip es un entero demasiado grande (se recibió 1e+308)"),
+        (10 ** 20, "n_ip es un entero demasiado grande (se recibió 100000000000000000000)"),
+        (1e16, "n_ip escrito con decimales no es un entero exacto: escríbalo sin decimales "
+               "(se recibió 1e+16)"),
+    ], ids=["flotante_enorme", "entero_enorme", "flotante_inexacto"])
+    def test_un_entero_que_no_cabe_o_no_es_exacto_se_rechaza(self, valor, texto):
+        """Revisión del plan del paso 3 del ADR 0049: ``ny: 1e308``
+        llegaba al constructor como un ``int`` enorme y acababa en un error
+        de NumPy con traza. Por la vía rápida (un ``int`` de Python) y por la
+        lenta (un ``float``)."""
+        with pytest.raises(InvalidParameterError) as info:
+            _viga(n_ip=valor)
+        assert str(info.value) == f"_Viga(id=7): {texto}."
+
+    def test_los_enteros_del_limite_se_aceptan(self):
+        assert _viga(n_ip=2 ** 63 - 1).n_ip == 2 ** 63 - 1
+        assert _viga(n_ip=2.0 ** 53).n_ip == 2 ** 53
 
     def test_bool_y_str(self):
         with pytest.raises(InvalidParameterError, match="symmetric debe ser true o false"):
@@ -474,3 +493,26 @@ class TestContextoDeLosBloques:
         e.locate("X", _NoSerializable())
         copia = pickle.loads(pickle.dumps(e))
         assert str(copia) == "X: a mal." and copia.problems == ["X: a mal."]
+
+
+class TestConversionExplicita:
+    """``float_array``: la conversión explícita de un parámetro no escalar
+    (ADR 0049, punto 4). NumPy convertiría en silencio un booleano, un texto
+    o ``None`` (``True`` → 1.0, ``'1.5'`` → 1.5, ``None`` → nan)."""
+
+    def test_una_lista_de_numeros_es_un_arreglo(self):
+        a = float_array([[0, 1.5], [2, 3]], "points")
+        assert a.dtype == float and a.shape == (2, 2)
+
+    @pytest.mark.parametrize("valor", ["abc", "1.5", ["1", "2"], [True, 1.0], [None, 1.0],
+                                       {"a": 1}, [[1.0, 2.0], [3.0]], np.array(["1"])],
+                             ids=["texto", "numero_texto", "lista_textos", "booleano", "none",
+                                  "dict", "irregular", "arreglo_textos"])
+    def test_lo_que_no_es_una_lista_de_numeros_se_rechaza(self, valor):
+        with pytest.raises(InvalidParameterError, match="points debe ser una lista de números"):
+            float_array(valor, "points")
+
+    @pytest.mark.parametrize("valor", [[0.0, math.nan], [math.inf, 1.0]], ids=["nan", "inf"])
+    def test_un_valor_no_finito_se_rechaza(self, valor):
+        with pytest.raises(InvalidParameterError, match="points debe tener sólo números finitos"):
+            float_array(valor, "points")

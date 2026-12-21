@@ -141,10 +141,10 @@ def validate_crack_band_parameters(E, nu, f_t, G_f, damage_max, density) -> None
     """Validación temprana de los parámetros de la variante."""
     for name, value in (("E", E), ("f_t", f_t), ("G_f", G_f)):
         try:
-            ok = math.isfinite(float(value)) and float(value) > 0.0
+            x = float(value)
         except (TypeError, ValueError):
-            ok = False
-        if not ok:
+            x = math.nan
+        if not (math.isfinite(x) and x > 0.0):
             raise InvalidParameterError(f"{name} debe ser un número finito > 0 (recibido {value!r}).")
     if not (-1.0 < float(nu) < 0.5):
         raise InvalidParameterError(f"nu debe estar en (−1, 0.5) (recibido {nu!r}).")

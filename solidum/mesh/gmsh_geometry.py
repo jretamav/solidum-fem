@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from solidum.core.errors import InvalidParameterError
 from solidum.logging import get_logger
 
 _log = get_logger("mesh.gmsh")
@@ -100,16 +101,16 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
     try:
         import gmsh
     except ImportError as exc:
-        raise ImportError(
+        raise InvalidParameterError(
             "Mallar desde un .geo necesita Gmsh: pip install gmsh (o el grupo 'mesh' de "
             "Solidum). Sin Gmsh, genere el .msh aparte y declárelo con 'mesh: archivo.msh'."
         ) from exc
     if not opts.geometry.is_file():
-        raise FileNotFoundError(f"mesh.geometry: no existe {opts.geometry}.")
+        raise InvalidParameterError(f"mesh.geometry: no existe {opts.geometry}.")
     texto = opts.geometry.read_text(encoding="utf-8", errors="replace")
     ausentes = [k for k in opts.parameters if not re.search(rf"\b{re.escape(k)}\b", texto)]
     if ausentes:
-        raise ValueError(f"mesh.parameters: {ausentes} no aparecen en {opts.geometry.name} "
+        raise InvalidParameterError(f"mesh.parameters: {ausentes} no aparecen en {opts.geometry.name} "
                          "(¿errata? el .geo debe declararlos con DefineConstant).")
     gmsh.initialize()
     try:
@@ -125,7 +126,7 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
             gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 1)
         dim = max((d for d, _ in gmsh.model.getEntities()), default=0)
         if dim < 2:
-            raise ValueError(f"mesh.geometry: {opts.geometry.name} no define superficies ni volúmenes.")
+            raise InvalidParameterError(f"mesh.geometry: {opts.geometry.name} no define superficies ni volúmenes.")
         gmsh.model.mesh.generate(dim)
         if opts.order == 2:
             gmsh.option.setNumber("Mesh.SecondOrderIncomplete", 1 if opts.serendipity else 0)
