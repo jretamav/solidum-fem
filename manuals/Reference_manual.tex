@@ -8185,7 +8185,7 @@ parameters:
   - { name: material, type: "material 1D", required: true, desc: "Ley de la barra" }
   - { name: element, type: str, required: false, desc: "Elemento 1D de dos o tres nodos (Truss2D por omisión en 2D, Truss3D en 3D)" }
   - { name: hosts, type: "grupo o lista de elementos", required: false, desc: "Anfitriones admitidos (todos los sólidos por omisión)" }
-  - { name: subdivisions, type: int, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
+  - { name: subdivisions, type: int, domain: positive, required: false, desc: "Partes iguales por tramo (1 por omisión)" }
   - { name: bond, type: "mapping", required: false, desc: "Adherencia-deslizamiento (§12): {law: id en interface_materials (GEOMETRY line), diameter: d_b, perimeter: p (por omisión π·d_b), integration: nodal|gauss (nodal por omisión)}. Sin bond, adherencia perfecta." }
 
 primitives:                # mapa bond: (clase Bond, ADR 0049 punto 4)
@@ -9088,7 +9088,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "uniaxialMaterial Elastic con Eneg = 0"
 
 parameters:
-  - { name: E, type: float, required: true, desc: "Módulo de Young (en tensión)" }
+  - { name: E, type: float, domain: positive, required: true, desc: "Módulo de Young (en tensión)" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008); obligatoria sólo con masa o peso propio" }
 
 signature:
   compute_state: "(ε: float, state_vars=None) -> (σ: float, E_tangent: float, state_vars)"
@@ -9304,8 +9305,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "uniaxialMaterial Elastic"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
@@ -9558,11 +9559,11 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - abaqus: "*PLASTIC (Mises) en T2D2 / T3D2"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
-  - { name: sigma_y, type: float, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
-  - { name: H,       type: float, required: false, default: 0.0,
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: sigma_y, type: float, domain: positive, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
+  - { name: H,       type: float, domain: nonnegative, required: false, default: 0.0,
       desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
@@ -9747,10 +9748,10 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "MAZARS, ENDO_ISOT_BETON (daño escalar isótropo; leyes de ablandamiento propias)"
 
 parameters:
-  - { name: E,        type: float, required: true,  desc: "Módulo de Young intacto" }
-  - { name: kappa_0,  type: float, required: true,  desc: "Umbral de deformación equivalente |ε|" }
-  - { name: alpha,    type: float, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
-  - { name: density,  type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: E,        type: float, domain: positive, required: true,  desc: "Módulo de Young intacto" }
+  - { name: kappa_0,  type: float, domain: positive, required: true,  desc: "Umbral de deformación equivalente |ε|" }
+  - { name: alpha,    type: float, domain: positive, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
+  - { name: density,  type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: float, state_vars=None) -> (σ: float, E_tan: float, state_vars')"
@@ -10134,7 +10135,7 @@ parameters:
   - { name: eps_tu,  type: float, required: false, default: null, desc: "Deformación de tracción en que el esfuerzo llega a cero (≥ ft/E). Si ft > 0 se da eps_tu o G_f, no ambos" }
   - { name: G_f,     type: float, required: false, default: null, desc: "Energía de fractura en tracción (N/m); regulariza la rama descendente con la longitud característica del punto de integración" }
   - { name: G_fc,    type: float, required: false, default: null, desc: "Energía de fractura en compresión (N/m); regulariza la rama posterior al pico" }
-  - { name: density, type: float, required: false, default: null, desc: "Densidad (kg/m³), ADR 0008" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (kg/m³), ADR 0008" }
   - { name: confinement, type: dict, required: false, default: null, desc: "Argumentos de mander_confined_concrete (§6); calcula fc, eps_c, eps_cu y E del núcleo. Excluye fc, eps_c y eps_cu" }
 
 state_variables:
@@ -10604,15 +10605,15 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial DruckerPrager"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson" }
-  - { name: cohesion,   type: float, required: true,  desc: "Cohesión c_0 inicial (esfuerzo)" }
+  - { name: cohesion,   type: float, domain: positive, required: true,  desc: "Cohesión c_0 inicial (esfuerzo)" }
   - { name: phi_deg,    type: float, required: true,  desc: "Ángulo de fricción interna en grados; típico suelos 20-40°, hormigón 30-37°" }
   - { name: psi_deg,    type: float, required: false, default: null, desc: "Ángulo de dilatancia en grados. Default = phi_deg (asociada). Típico no asociada: ψ < φ, e.g. 0 o φ/2." }
-  - { name: H,          type: float, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal de la cohesión H = dc/dε̄ᵖ (≥0), parametrización de de Souza Neto et al. (2008, §8.3); internamente H_k = ξ²·H con ξ = k_0/c_0 (§5). H=0 ⇒ perfectamente plástico." }
+  - { name: H,          type: float, domain: nonnegative, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal de la cohesión H = dc/dε̄ᵖ (≥0), parametrización de de Souza Neto et al. (2008, §8.3); internamente H_k = ξ²·H con ξ = k_0/c_0 (§5). H=0 ⇒ perfectamente plástico." }
   - { name: hypothesis, type: str,   required: false, default: "plane_strain", desc: "plane_strain (único soportado)" }
   - { name: variant,    type: str,   required: false, default: "plane_strain_matched", desc: "plane_strain_matched | outer_cone | inner_cone — calibración con Mohr-Coulomb" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(3,), state_vars=None) -> (σ: ndarray(3,), C_alg: ndarray(3,3), state_vars')"
@@ -10930,11 +10931,11 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial ElasticIsotropic"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
   - { name: hypothesis, type: str,   required: false, default: "plane_stress",
       desc: "plane_stress | plane_strain" }
-  - { name: density,    type: float, required: false, default: null,
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
@@ -11327,7 +11328,7 @@ admission:
 
 parameters:
   - { name: E, type: float, required: true, desc: "módulo de Young del concreto entre grietas [Pa]" }
-  - { name: nu, type: float, required: true, desc: "relación de Poisson del concreto entre grietas" }
+  - { name: nu, type: float, domain: nonnegative, required: true, desc: "relación de Poisson del concreto entre grietas" }
   - { name: f_t, type: float, required: true, desc: "resistencia a tracción [Pa]" }
   - { name: G_f, type: float, required: true, desc: "energía de fractura [N/m]" }
   - { name: hypothesis, type: str, required: false, desc: "plane_stress (por omisión, como los demás materiales 2D) | plane_strain" }
@@ -11843,14 +11844,14 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "MAZARS, ENDO_ISOT_BETON (daño escalar isótropo; MAZARS con la deformación equivalente de Mazars)"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young intacto" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson" }
-  - { name: kappa_0,    type: float, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0. Con las tres medidas κ_0 = f_t/E" }
-  - { name: alpha,      type: float, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
+  - { name: kappa_0,    type: float, domain: positive, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0. Con las tres medidas κ_0 = f_t/E" }
+  - { name: alpha,      type: float, domain: positive, required: true,  desc: "Velocidad de degradación exponencial (>0)" }
   - { name: hypothesis, type: str,   required: false, default: "plane_stress", desc: "plane_stress | plane_strain (delegado a Elastic2D interno)" }
   - { name: equivalent_strain, type: str, required: false, default: "energy", desc: "energy (Simó-Ju 1987) | mazars (Mazars 1986) | modified_von_mises (de Vree et al. 1995)" }
   - { name: k,          type: float, required: false, default: null, desc: "f_c/f_t (≥ 1); obligatorio con modified_von_mises y no admitido con las otras medidas" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(3,), state_vars=None) -> (σ: ndarray(3,), C_tan: ndarray(3,3), state_vars')"
@@ -13389,7 +13390,7 @@ admission:                # Reglas §1 (Q5: el criterio no decide por la forma; 
 
 parameters:
   - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto [Pa]" }
-  - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
+  - { name: nu,         type: float, domain: nonnegative, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
   - { name: f_t,        type: float, required: true,  desc: "Resistencia a tracción [Pa]; κ_0 = f_t/E" }
   - { name: G_f,        type: float, required: true,  desc: "Energía de fractura en tracción [N/m]" }
   - { name: f_c,        type: float, required: false, default: null, desc: "Resistencia a compresión uniaxial [Pa], positiva; sin ella d⁻ ≡ 0" }
@@ -13962,12 +13963,12 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "TB,BISO"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson" }
-  - { name: sigma_y,    type: float, required: true,  desc: "Tensión de fluencia inicial" }
-  - { name: H,          type: float, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
+  - { name: sigma_y,    type: float, domain: positive, required: true,  desc: "Tensión de fluencia inicial" }
+  - { name: H,          type: float, domain: nonnegative, required: false, default: 0.0, desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
   - { name: hypothesis, type: str,   required: false, default: "plane_strain", desc: "plane_strain | plane_stress" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(3,), state_vars=None) -> (σ: ndarray(3,), C_alg: ndarray(3,3), state_vars')"
@@ -14494,17 +14495,17 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial DruckerPrager"
 
 parameters:
-  - { name: E,          type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,          type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: cohesion,   type: float, required: true,  desc: "Cohesión c_0 inicial (esfuerzo, >0)" }
+  - { name: cohesion,   type: float, domain: positive, required: true,  desc: "Cohesión c_0 inicial (esfuerzo, >0)" }
   - { name: phi_deg,    type: float, required: true,  desc: "Ángulo de fricción interna en grados; típico suelos 20-40°, hormigón 30-37°" }
   - { name: psi_deg,    type: float, required: false, default: null,
       desc: "Ángulo de dilatancia en grados. Default = phi_deg (asociada). Típico no asociada: ψ < φ, e.g. 0 o φ/2." }
-  - { name: H,          type: float, required: false, default: 0.0,
+  - { name: H,          type: float, domain: nonnegative, required: false, default: 0.0,
       desc: "Módulo de endurecimiento isótropo lineal de la cohesión H = dc/dε̄ᵖ (≥0), parametrización de de Souza Neto et al. (2008, §8.3); internamente H_k = ξ²·H con ξ = k_0/c_0 (§5). H=0 ⇒ perfectamente plástico." }
   - { name: variant,    type: str,   required: false, default: "outer_cone",
       desc: "outer_cone (default, circunscribe MC en compresión) | inner_cone (inscribe MC en extensión)" }
-  - { name: density,    type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density,    type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(6,), state_vars=None) -> (σ: ndarray(6,), C_alg: ndarray(6,6), state_vars')"
@@ -14856,9 +14857,9 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial ElasticIsotropic"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,      type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
@@ -15148,13 +15149,13 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "MAZARS, ENDO_ISOT_BETON (daño escalar isótropo; MAZARS con la deformación equivalente de Mazars)"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young intacto (>0)" }
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young intacto (>0)" }
   - { name: nu,      type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: kappa_0, type: float, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0 (>0). Con las tres medidas κ_0 = f_t/E" }
-  - { name: alpha,   type: float, required: true,  desc: "Velocidad de degradación exponencial (>0). α mayor → ablandamiento más abrupto" }
+  - { name: kappa_0, type: float, domain: positive, required: true,  desc: "Umbral de deformación equivalente; daño nulo mientras κ ≤ κ_0 (>0). Con las tres medidas κ_0 = f_t/E" }
+  - { name: alpha,   type: float, domain: positive, required: true,  desc: "Velocidad de degradación exponencial (>0). α mayor → ablandamiento más abrupto" }
   - { name: equivalent_strain, type: str, required: false, default: "energy", desc: "energy (Simó-Ju 1987) | mazars (Mazars 1986) | modified_von_mises (de Vree et al. 1995)" }
   - { name: k,       type: float, required: false, default: null, desc: "f_c/f_t (≥ 1); obligatorio con modified_von_mises y no admitido con las otras medidas" }
-  - { name: density, type: float, required: false, default: null, desc: "Densidad (ADR 0008)" }
+  - { name: density, type: float, domain: nonnegative, required: false, default: null, desc: "Densidad (ADR 0008)" }
 
 signature:
   compute_state: "(ε: ndarray(6,), state_vars=None) -> (σ: ndarray(6,), C_tan: ndarray(6,6), state_vars')"
@@ -15647,7 +15648,7 @@ admission:                # la de la 2D (Q5: programa principal, usuario, 2026-1
 
 parameters:
   - { name: E,          type: float, required: true,  desc: "Módulo de Young intacto [Pa]" }
-  - { name: nu,         type: float, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
+  - { name: nu,         type: float, domain: nonnegative, required: true,  desc: "Coeficiente de Poisson, en [0, 0.5)" }
   - { name: f_t,        type: float, required: true,  desc: "Resistencia a tracción [Pa]" }
   - { name: G_f,        type: float, required: true,  desc: "Energía de fractura en tracción [N/m]" }
   - { name: f_c,        type: float, required: false, default: null, desc: "Resistencia a compresión uniaxial [Pa]; sin ella d⁻ ≡ 0" }
@@ -16031,12 +16032,12 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "nDMaterial J2Plasticity"
 
 parameters:
-  - { name: E,       type: float, required: true,  desc: "Módulo de Young (>0)" }
+  - { name: E,       type: float, domain: positive, required: true,  desc: "Módulo de Young (>0)" }
   - { name: nu,      type: float, required: true,  desc: "Coeficiente de Poisson ∈ (-1, 0.5)" }
-  - { name: sigma_y, type: float, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
-  - { name: H,       type: float, required: false, default: 0.0,
+  - { name: sigma_y, type: float, domain: positive, required: true,  desc: "Esfuerzo de fluencia inicial (>0)" }
+  - { name: H,       type: float, domain: nonnegative, required: false, default: 0.0,
       desc: "Módulo de endurecimiento isótropo lineal (≥0). H=0 ⇒ plasticidad perfecta" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: nonnegative, required: false, default: null,
       desc: "Densidad (kg/m³). Opcional al construir; obligatoria solo si se ensambla peso propio o masa (ADR 0008)" }
 
 signature:
@@ -16416,10 +16417,10 @@ parameters:
   - { name: k,       type: float | array-like, required: true,
       desc: "Conductividad térmica [W/(m·K)]. Escalar ⇒ isótropo, se expande a k·I.
              Matriz 2×2 o 3×3 ⇒ ortótropo/anisótropo; debe ser simétrica y definida positiva" }
-  - { name: c,       type: float, required: false, default: null,
+  - { name: c,       type: float, domain: positive, required: false, default: null,
       desc: "Calor específico [J/(kg·K)]. Opcional al construir; obligatorio solo
              en análisis transitorio (mismo criterio que density en ADR 0008)" }
-  - { name: density, type: float, required: false, default: null,
+  - { name: density, type: float, domain: positive, required: false, default: null,
       desc: "Densidad [kg/m³]. Opcional al construir; obligatoria solo en transitorio" }
 
 signature:
@@ -17234,9 +17235,9 @@ admission:                      # criterio de admisión al programa principal (R
   general_codes:
     - abaqus: "elementos cohesivos, ley tracción-separación con daño (ablandamiento lineal o exponencial)"
 parameters:
-  - { name: sigma_t0,           type: float, required: true,  desc: "Resistencia a tracción [Pa]; iniciación del daño" }
-  - { name: G_f,                type: float, required: true,  desc: "Energía de fractura [N/m]; área bajo la curva t–[[u_n]]" }
-  - { name: K_e,                type: float, required: true,  desc: "Rigidez elástica del salto en dirección normal [Pa/m] (penalty); ver §12" }
+  - { name: sigma_t0,           type: float, domain: positive, required: true,  desc: "Resistencia a tracción [Pa]; iniciación del daño" }
+  - { name: G_f,                type: float, domain: positive, required: true,  desc: "Energía de fractura [N/m]; área bajo la curva t–[[u_n]]" }
+  - { name: K_e,                type: float, domain: positive, required: true,  desc: "Rigidez elástica del salto en dirección normal [Pa/m] (penalty); ver §12" }
   - { name: softening,          type: str,   required: true,  desc: "Forma de la curva de softening: 'linear' | 'exponential'" }
 
 signature:
@@ -17636,10 +17637,10 @@ admission:                      # criterio de admisión al programa principal (R
     - code_aster: "CZM_TAC_MIX: ablandamiento acoplado en los tres modos con κ = máx ‖δ‖ y contacto unilateral"
 
 parameters:
-  - { name: sigma_t0,  type: float, required: true,  desc: "Resistencia a tracción σ_t0 [Pa]" }
-  - { name: G_f,       type: float, required: true,  desc: "Energía de fractura G_F [N/m], la misma en modo I, en modo II y en modo mixto" }
-  - { name: K_e,       type: float, required: true,  desc: "Rigidez de penalización normal K_e [Pa/m]; la tangencial es β²·K_e" }
-  - { name: beta,      type: float, required: true,  desc: "Peso del deslizamiento en la apertura efectiva (≥ 0); resistencia a cortante τ_c = β·σ_t0. Sin valor por omisión: las calibraciones publicadas de concreto dan τ_c/σ_t0 entre 1.0 y 2.6. β = 0 recupera CohesiveDamageIsotropic" }
+  - { name: sigma_t0,  type: float, domain: positive, required: true,  desc: "Resistencia a tracción σ_t0 [Pa]" }
+  - { name: G_f,       type: float, domain: positive, required: true,  desc: "Energía de fractura G_F [N/m], la misma en modo I, en modo II y en modo mixto" }
+  - { name: K_e,       type: float, domain: positive, required: true,  desc: "Rigidez de penalización normal K_e [Pa/m]; la tangencial es β²·K_e" }
+  - { name: beta,      type: float, domain: nonnegative, required: true,  desc: "Peso del deslizamiento en la apertura efectiva (≥ 0); resistencia a cortante τ_c = β·σ_t0. Sin valor por omisión: las calibraciones publicadas de concreto dan τ_c/σ_t0 entre 1.0 y 2.6. β = 0 recupera CohesiveDamageIsotropic" }
   - { name: softening, type: str,   required: true,  desc: "'linear' | 'exponential' | 'bilinear'" }
   - { name: knee_stress_ratio,   type: float, required: false, desc: "Sólo 'bilinear': r = esfuerzo en el quiebre / σ_t0. Por omisión 0.2 (Model Code 2010)" }
   - { name: final_opening_factor, type: float, required: false, desc: "Sólo 'bilinear': c = w_c'·σ_t0/H. Por omisión 5.0 (Model Code 2010)" }
@@ -18016,9 +18017,9 @@ admission:                      # criterio de admisión al programa principal (R
     - opensees: "zeroLengthContact2D/3D (Kn, Kt, μ)"
 
 parameters:
-  - { name: K_n, type: float, required: true,  desc: "Rigidez de penalización normal [Pa/m]. Guía en el Diálogo Q1" }
-  - { name: mu,  type: float, required: false, desc: "Coeficiente de fricción de Coulomb (≥ 0). Sin él, contacto sin fricción (Diálogo Q5)" }
-  - { name: K_t, type: float, required: false, desc: "Rigidez de adherencia tangencial [Pa/m]; obligatoria si mu > 0, se rechaza si mu = 0. Guía en el Diálogo Q2" }
+  - { name: K_n, type: float, domain: positive, required: true,  desc: "Rigidez de penalización normal [Pa/m]. Guía en el Diálogo Q1" }
+  - { name: mu,  type: float, domain: nonnegative, required: false, desc: "Coeficiente de fricción de Coulomb (≥ 0). Sin él, contacto sin fricción (Diálogo Q5)" }
+  - { name: K_t, type: float, domain: positive, required: false, desc: "Rigidez de adherencia tangencial [Pa/m]; obligatoria si mu > 0, se rechaza si mu = 0. Guía en el Diálogo Q2" }
 
 signature:
   compute_traction: "(g: ndarray(2,) o (3,), state_vars=None) -> (t, T: ndarray(n,n), state_vars')"
@@ -19215,6 +19216,15 @@ parameters:
   - { name: small_strain_limit,          type: float, required: false, default: 0.01,
       desc: "Umbral del rango de pequeñas deformaciones de los elementos que lo vigilan (SMALL_STRAIN_MEASURES): una deformación, > 0. Decisión del usuario del 2026-11-29 (ADR 0045)" }
 
+primitives:                # mapa convergence: (clase ConvergenceCriterion, ADR 0007; ADR 0049 punto 4)
+  ConvergenceCriterion:
+    - { name: rtol_force, type: float, domain: nonnegative, required: false, default: CONVERGENCE_RTOL_FORCE }
+    - { name: rtol_disp, type: float, domain: nonnegative, required: false, default: CONVERGENCE_RTOL_DISP }
+    - { name: atol_force_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ATOL_FORCE_FACTOR }
+    - { name: atol_disp_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ATOL_DISP_FACTOR }
+    - { name: roundoff_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ROUNDOFF_FACTOR }
+    - { name: roundoff_anchor_factor, type: float, domain: nonnegative, required: false, default: CONVERGENCE_ROUNDOFF_ANCHOR_FACTOR }
+
 requirements:
   - "Modelo con no-linealidad bien definida (material con tangente válida en todo el rango de carga)"
   - "Desplazamientos prescritos (Dirichlet no homogéneo y término g de las MPC) constantes en magnitud (se aplican proporcionalmente a λ)"
@@ -19530,8 +19540,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "integrator CentralDifference"
 
 parameters:
-  - { name: t_end, type: float, required: true, desc: "tiempo final (s)" }
-  - { name: dt, type: float, required: true, desc: "paso temporal constante (s); debe satisfacer Δt < Δt_crit" }
+  - { name: t_end, type: float, domain: positive, required: true, desc: "tiempo final (s)" }
+  - { name: dt, type: float, domain: positive, required: true, desc: "paso temporal constante (s); debe satisfacer Δt < Δt_crit" }
   - { name: nonlinear, type: bool, required: false, desc: "default False; True recalcula F_int cada paso vía ensamble" }
   - { name: rayleigh, type: dict | null, required: false, desc: "C = α·M + β·K; mismo contrato que NewmarkSolver" }
   - { name: u0, type: ndarray | null, required: false, desc: "desplazamiento inicial global" }
@@ -20643,8 +20653,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - ansys: "TRNOPT,FULL (Newmark)"
 
 parameters:
-  - { name: t_end,     type: float, required: true,                desc: "Tiempo final del análisis (s)" }
-  - { name: dt,        type: float, required: true,                desc: "Paso temporal constante (s)" }
+  - { name: t_end,     type: float, domain: positive, required: true,                desc: "Tiempo final del análisis (s)" }
+  - { name: dt,        type: float, domain: positive, required: true,                desc: "Paso temporal constante (s)" }
   - { name: beta,      type: float, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration)" }
   - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark" }
   - { name: rayleigh,  type: dict,  required: false, default: null, desc: "Amortiguamiento Rayleigh: {alpha, beta} directos o {xi1, omega1, xi2, omega2} para calibración modal" }
@@ -21161,7 +21171,7 @@ parameters_extra_to_NewmarkSolver:
   - { name: convergence,                type: ConvergenceCriterion, required: false, desc: "Política ADR 0007. Default: ConvergenceCriterion() con rtols de solidum.constants." }
   - { name: max_iter,                   type: int,                 required: false, default: 20, desc: "Máximo iteraciones Newton por paso temporal." }
   - { name: freeze_tangent_after_iter,  type: int or None,          required: false, default: null, desc: "Si int, Newton modificado: factoriza fresco las primeras N iter y reusa después (ADR 0003 fase 2)." }
-  - { name: max_subdivisions,           type: int,                 required: false, default: 6, desc: "Paso adaptativo: el paso cuyo Newton no converge se repite en dos mitades hasta este número de niveles (Δt/64 por omisión); historial en la malla del usuario; 0 lo desactiva (decisión del usuario 2026-11-09)." }
+  - { name: max_subdivisions,           type: int, domain: nonnegative, required: false, default: 6, desc: "Paso adaptativo: el paso cuyo Newton no converge se repite en dos mitades hasta este número de niveles (Δt/64 por omisión); historial en la malla del usuario; 0 lo desactiva (decisión del usuario 2026-11-09)." }
 
 parameters_inherited:
   # Idénticos a NewmarkSolver: t_end, dt, beta, gamma, rayleigh, u0, u0_dot,
@@ -21419,11 +21429,11 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - code_aster: "COMB_SISM_MODAL (SRSS, CQC)"
 
 parameters:
-  - { name: n_modes, type: int, required: true, desc: "Número de modos a calcular y combinar" }
+  - { name: n_modes, type: int, domain: positive, required: true, desc: "Número de modos a calcular y combinar" }
   - { name: direction, type: "ndarray | dict", required: true, desc: "Vector r o {'dof_name': 'ux'}" }
   - { name: spectrum, type: "callable | dict", required: true, desc: "S_d(ω) o {'type': 'tabulated'|'constant_acceleration', ...}" }
   - { name: combination, type: str, required: false, desc: "'SRSS' (default) o 'CQC'" }
-  - { name: damping, type: float, required: false, desc: "ξ modal (default 0.05); sólo usado por CQC" }
+  - { name: damping, type: float, domain: nonnegative, required: false, desc: "ξ modal (default 0.05); sólo usado por CQC" }
   - { name: sigma, type: float, required: false, desc: "Shift para ARPACK (default 0)" }
   - { name: lumping, type: str, required: false, desc: "'consistent' (default) o 'lumped'" }
 
@@ -21722,16 +21732,16 @@ parameters:
       desc: "Peso del esquema ∈ [0,1]. 1.0 Euler implícito (L-estable, default);
              0.5 Crank-Nicolson (2º orden, A-estable, puede oscilar ante escalón);
              2/3 Galerkin; 0.0 explícito (condicionalmente estable)" }
-  - { name: dt, type: float, required: true,
+  - { name: dt, type: float, domain: positive, required: true,
       desc: "Paso de tiempo [s]. No limitado por estabilidad si θ ≥ 0.5, sí por
              precisión: contrastar con el Δt característico h²/α reportado" }
-  - { name: n_steps, type: int, required: true, desc: "Número de pasos" }
+  - { name: n_steps, type: int, domain: positive, required: true, desc: "Número de pasos" }
   - { name: T_initial, type: float | array-like, required: true,
       desc: "Condición inicial. Escalar ⇒ campo uniforme; vector ⇒ valor por nodo" }
   - { name: lumping, type: str, required: false, default: "lumped",
       desc: "Forma de la matriz de capacidad. Default lumped por el mismo criterio
              físico que en los elementos térmicos (Quad4Thermal §5)" }
-  - { name: output_every, type: int, required: false, default: 1,
+  - { name: output_every, type: int, domain: positive, required: false, default: 1,
       desc: "Almacenar el campo cada N pasos; limita la memoria en corridas largas" }
   - { name: linear_algebra, type: str, required: false, default: "auto",
       desc: "Backend algebraico (ADR 0003). A es SPD ⇒ Cholesky por defecto" }
@@ -24922,7 +24932,7 @@ interface:
   hook: "con cada campo convergido: desde revise_step de los elementos de la región al final de cada paso, antes de confirmarlo (gancho P9 del ADR 0041; si activa, el paso se repite), y desde prepare_step al inicio del paso (gancho P5 del ADR 0020)"
 
 parameters:
-  - { name: max_cracks, type: int, required: false, default: null, desc: "Número máximo de grietas que pueden nacer (≥ 1); sin límite si se omite. Con 1, una sola grieta que sólo se propaga por sus puntas." }
+  - { name: max_cracks, type: int, domain: positive, required: false, default: null, desc: "Número máximo de grietas que pueden nacer (≥ 1); sin límite si se omite. Con 1, una sola grieta que sólo se propaga por sus puntas." }
 
 validity:
   - una discontinuidad por elemento
@@ -25592,7 +25602,7 @@ parameters:
       desc: "Heredado de ArcLengthSolver: 'auto' (Cholesky → Pardiso → LU según simetría y dependencias instaladas), 'cholesky', 'pardiso', 'lu', 'iterative[:amg|jacobi|none]' (ADR 0003, 0017, 0018)" }
 
   # Específicos de esta variante:
-  - { name: initial_tau,              type: float, required: true,
+  - { name: initial_tau,              type: float, domain: positive, required: true,
       desc: "Incremento de disipación objetivo (unidades de energía: F·U). Calibrar como fracción de la disipación total esperada en la rama post-pico, del orden de E_d,total/n_pasos_post_pico (en fractura cohesiva, E_d,total ≈ G_F·l_d por elemento agrietado)" }
   - { name: tau_grow_factor,          type: float, required: false, default: 1.5 }
   - { name: tau_max_factor,           type: float, required: false, default: 5.0 }
