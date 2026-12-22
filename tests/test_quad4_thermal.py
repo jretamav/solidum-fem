@@ -277,7 +277,7 @@ class TestValidaciones:
         nodes = [Node(i + 1, c) for i, c in enumerate(
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
         )]
-        with pytest.raises(ValueError, match="requiere 4 nodos"):
+        with pytest.raises(ValueError, match="requiere exactamente 4 nodos"):
             Quad4Thermal(1, nodes, _material())
 
     def test_rechaza_thickness_no_positivo(self):

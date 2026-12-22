@@ -425,10 +425,9 @@ def cross_check_with_registry(spec: Spec) -> List[str]:
             (dim_attr, dim_key),
             ("N_INTEGRATION_POINTS", "n_integration_points"),
         ):
-            if not hasattr(cls, attr):
-                # N_NODES no siempre se declara; skip si ausente
-                if attr == "N_NODES":
-                    continue
+            if getattr(cls, attr, None) is None:
+                # N_NODES lo declara todo elemento registrado (lo deriva la
+                # base de REFERENCE_NODES; ADR 0049, paso 3b).
                 errors.append(f"{spec.path}: {cls.__name__} no declara {attr}")
                 continue
             code_val = getattr(cls, attr)

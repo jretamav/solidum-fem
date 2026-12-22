@@ -70,7 +70,9 @@ __all__ = [
     "ParameterDomain", "Positive", "NonNegative", "DOMAINS",
     "install", "validated_init", "validated_classes", "parameter_plan",
     "check_value", "check_call", "VALID", "EXCLUDED", "float_array",
-    "ScalarSpec", "PlanEntry", "ParameterPlan",
+    "ScalarSpec", "PlanEntry", "ParameterPlan", "check_arguments", "accepted_arguments",
+    "required_argument", "node_count_text", "check_keywords", "unknown_parameters",
+    "integer_id",
 ]
 
 
@@ -154,6 +156,8 @@ class ParameterPlan(NamedTuple):
     unannotated: tuple         # parámetros no excluidos sin anotación (para el barrido)
     unresolved: tuple          # (parámetro, anotación) que no se pudo evaluar (para el barrido)
     checks: tuple              # (nombre, índice, obligatorio, comprobador o None): la vía rápida
+    nodes_index: int | None    # posición de ``nodes`` (número de nodos, ``N_NODES``)
+    required: frozenset        # parámetros sin valor por omisión, referencias incluidas
 
 
 def _is_union(ann) -> bool:
@@ -169,7 +173,7 @@ def _evaluate(func, ann):
     namespace.setdefault("Annotated", Annotated)
     try:
         return eval(ann, namespace)  # noqa: S307 — anotación del propio código de Solidum
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # captura: anotación con un nombre que sólo existe bajo TYPE_CHECKING; queda como documentación
         return _UNRESOLVED
 
 
@@ -206,16 +210,20 @@ def scalar_spec(ann) -> ScalarSpec | None:
 
 
 @functools.lru_cache(maxsize=None)
-def parameter_plan(func, excluded: frozenset = frozenset()) -> ParameterPlan:
+def parameter_plan(func, excluded: frozenset = frozenset(), bound: bool = True) -> ParameterPlan:
     """Plan de comprobación de ``func`` (un ``__init__``), sin las
-    referencias ``excluded``. Se arma una vez por función."""
+    referencias ``excluded``. Se arma una vez por función. Con ``bound``
+    (un ``__init__``), el primer parámetro es el objeto que se construye: no
+    es un parámetro del dato (una clave ``self`` del YAML es desconocida,
+    revisión del diff del paso 3b, I1). Sin ``bound`` (una función que recibe
+    un mapa del dato, :func:`check_keywords`), todos lo son."""
     sig = inspect.signature(func)
-    names, admitted, entries, unannotated, unresolved = [], [], [], [], []
+    names, admitted, entries, unannotated, unresolved, required = [], [], [], [], [], []
     var_keyword = False
-    positional = 0
+    positional = 0 if bound else 1   # el índice 0 es siempre el objeto ligado
     var_positional = False
-    id_index = None
-    for i, (name, p) in enumerate(sig.parameters.items()):
+    id_index = nodes_index = None
+    for i, (name, p) in enumerate(sig.parameters.items(), start=0 if bound else 1):
         if p.kind is p.VAR_KEYWORD:
             var_keyword = True
             continue
@@ -224,9 +232,15 @@ def parameter_plan(func, excluded: frozenset = frozenset()) -> ParameterPlan:
             continue
         if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD):
             positional += 1
+        if i == 0:
+            continue    # el objeto que se construye
         names.append(name)
+        if p.default is inspect.Parameter.empty:
+            required.append(name)
         if name == "element_id":
             id_index = i
+        if name == "nodes" and p.kind is not p.KEYWORD_ONLY:
+            nodes_index = i
         if name not in EXCLUDED:
             admitted.append(name)
         if name in EXCLUDED or name in excluded:
@@ -244,7 +258,28 @@ def parameter_plan(func, excluded: frozenset = frozenset()) -> ParameterPlan:
                     None if e.spec is None else _checker(e.spec, e.default is None))
                    for e in entries)
     return ParameterPlan(frozenset(names), max_positional, tuple(admitted), var_keyword,
-                         tuple(entries), id_index, tuple(unannotated), tuple(unresolved), checks)
+                         tuple(entries), id_index, tuple(unannotated), tuple(unresolved), checks,
+                         nodes_index, frozenset(required))
+
+
+def integer_id(value) -> tuple:
+    """``(id, None)`` o ``(None, texto)``: la regla única del id de un nodo,
+    un elemento o un objeto de una familia (el lector y ``Domain.add_node``;
+    revisión del diff del paso 3b, I9). Un id es un entero que cabe en int64;
+    escrito con decimales de valor entero (``2.0``) vale como entero hasta
+    2⁵³, como un parámetro entero (decisión del usuario H12). Un booleano no
+    es un id, aunque en Python ``True == 1``. El texto completa «<id> …»."""
+    if type(value) is int:
+        if -_MAXI <= value <= _MAXI:
+            return value, None
+    elif isinstance(value, numbers.Integral) and not isinstance(value, (bool, np.bool_)):
+        if -_MAXI <= int(value) <= _MAXI:
+            return int(value), None
+    elif (isinstance(value, numbers.Real) and not isinstance(value, (bool, np.bool_))
+          and math.isfinite(value) and float(value).is_integer()
+          and abs(value) <= _MAX_EXACT):
+        return int(value), None
+    return None, f"debe ser un id entero (se recibió {_show(value)})"
 
 
 def _show(value) -> str:
@@ -301,7 +336,7 @@ def check_value(spec: ScalarSpec, value, default_is_none: bool):
         else:
             try:
                 x = float(value)
-            except OverflowError:
+            except OverflowError:  # captura: un número que no cabe en un float no es finito; el texto lo dice
                 return f"debe ser un número finito (se recibió {_show(value)})"
             if not math.isfinite(x):
                 return f"debe ser un número finito (se recibió {_show(value)})"
@@ -398,13 +433,66 @@ def _check_with_plan(plan: ParameterPlan, obj, args: tuple, kwargs: dict):
     nargs = len(args)
     if plan.max_positional is not None and nargs > plan.max_positional:
         return args, kwargs  # mal uso del API: el TypeError de Python
+    problems, new_args, new_kwargs = _call_problems(plan, args, kwargs)
+    count = _node_count_problem(type(obj), plan, args, kwargs)
+    if count:
+        problems.insert(0, count)
+    if problems:
+        texts = [f"{p}." for p in problems]
+        error = InvalidParameterError(f"{'; '.join(problems)}.", texts)
+        raise error.locate(_label(obj, plan, args, kwargs), obj)
+    return (args if new_args is None else tuple(new_args),
+            kwargs if new_kwargs is None else new_kwargs)
+
+
+def _node_count_problem(cls, plan: ParameterPlan, args: tuple, kwargs: dict) -> str | None:
+    """El número de nodos de un elemento es un dato de su clase
+    (``N_NODES``, ADR 0049, paso 3b): si la clase
+    lo declara y la llamada lleva ``nodes``, deben coincidir."""
+    expected = getattr(cls, "N_NODES", None)
+    if not isinstance(expected, int) or "nodes" not in plan.names:
+        return None
+    if "nodes" in kwargs:
+        nodes = kwargs["nodes"]
+    else:
+        index = plan.nodes_index
+        if index is None or index > len(args):
+            return None
+        nodes = args[index - 1]
+    try:
+        given = len(nodes)
+    except TypeError:  # captura: mal uso del API (``nodes`` sin longitud), queda al error de Python
+        return None    # mal uso del API (no es una lista de nodos): el error de Python
+    return None if given == expected else node_count_text(expected, given)
+
+
+def node_count_text(expected: int, given: int) -> str:
+    """Texto único del número de nodos equivocado (constructor y lector)."""
+    return f"requiere exactamente {expected} nodos (se recibieron {given})"
+
+
+
+
+def unknown_parameters(given, admitted) -> list[str]:
+    """Texto único de las claves de ``given`` que no están en ``admitted``
+    (el gancho, :func:`check_arguments`, :func:`check_keywords` y los
+    ``from_yaml`` de los componentes): ``parámetro desconocido X (admitidos:
+    a, b)``, sin punto final."""
+    admitted = list(admitted)
+    known = set(admitted)
+    return [f"parámetro desconocido {key} (admitidos: {', '.join(map(str, admitted)) or 'ninguno'})"
+            for key in given if key not in known]
+
+
+def _call_problems(plan: ParameterPlan, args: tuple, kwargs: dict, supplied=frozenset()):
+    """``(problemas, args normalizados o None, kwargs normalizados o None)``
+    de una llamada con el plan ``plan``. ``supplied``: parámetros que pondrá
+    quien construye (no faltan ni se comprueban)."""
+    nargs = len(args)
     problems = []
     if kwargs and not plan.var_keyword:
         names = plan.names
-        for key in kwargs:
-            if key not in names:
-                problems.append(f"parámetro desconocido {key} (admitidos: "
-                                f"{', '.join(plan.admitted) or 'ninguno'})")
+        problems += unknown_parameters([k for k in kwargs if k not in names], plan.admitted)
     new_args = new_kwargs = None
     for name, index, required, check in plan.checks:
         if name in kwargs:
@@ -412,7 +500,7 @@ def _check_with_plan(plan: ParameterPlan, obj, args: tuple, kwargs: dict):
         elif index is not None and index <= nargs:
             value, positional = args[index - 1], True
         else:
-            if required:
+            if required and name not in supplied:
                 problems.append(f"falta el parámetro obligatorio {name}")
             continue
         if check is None:
@@ -431,12 +519,69 @@ def _check_with_plan(plan: ParameterPlan, obj, args: tuple, kwargs: dict):
             if new_kwargs is None:
                 new_kwargs = dict(kwargs)
             new_kwargs[name] = verdict
+    return problems, new_args, new_kwargs
+
+
+def _class_plan(cls) -> ParameterPlan:
+    """Plan del ``__init__`` efectivo de ``cls`` (el original, sin el
+    envoltorio del gancho), sin sus referencias (``REFERENCE_KWARGS``): el
+    mismo que usa el gancho al construir."""
+    init = _effective_init(cls)
+    init = getattr(init, "__wrapped__", init) if getattr(init, _SENTINEL, False) else init
+    if init is object.__init__:
+        init = _no_parameters_init
+    excluded = frozenset(getattr(cls, "REFERENCE_KWARGS", None) or ())
+    return parameter_plan(init, excluded)
+
+
+def check_arguments(cls, kwargs: dict, *, supplied=frozenset()) -> list[str]:
+    """Problemas de construir ``cls(**kwargs)``, **sin construir**: claves
+    desconocidas, obligatorios que faltan y escalares inválidos, con el mismo
+    plan y los mismos textos que el gancho del registro (ADR 0049, punto 4,
+    y paso 3b). Es lo que comprueba el lector del YAML
+    en su fase de forma y datos antes de construir nada. Los textos no llevan
+    el componente: quien los muestra lo antepone (``Quad4(id=4): ...``).
+
+    ``supplied``: parámetros que pondrá quien construye (los nodos, el
+    ensamblador, lo que inyecta el lector): no faltan ni se comprueban. Si
+    ``kwargs`` lleva ``nodes`` (una lista, de nodos o de ids), se comprueba
+    su número con ``N_NODES``, la misma regla que el gancho."""
+    plan = _class_plan(cls)
+    kwargs = dict(kwargs)
+    problems, _, _ = _call_problems(plan, (), kwargs, frozenset(supplied))
+    count = _node_count_problem(cls, plan, (), kwargs)
+    if count:
+        problems.insert(0, count)
+    return [f"{p}." for p in problems]
+
+
+def check_keywords(func, kwargs: dict) -> dict:
+    """Comprueba una llamada ``func(**kwargs)`` de una función pública que
+    recibe un mapa del dato (el bloque ``confinement`` de un material) con el
+    plan del gancho (:func:`parameter_plan` sin objeto ligado): claves
+    desconocidas, obligatorios que faltan y escalares anotados. Devuelve los
+    ``kwargs`` con los enteros normalizados o lanza
+    :class:`InvalidParameterError` con todos los problemas (revisión del plan
+    del paso 2b del ADR 0049, R11)."""
+    problems, _, normalized = _call_problems(parameter_plan(func, bound=False), (), dict(kwargs))
     if problems:
-        texts = [f"{p}." for p in problems]
-        error = InvalidParameterError(f"{'; '.join(problems)}.", texts)
-        raise error.locate(_label(obj, plan, args, kwargs), obj)
-    return (args if new_args is None else tuple(new_args),
-            kwargs if new_kwargs is None else new_kwargs)
+        raise InvalidParameterError.from_problems([f"{p}." for p in problems])
+    return dict(kwargs) if normalized is None else normalized
+
+
+def accepted_arguments(cls) -> tuple[frozenset, bool]:
+    """``(parámetros de la firma, acepta **kwargs)`` del constructor de
+    ``cls``, del mismo plan que usa el gancho."""
+    plan = _class_plan(cls)
+    return plan.names, plan.var_keyword
+
+
+def required_argument(cls, name: str) -> bool:
+    """¿Exige el constructor de ``cls`` el parámetro ``name`` (sin valor por
+    omisión)? Las referencias (``REFERENCE_KWARGS``) cuentan. Del mismo plan
+    que el gancho."""
+    return name in _class_plan(cls).required
+
 
 
 def _effective_init(cls):

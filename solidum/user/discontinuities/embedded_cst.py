@@ -98,6 +98,7 @@ class CST_Embedded2D(Element):
     # sus leyes; los análisis de rigidez fija no lo linealizan.
     OWN_STATE = True
     DOF_NAMES = ['ux', 'uy']
+    N_NODES = 3
     STRAIN_DIM = 3
     # Lados del triángulo, antihorarios (como Tri3): el contorno libre del
     # dominio (``solidum.mesh.free_boundary``) los cuenta para que el lado

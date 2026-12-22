@@ -377,6 +377,15 @@ class Element(ABC):
         (barras y marcos). Un material que necesita ``h`` en un elemento
         sin este dato ni ``CHARACTERISTIC_LENGTH_FACTOR`` se rechaza al
         construirlo.
+    N_NODES : ClassVar[int | None], default=None
+        Número de nodos del elemento. Lo deriva la base de
+        ``REFERENCE_NODES`` (y las interfaces, de ``N_FACE_NODES``); lo
+        declaran los elementos sin nodos de referencia (barras, cables,
+        marcos). El gancho del registro rechaza al construir una lista de
+        nodos de otra longitud (``InvalidParameterError``) y el lector del
+        YAML, al leer; ningún constructor lo comprueba a mano. Todo elemento
+        registrado lo declara (lo exige un barrido); ``None`` sólo en un
+        elemento de número de nodos variable, que lo comprueba él mismo.
     REFERENCE_NODES : ClassVar[tuple | None], default=None
         Coordenadas naturales de los nodos en ese orden local, una tupla por
         nodo. Las funciones de forma valen ``N_i(ξ_j) = δ_ij`` en ellos (lo
@@ -566,6 +575,7 @@ class Element(ABC):
     BATCH_SHAPE_FUNCTIONS: ClassVar = None
     REFERENCE_CELL: ClassVar[str | None] = None
     REFERENCE_NODES: ClassVar[tuple | None] = None
+    N_NODES: ClassVar[int | None] = None
     CHARACTERISTIC_LENGTH_FACTOR: ClassVar[float | None] = None
     CRACK_BAND_LOCALIZATION: ClassVar[dict | None] = None
     SEEDS_CHARACTERISTIC_LENGTH: ClassVar[bool] = False
@@ -584,6 +594,18 @@ class Element(ABC):
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
+        # Número de nodos: dato de la clase, derivado de REFERENCE_NODES si
+        # no lo declara (ADR 0049, paso 3b). Lo
+        # comprueba el gancho del registro al construir y el lector del YAML
+        # al leer, sin comprobaciones a mano en cada constructor.
+        ref = cls.REFERENCE_NODES
+        if ref is not None:
+            declared = cls.__dict__.get("N_NODES")
+            if declared is None:
+                cls.N_NODES = len(ref)
+            elif declared != len(ref):
+                raise TypeError(f"{cls.__name__}: N_NODES={declared!r}, pero REFERENCE_NODES "
+                                f"tiene {len(ref)} nodos.")
         # La formulación cinemática del camino por lotes es un conjunto
         # cerrado con kernels (tabla de ``math/batch/family.py``): se
         # comprueba aquí, al definir la clase, una sola vez (revisión del

@@ -63,12 +63,12 @@ class TestRecetaDeElemento:
     def test_material_de_la_familia_equivocada(self, tmp_path):
         """El elemento térmico busca ``mesh_material`` en ``thermal_materials``."""
         with pytest.raises(YamlValidationError,
-                           match=r"mesh: material=1 no existe en 'thermal_materials'"):
+                           match=r"mesh: falta 'material' .*el id 1 por omisión no existe en 'thermal_materials'"):
             _parsear(tmp_path, KIRSCH, _MECANICO, "mesh_element: Quad4Thermal\n")
 
     def test_parametro_no_aceptado_por_el_elemento_del_grupo(self, tmp_path):
         with pytest.raises(YamlValidationError,
-                           match="parámetro 'espesor' no aceptado por 'Quad4Thermal'"):
+                           match="Quad4Thermal: parámetro desconocido espesor"):
             _parsear(tmp_path, KIRSCH, _TERMICO, """\
                 mesh_element: Quad4Thermal
                 mesh_physical_groups:

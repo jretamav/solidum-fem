@@ -66,9 +66,6 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive], I: Annotated[float, Positive],
                  As: Annotated[float, Positive], nu: float | None = None):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self.A = A
         self.I = I
         self.As = As

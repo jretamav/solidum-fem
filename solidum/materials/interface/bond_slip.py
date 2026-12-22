@@ -28,6 +28,7 @@ import numpy as np
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.registry import InterfaceMaterialRegistry
 from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import float_array
 
 # Valores por omisión de la función auxiliar del Model Code 2010 (decisiones
 # del usuario del 2026-11-10): rigidez inicial y de descarga de Eligehausen,
@@ -319,7 +320,7 @@ class BondSlipMultilinear(_BondSlipLaw):
     """
 
     def __init__(self, points: Sequence[Sequence[float]], k_n: float, tau_f: float | None = None):
-        pts = np.asarray(points, dtype=np.float64)
+        pts = float_array(points, "points")
         if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 1:
             raise InvalidParameterError("points debe ser una lista de al menos un par (s, τ).")
         s, tau = pts[:, 0], pts[:, 1]

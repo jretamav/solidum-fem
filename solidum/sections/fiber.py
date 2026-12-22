@@ -65,7 +65,8 @@ from typing import Annotated, Tuple
 import numpy as np
 
 from solidum.core.material import Material
-from solidum.core.parameters import NonNegative, Positive, validated_init
+from solidum.core.parameters import (NonNegative, Positive, float_array, unknown_parameters,
+                                     validated_init)
 from solidum.core.section import Section
 from solidum.registry import MaterialRegistry, SectionRegistry
 from solidum.core.errors import InvalidParameterError
@@ -142,27 +143,21 @@ def _as_positive(value, name: str) -> float:
 
 
 def _as_point(value, name: str) -> Tuple[float, float]:
-    """Par ``(y, z)`` de números finitos."""
-    try:
-        seq = list(value)
-    except TypeError:
-        raise InvalidParameterError(f"{name}={value!r} debe ser un par (y, z).") from None
-    if len(seq) != 2:
+    """Par ``(y, z)`` de números finitos (conversión marcada,
+    :func:`~solidum.core.parameters.float_array`)."""
+    arr = float_array(value, name)
+    if arr.shape != (2,):
         raise InvalidParameterError(f"{name}={value!r} debe ser un par (y, z).")
-    return (_as_number(seq[0], f"{name}[0]"),
-            _as_number(seq[1], f"{name}[1]"))
+    return float(arr[0]), float(arr[1])
 
 
 def _as_interval(value, name: str) -> Tuple[float, float]:
-    """Par ``(mín, máx)`` con ``mín < máx``."""
-    try:
-        seq = list(value)
-    except TypeError:
-        raise InvalidParameterError(f"{name}={value!r} debe ser un par (mín, máx).") from None
-    if len(seq) != 2:
+    """Par ``(mín, máx)`` con ``mín < máx`` (conversión marcada,
+    :func:`~solidum.core.parameters.float_array`)."""
+    arr = float_array(value, name)
+    if arr.shape != (2,):
         raise InvalidParameterError(f"{name}={value!r} debe ser un par (mín, máx).")
-    lo = _as_number(seq[0], f"{name}[0]")
-    hi = _as_number(seq[1], f"{name}[1]")
+    lo, hi = float(arr[0]), float(arr[1])
     if not hi > lo:
         raise InvalidParameterError(f"{name}=({lo}, {hi}) requiere {name}[1] > {name}[0].")
     return lo, hi
@@ -533,10 +528,8 @@ class FiberSection(Section):
         fibers_data = data.pop("fibers", None) or []
         GJ = data.pop("GJ", None)
         if data:
-            raise InvalidParameterError(
-                f"parámetros no aceptados {sorted(data)}. "
-                f"Admitidos: ['GJ', 'fibers', 'patches']."
-            )
+            raise InvalidParameterError.from_problems(
+                [f"{p}." for p in unknown_parameters(data, ("patches", "fibers", "GJ"))])
         if not isinstance(patches_data, list) or not isinstance(fibers_data, list):
             raise InvalidParameterError("'patches' y 'fibers' deben ser listas.")
 
@@ -570,12 +563,10 @@ class FiberSection(Section):
             raise InvalidParameterError(f"{ctx}: falta el campo obligatorio 'material'.")
         material = resolve(MaterialRegistry, entry.pop("material"), f"{ctx}.material")
         accepted = _accepted_kwargs(prim_cls)
-        unknown = sorted(set(entry) - accepted)
+        unknown = unknown_parameters(entry, sorted(accepted | {'material'}))
         if unknown:
-            raise InvalidParameterError(
-                f"{ctx}: parámetros {unknown} no aceptados por "
-                f"{prim_cls.__name__}. Admitidos: {sorted(accepted | {'material'})}."
-            )
+            raise InvalidParameterError.from_problems(
+                [f"{ctx}: {prim_cls.__name__}: {p}." for p in unknown])
         # El material desplazado es otra referencia a 'materials' (spec §3).
         if entry.get("displaces") is not None:
             entry["displaces"] = resolve(MaterialRegistry, entry["displaces"],

@@ -587,8 +587,9 @@ nodes:
   - {id: 1, coords: [0.0, 0.0]}
   - {id: 2, coords: [1.0, 0.0]}
 materials:
-  - {id: 1, type: Elastic1D, E: -2.0e11}
-  - {id: 2, type: Elastic1D, E: .nan}
+  - {id: 1, type: ManderConcrete1D, fc: 30.0e6, eps_c: 0.002, E: 30.0e9, eps_cu: 0.004,
+     confinement: {fc0: 30.0e6}}
+  - {id: 2, type: Elastic1D, E: 2.0e11}
 sections:
   - id: 7
     type: FiberSection
@@ -604,15 +605,16 @@ output: {log_level: ERROR}
 
 
 def test_un_material_invalido_no_hace_fallar_en_cadena_a_la_seccion_que_lo_usa(tmp_path):
-    """Los dos materiales inválidos salen juntos, cada uno con su lugar, y la
-    sección que usa el primero no añade un falso «no está declarado»."""
+    """El material inválido sale con su lugar y la sección que lo usa no
+    añade un falso «no está declarado». Un error que sólo ve el constructor
+    (una combinación de parámetros): los escalares inválidos los rechaza el
+    lector antes de construir (paso 3b)."""
     with pytest.raises(YamlValidationError) as exc:
         YamlParser(str(_escribir(tmp_path, SECCION))).parse()
     errores = exc.value.errors
-    assert errores == [
-        "materials[0] (id=1): Elastic1D: E debe ser positivo (se recibió -200000000000.0).",
-        "materials[1] (id=2): Elastic1D: E debe ser un número finito (se recibió nan).",
-    ], errores
+    assert len(errores) == 1, errores
+    assert errores[0].startswith("materials[0] (id=1): ManderConcrete1D: con 'confinement' no "
+                                 "se declaran"), errores
 
 
 def test_una_senal_sin_su_error_es_un_fallo_de_solidum_no_un_silencio(tmp_path, monkeypatch):
@@ -625,8 +627,9 @@ def test_una_senal_sin_su_error_es_un_fallo_de_solidum_no_un_silencio(tmp_path, 
             raise FailedReference(context)
         return resolve
     monkeypatch.setattr(YamlParser, "_resolver", resolutor_roto)
-    texto = SECCION.replace("E: -2.0e11", "E: 2.0e11").replace(
-        "  - {id: 2, type: Elastic1D, E: .nan}\n", "")
+    texto = SECCION.replace(
+        "fc: 30.0e6, eps_c: 0.002, E: 30.0e9, eps_cu: 0.004,\n     confinement: {fc0: 30.0e6}}",
+        "fc: 30.0e6, eps_c: 0.002, E: 30.0e9, eps_cu: 0.004}")
     with pytest.raises(RuntimeError, match="sin error anotado"):
         YamlParser(str(_escribir(tmp_path, texto))).parse()
 
@@ -673,30 +676,48 @@ def _un_error(tmp_path, texto) -> str:
     return exc.value.errors[0]
 
 
-def _quad4(eid):
+def _nodos(n):
+    """``n`` nodos de un elemento recto y no degenerado (2, 3 o 4)."""
+    from solidum.core.node import Node
+    coords = {2: [[0.0, 0.0], [1.0, 0.0]], 3: [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+              4: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]}[n]
+    return [Node(i + 1, c) for i, c in enumerate(coords)]
+
+
+def _quad4(eid, material=None, **kw):
     from solidum.elements.solid_2d import Quad4
     from solidum.materials.elastic_2d import Elastic2D
-    return Quad4(eid, [], Elastic2D(E=1.0, nu=0.3), thickness=-1.0)
+    return Quad4(eid, _nodos(4), material or Elastic2D(E=1.0, nu=0.3), **kw)
 
+
+# Desde el paso 3b, el lector comprueba los escalares al leer (el plan del
+# gancho): la paridad de las mallas se mide con un error que sólo ve el
+# constructor, un material de otra dimensión.
 
 def test_paridad_elementos_en_linea(tmp_path):
     msg = _un_error(tmp_path, BASE_SOLIDOS.replace("thickness: 0.1", "thickness: -1.0"))
-    assert msg == "elements[0]: " + _error_del_api(msg, "Quad4", _quad4)
+    assert msg == "elements[0]: " + _error_del_api(
+        msg, "Quad4", lambda eid: _quad4(eid, thickness=-1.0))
 
 
 def test_paridad_malla_estructurada(tmp_path):
-    msg = _un_error(tmp_path, BASE_BLOQUES.replace("mesh_thickness: 0.2", "mesh_thickness: -1.0"))
-    api = _error_del_api(msg, "Quad4", _quad4)
+    from solidum.materials.elastic import Elastic1D
+    msg = _un_error(tmp_path, BASE_BLOQUES.replace("{name: placa, material: 1,",
+                                                   "{name: placa, material: 2,"))
+    api = _error_del_api(msg, "Quad4", lambda eid: _quad4(eid, Elastic1D(E=1.0)))
     assert msg == f"mesh.structured.blocks[0]: {api} Quedan 16 de 16 elementos sin construir."
 
 
 @pytest.mark.skipif(not PLACA.is_file(), reason="placa.msh no disponible")
 def test_paridad_gmsh(tmp_path):
     from solidum.elements.solid_2d import Tri3
-    from solidum.materials.elastic_2d import Elastic2D
-    msg = _un_error(tmp_path, BASE_GMSH.replace("thickness: 0.02", "thickness: -1.0"))
-    api = _error_del_api(msg, "Tri3", lambda eid: Tri3(eid, [], Elastic2D(E=1.0, nu=0.3),
-                                                        thickness=-1.0))
+    from solidum.materials.elastic import Elastic1D
+    texto = BASE_GMSH.replace("Dominio_Placa: {element: Tri3, material: 1,",
+                              "Dominio_Placa: {element: Tri3, material: 2,").replace(
+        "  - {id: 1, type: Elastic2D, E: 200.0e9, nu: 0.3}\n",
+        "  - {id: 1, type: Elastic2D, E: 200.0e9, nu: 0.3}\n  - {id: 2, type: Elastic1D, E: 1.0}\n")
+    msg = _un_error(tmp_path, texto)
+    api = _error_del_api(msg, "Tri3", lambda eid: Tri3(eid, _nodos(3), Elastic1D(E=1.0)))
     assert msg.startswith(f"mesh_physical_groups['Dominio_Placa']: {api} Quedan ")
     assert re.search(r"Quedan (\d+) de \1 elementos sin construir\.$", msg), msg
 
@@ -707,8 +728,8 @@ def test_paridad_refuerzo(tmp_path):
     texto = BASE_BLOQUES.replace("area: 0.01, material: 2}",
                                  "area: 0.01, material: 2, element_kwargs: {zz: 1}}")
     msg = _un_error(tmp_path, texto)
-    api = _error_del_api(msg, "Truss2D", lambda eid: Truss2D(eid, [], Elastic1D(E=1.0), A=0.01,
-                                                             zz=1))
+    api = _error_del_api(msg, "Truss2D", lambda eid: Truss2D(eid, _nodos(2), Elastic1D(E=1.0),
+                                                             A=0.01, zz=1))
     assert msg.startswith(f"constraints[0]: EmbeddedReinforcement: {api} Quedan ")
 
 

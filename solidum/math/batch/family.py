@@ -36,7 +36,7 @@ from solidum.core.element import (
     ElementInversionError,
     converts_own_state,
 )
-from solidum.core.errors import InadmissibleIterateError
+from solidum.core.errors import InadmissibleIterateError, InvalidParameterError
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.logging import get_logger
 from solidum.math.batch.kernels import (
@@ -727,19 +727,18 @@ class Family:
     # ------------------------------------------------------------------
 
     def _raise_if_bad_jacobian(self, flags: np.ndarray, e_offset: int = 0) -> None:
-        """Convierte las marcas ``FLAG_BAD_JACOBIAN`` del kernel en el
-        ``ValueError`` del camino por elemento, con los ids afectados."""
+        """Convierte las marcas ``FLAG_BAD_JACOBIAN`` del kernel en un error
+        del dato (``InvalidParameterError``, con la marca de entrada: es la
+        geometría de la referencia), con los ids afectados y el texto de la
+        comprobación al leer (``mesh.quality.bad_jacobian_text``). Al leer
+        un YAML no se llega aquí: es la red de un modelo armado por guion."""
         bad = np.flatnonzero(flags == FLAG_BAD_JACOBIAN)
         if bad.size == 0:
             return
+        from solidum.mesh.quality import bad_jacobian_text
         elems = sorted({int(e_offset + r // self.n_gp) for r in bad})
-        ids = [self.elements[e].id for e in elems[:10]]
-        more = "" if len(elems) <= 10 else f" (y {len(elems) - 10} más)"
-        raise ValueError(
-            f"Jacobiano negativo o cero en {self.element_class.__name__} "
-            f"id={ids if len(ids) > 1 else ids[0]}{more}. Revisa la conectividad "
-            f"(orden de nodos) o la distorsión del elemento."
-        )
+        ids = [self.elements[e].id for e in elems]
+        raise InvalidParameterError(bad_jacobian_text(self.element_class.__name__, ids))
 
     def _raise_if_inverted(self, flags: np.ndarray, u: np.ndarray, e_offset: int = 0) -> None:
         """Convierte la marca de elemento invertido de los kernels de una
@@ -784,7 +783,7 @@ class Family:
                            u: np.ndarray) -> None:
         """Las marcas de un kernel evaluado sobre los elementos ``elements``
         (índices en la familia, en el orden de ``flags``) con sus
-        desplazamientos locales ``u``: el ``ValueError`` de la referencia
+        desplazamientos locales ``u``: el ``InvalidParameterError`` de la referencia
         degenerada y, después, la ``ElementInversionError`` del primer punto
         invertido, como en :meth:`evaluate`."""
         if not np.any(flags < 0):

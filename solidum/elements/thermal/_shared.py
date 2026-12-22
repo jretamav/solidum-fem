@@ -77,12 +77,6 @@ class _ThermalSolid(Element):
     ):
         from solidum.registry import QuadratureRegistry
 
-        if len(nodes) != self.N_NODES:
-            raise InvalidParameterError(
-                f"requiere "
-                f"{self.N_NODES} nodos, recibió {len(nodes)}."
-            )
-
         from solidum.math.integration import resolve_quadrature
         self.points, self.weights, self.quadrature_key = resolve_quadrature(
             quadrature, self.DEFAULT_QUADRATURE, family=self.QUADRATURE_FAMILY,

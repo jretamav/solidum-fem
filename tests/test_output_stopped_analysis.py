@@ -173,7 +173,7 @@ stages:
     solver: {type: NonlinearSolver, num_steps: 2, max_iter: 15}
   - name: dos
     loads: {point_loads: [{node_id: 2, ux: 1.0e6}]}
-    solver: {type: NonlinearSolver, num_steps: 2, max_iter: .nan}
+    solver: {type: NonlinearSolver, num_steps: 2, small_strain_limit: -1.0}
 """
 
 
@@ -181,15 +181,18 @@ def test_un_dato_invalido_descubierto_al_calcular_no_escribe_el_resultado_final(
     """El solver de la etapa 2 se construye hoy al calcularla, después de la
     etapa 1: su parámetro inválido sale con el código 2 y sin el VTK final ni
     la nota de resultados (antes, con traza y con ``et_final.vtu`` escrito por
-    ``finish_stopped``). El paso 4 del ADR 0049 construirá los solvers al leer
-    y esta prueba pasará a ser la de un caso de red tardío."""
+    ``finish_stopped``). Desde el paso 3b el lector comprueba al leer los
+    escalares de los solvers con el plan del gancho (``max_iter: .nan`` ya no
+    llega a calcularse); el signo de ``small_strain_limit`` lo comprueba el
+    constructor del solver. El paso 4 del ADR 0049 construirá los solvers al
+    leer y esta prueba pasará a ser la de un caso de red tardío."""
     from solidum.__main__ import main
     ruta = tmp_path / "et.yaml"
     ruta.write_text(ETAPAS, encoding="utf-8")
     assert main([str(ruta)]) == 2
     err = capsys.readouterr().err
     assert "El modelo tiene errores" in err
-    assert "[1] NonlinearSolver: max_iter debe ser un número finito (se recibió nan)." in err
+    assert "[1] NonlinearSolver: small_strain_limit=-1.0 debe ser un número positivo" in err
     assert "Resultados escritos" not in err
     assert not (tmp_path / "et_final.vtu").exists()
 

@@ -274,6 +274,11 @@ class QuadratureRegistry:
         cls._rules[name] = (points, weights)
 
     @classmethod
+    def names(cls) -> list:
+        """Nombres de las reglas registradas."""
+        return sorted(cls._rules)
+
+    @classmethod
     def get(cls, name: str) -> tuple:
         if name not in cls._rules:
             raise UnknownComponentError(

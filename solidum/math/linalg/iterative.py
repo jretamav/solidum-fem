@@ -69,7 +69,8 @@ from solidum.constants import (
     ITERATIVE_MAX_RESTARTS,
     ITERATIVE_RTOL,
 )
-from solidum.core.errors import AnalysisStoppedError
+from solidum.core.errors import (AnalysisStoppedError, InvalidParameterError,
+                                 missing_dependency_text)
 from solidum.logging import get_logger
 
 # Dependencia opcional (pip install solidum-fem[iterative]). Se captura
@@ -399,12 +400,10 @@ class IterativeSolver:
                 f"Disponibles: {list(PRECONDITIONERS)}."
             )
         if preconditioner == "amg" and not HAS_PYAMG:
-            raise ValueError(
-                "IterativeSolver: el precondicionador 'amg' requiere pyamg, que "
-                f"{PYAMG_UNAVAILABLE_REASON}. Instálalo con `pip install solidum-fem[iterative]` "
-                "(en Windows con Python sin binarios de pyamg, ver el anexo de la "
-                "capa algebraica del manual) o usa 'iterative:none'."
-            )
+            raise InvalidParameterError(missing_dependency_text(
+                "IterativeSolver: el precondicionador 'amg'", "pyamg", "iterative",
+                "elija 'none' o 'jacobi' (en Windows con Python sin binarios de pyamg, ver el "
+                "anexo de la capa algebraica del manual)", reason=PYAMG_UNAVAILABLE_REASON))
         if not (0.0 < float(rtol) < 1.0):
             raise ValueError(f"IterativeSolver: rtol={rtol} fuera de (0, 1).")
         if int(max_iter) < 1:

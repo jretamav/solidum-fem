@@ -248,7 +248,7 @@ class TestValidaciones:
 
     def test_rechaza_numero_de_nodos(self):
         nodes = [Node(i + 1, c) for i, c in enumerate(_CUBO[:6])]
-        with pytest.raises(ValueError, match="requiere 8 nodos"):
+        with pytest.raises(ValueError, match="requiere exactamente 8 nodos"):
             Hex8Thermal(1, nodes, _material())
 
     def test_jacobiano_invertido(self):

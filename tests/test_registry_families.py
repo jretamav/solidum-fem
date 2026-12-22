@@ -111,7 +111,7 @@ class TestRegistro:
         try:
             parser = _parsear(tmp_path, _BARRA + "springs_de_prueba:\n  - {id: 7, type: Resorte, k: 3.0}\n")
             assert parser.springs_de_prueba[7].k == 3.0
-            with pytest.raises(YamlValidationError, match="parámetro 'c' no aceptado por 'Resorte'"):
+            with pytest.raises(YamlValidationError, match="Resorte: parámetro desconocido c"):
                 _parsear(tmp_path, _BARRA + "springs_de_prueba:\n  - {id: 7, type: Resorte, k: 3.0, c: 1.0}\n")
         finally:
             Registry._families.remove(FamiliaDePrueba)
@@ -128,7 +128,7 @@ class TestLectorYaml:
     def test_parametro_no_aceptado_por_un_material_termico(self, tmp_path):
         """La validación de parámetros por firma, que antes sólo tenía la
         familia mecánica, vale ahora para todas."""
-        with pytest.raises(YamlValidationError, match="parámetro 'kk' no aceptado por 'ThermalConduction'"):
+        with pytest.raises(YamlValidationError, match=r"thermal_materials\[0\] \(id=1\): ThermalConduction: parámetro desconocido kk"):
             _parsear(tmp_path, _PARED_TERMICA.replace("k: 50.0", "k: 50.0, kk: 1.0"))
 
     def test_elemento_termico_con_material_mecanico_falla_al_validar(self, tmp_path):

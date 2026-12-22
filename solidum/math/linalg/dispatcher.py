@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import warnings
 
-from solidum.core.errors import InvalidParameterError
+from solidum.core.errors import InvalidParameterError, missing_dependency_text
 from solidum.math.linalg.base import LinearAlgebraSolver, StiffnessProperties
 from solidum.math.linalg.iterative import (
     HAS_PYAMG as _HAS_PYAMG,
@@ -68,11 +68,10 @@ def _parse_override(override: str) -> tuple[str, dict]:
             f"{available_overrides()}."
         )
     if option == "amg" and not _HAS_PYAMG:
-        raise InvalidParameterError(
-            f"linear_algebra 'iterative:amg' requiere pyamg, que "
-            f"{_PYAMG_UNAVAILABLE_REASON} (`pip install solidum-fem[iterative]`). Alternativas: "
-            "'iterative:none', 'iterative:jacobi' o 'auto'."
-        )
+        raise InvalidParameterError(missing_dependency_text(
+            "linear_algebra 'iterative:amg'", "pyamg", "iterative",
+            "elija 'iterative:none', 'iterative:jacobi' o 'auto'",
+            reason=_PYAMG_UNAVAILABLE_REASON))
     return key, {"preconditioner": option}
 
 

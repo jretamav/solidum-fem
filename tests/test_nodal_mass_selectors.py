@@ -133,7 +133,7 @@ class TestErrores:
               - {group_name: Borde_Carga}
             nodal_masses_by_coord:
               - {ux: -1.0}
-              - {loc: x_max, uy: .nan}
+              - {loc: x_max, uy: -2.0}
             """)
         text = "\n".join(errors)
         assert "nodal_masses_by_group[0]: falta el campo obligatorio 'group_name'" in text
@@ -143,6 +143,15 @@ class TestErrores:
         assert "nodal_masses_by_coord[0].ux: debe ser un número finito no negativo" in text
         assert "nodal_masses_by_coord[1].uy: debe ser un número finito no negativo" in text
         assert len(errors) == 6, errors
+
+    def test_masa_no_finita(self, tmp_path):
+        """Un número no finito lo informa la primera comprobación de la
+        lectura, con su ruta (ADR 0049, paso 3b)."""
+        errors = _errors(tmp_path, """\
+            nodal_masses_by_coord:
+              - {loc: x_max, uy: .nan}
+            """)
+        assert errors == ["nodal_masses_by_coord[0].uy: .nan no es un número finito."], errors
 
     def test_modelo_construido(self, tmp_path):
         errors = _errors(tmp_path, f"""\

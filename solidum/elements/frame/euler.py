@@ -80,9 +80,6 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
                  A: Annotated[float, Positive] | None = None,
                  I: Annotated[float, Positive] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "I": I})
         self.A = A

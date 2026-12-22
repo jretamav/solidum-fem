@@ -56,9 +56,9 @@ def _correr(tmp_path, texto, capsys):
 @pytest.mark.parametrize("texto, mensaje", [
     (BARRA.replace("A: 0.01", "A: -1"), "Truss2D(id=1): A debe ser positivo (se recibió -1)."),
     (BARRA.replace("A: 0.01", "A: 0"), "Truss2D(id=1): A debe ser positivo (se recibió 0)."),
-    (BARRA.replace("E: 200.0e9", "E: .nan"), "Elastic1D: E debe ser un número finito (se recibió nan)."),
+    (BARRA.replace("E: 200.0e9", "E: .nan"), "materials[0].E: .nan no es un número finito."),
     (MALLA.replace("mesh_thickness: 1.0", "mesh_thickness: -1.0"),
-     "Quad4(id=1): thickness debe ser positivo (se recibió -1.0)."),
+     "mesh_thickness debe ser positivo (se recibió -1.0)."),
 ], ids=["area_negativa", "area_nula", "modulo_nan", "espesor_negativo"])
 def test_un_dato_invalido_sale_con_codigo_2_y_nombra_el_parametro(tmp_path, capsys, texto, mensaje):
     codigo, err = _correr(tmp_path, texto, capsys)

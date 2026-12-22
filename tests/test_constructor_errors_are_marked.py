@@ -59,6 +59,7 @@ import re
 import sys
 import textwrap
 from collections import defaultdict
+from pathlib import Path
 from functools import lru_cache
 
 import numpy as np
@@ -173,25 +174,69 @@ def _ligados(func):
             ligados.add(n.id)
         elif isinstance(n, ast.ExceptHandler) and n.name:
             ligados.add(n.name)
-        elif isinstance(n, ast.ImportFrom) and n.module:
+        elif isinstance(n, ast.ImportFrom):
+            # Un import relativo se resuelve con el paquete de la función.
+            paquete = getattr(sys.modules.get(func.__module__), "__package__", None)
+            nombre = "." * n.level + (n.module or "")
+            if n.level and not paquete:
+                continue        # relativo fuera de un paquete: queda «no resuelto»
             for a in n.names:
                 try:
-                    modulo = importlib.import_module(n.module)
+                    modulo = importlib.import_module(nombre, package=paquete)
+                    objeto = getattr(modulo, a.name, None)
+                    if objeto is None and n.module is None:      # from . import submódulo
+                        objeto = importlib.import_module(f"{nombre}{a.name}", package=paquete)
                 except ImportError:
+                    if _ausente_tolerado(n.level, n.module):
+                        importados[a.asname or a.name] = _AUSENTE
                     continue
-                importados[a.asname or a.name] = getattr(modulo, a.name, None)
+                importados[a.asname or a.name] = objeto
         elif isinstance(n, ast.Import):
             for a in n.names:
+                nombre = a.name if a.asname else a.name.split(".")[0]
                 try:
-                    importados[a.asname or a.name.split(".")[0]] = importlib.import_module(
-                        a.name if a.asname else a.name.split(".")[0])
+                    importados[a.asname or a.name.split(".")[0]] = importlib.import_module(nombre)
                 except ImportError:
+                    if _ausente_tolerado(0, a.name):
+                        importados[a.asname or a.name.split(".")[0]] = _AUSENTE
                     continue
     return frozenset(ligados), importados
 
 
+def _dependencias_opcionales() -> frozenset:
+    """Módulos raíz de las dependencias opcionales del proyecto, leídos de
+    ``[project.optional-dependencies]`` de ``pyproject.toml`` (sin
+    ``tomllib``, que no existe en Python 3.10). Un paquete cuyo nombre de
+    importación no es el de su distribución va en ``_IMPORTACION``."""
+    texto = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    bloque = texto.split("[project.optional-dependencies]", 1)[1]
+    bloque = re.split(r"^\[", bloque, maxsplit=1, flags=re.M)[0]
+    lineas = [l.split("#", 1)[0] for l in bloque.splitlines()]
+    nombres = re.findall(r'"([A-Za-z0-9_.\-]+)', "\n".join(lineas))
+    raices = {n.lower().replace("-", "_") for n in nombres}
+    return frozenset(_IMPORTACION.get(r, r) for r in raices)
+
+
+#: Distribuciones cuyo módulo de importación tiene otro nombre.
+_IMPORTACION = {"scikit_sparse": "sksparse", "pytest_xdist": "xdist"}
+_OPCIONALES = _dependencias_opcionales()
+
+
+def _ausente_tolerado(level: int, modulo: str | None) -> bool:
+    """¿Se toma por ajeno un ``import`` que falla? Sólo uno absoluto de una
+    dependencia opcional declarada (Gmsh en los trabajos del CI sin el grupo
+    ``mesh``, CI 50902074088): un import relativo o con una errata sigue
+    siendo «no resuelto», y la guarda falla (revisión del diff del paso 3b,
+    I2)."""
+    return level == 0 and (modulo or "").split(".")[0] in _OPCIONALES
+
+
 _NO_RESUELTO = object()
 _DINAMICO = object()
+#: Un módulo externo importado dentro de una función que no está instalado
+#: (una dependencia opcional): sus llamadas son ajenas a Solidum y no se
+#: siguen, como las de un módulo externo instalado.
+_AUSENTE = object()
 
 
 def _resolver(func, nodo):
@@ -218,7 +263,7 @@ def _resolver(func, nodo):
         return _NO_RESUELTO
     if isinstance(nodo, ast.Attribute):
         base = _resolver(func, nodo.value)
-        if base is _NO_RESUELTO or base is _DINAMICO:
+        if base is _NO_RESUELTO or base is _DINAMICO or base is _AUSENTE:
             return base
         return getattr(base, nodo.attr, _DINAMICO)
     return _DINAMICO
@@ -471,7 +516,7 @@ class _Recorrido:
         bien = False
         if isinstance(obj, type):
             bien = _marcada(obj) or _senal_admitida(obj, nombre)
-        elif isinstance(exc, ast.Call) and obj not in (_DINAMICO, _NO_RESUELTO):
+        elif isinstance(exc, ast.Call) and obj not in (_DINAMICO, _NO_RESUELTO, _AUSENTE):
             bien = _retorno_marcado(obj)
         elif (isinstance(exc, ast.Call) and isinstance(llamado, ast.Attribute)
               and isinstance(llamado.value, ast.Call)
@@ -503,6 +548,8 @@ class _Recorrido:
                     self.seguir(cls, obj)
                 return
             base = _resolver(func, v)
+            if base is _AUSENTE:
+                return
             if base is _NO_RESUELTO:
                 self.fallos.append(f"{nombre}: llamada no resuelta {ast.unparse(f)[:60]}")
             elif base is _DINAMICO:
@@ -518,6 +565,8 @@ class _Recorrido:
             return
         if isinstance(f, ast.Name):
             obj = _resolver(func, f)
+            if obj is _AUSENTE:
+                return
             if obj is _NO_RESUELTO:
                 self.fallos.append(f"{nombre}: llamada no resuelta {f.id}")
             elif obj is not _DINAMICO:
@@ -701,3 +750,38 @@ def test_un_metodo_con_nombre_de_contenedor_sobre_un_receptor_con_tipo_se_recorr
     r = _recorrer(cls)
     assert "_Auxiliar.add" in {f.__qualname__ for f in r.funciones}
     assert len(r.sitios) == 1
+
+
+# ---------------------------------------------------------------------------
+# Imports locales que fallan (CI 50902074088; revisión del diff del paso 3b, I2)
+# ---------------------------------------------------------------------------
+
+def _con_opcional_ausente():
+    import gmsh  # noqa: F401  — dependencia opcional (grupo 'mesh')
+    gmsh.initialize()
+
+
+def _con_errata():
+    import numpyy  # noqa: F401  — errata a propósito
+    numpyy.zeros(3)
+
+
+def _con_relativo():
+    from .no_existe import algo  # noqa: F401  — relativo a propósito
+    algo()
+
+
+def test_un_import_ausente_solo_se_tolera_si_es_una_dependencia_opcional(monkeypatch):
+    """Un ``import`` local que falla se toma por ajeno a Solidum (sus
+    llamadas no se siguen) sólo si es absoluto y de una dependencia opcional
+    declarada en ``pyproject.toml`` (Gmsh en los trabajos del CI sin el grupo
+    ``mesh``). Una errata o un import relativo siguen «no resueltos»: la
+    guarda falla en vez de dejar sin revisar la función importada."""
+    monkeypatch.setitem(sys.modules, "gmsh", None)       # import gmsh -> ImportError
+    _ligados.cache_clear()
+    assert "gmsh" in _OPCIONALES and "numpyy" not in _OPCIONALES
+    assert _ligados(_con_opcional_ausente)[1].get("gmsh") is _AUSENTE
+    assert "numpyy" not in _ligados(_con_errata)[1]
+    assert "algo" not in _ligados(_con_relativo)[1]
+    nodo = ast.parse("numpyy").body[0].value
+    assert _resolver(_con_errata, nodo) is _NO_RESUELTO

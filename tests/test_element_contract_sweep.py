@@ -1010,3 +1010,15 @@ class TestValidacionDefensiva(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_todo_elemento_registrado_declara_su_numero_de_nodos():
+    """``N_NODES`` es un dato de cada elemento registrado (ADR 0049, paso 3b),
+    también de los módulos de usuario: lo comprueban el registro al
+    construir y el lector al leer, sin comprobaciones a mano."""
+    from solidum.user import available_user_modules, load_user_module
+    for name in available_user_modules():
+        load_user_module(name)
+    sin = [n for n in ElementRegistry.names()
+           if not isinstance(ElementRegistry.get(n).N_NODES, int)]
+    assert not sin, sin

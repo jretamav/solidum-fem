@@ -167,6 +167,11 @@ class {{Name}}(Element):
     DOF_NAMES = {{['ux', 'uy', ...]}}
     STRAIN_DIM = {{1|3|6}}
     N_INTEGRATION_POINTS = {{int}}
+    # Número de nodos (ADR 0049, paso 3b): la base lo deriva de REFERENCE_NODES; sin
+    # nodos de referencia (barras, cables, marcos), declararlo. El registro rechaza al
+    # construir otra longitud de `nodes` y el lector del YAML, al leer: el constructor
+    # NO lo comprueba a mano. Todo elemento registrado lo declara (lo exige un barrido).
+    N_NODES = {{n_nodes}}
     # GEOMETRICALLY_NONLINEAR = True   # sólo si la cinemática es corrotacional o de grandes
     #                                  # desplazamientos (ADR 0019): su rigidez puede crecer al deformarse
     # Rango de pequeñas deformaciones que vigila el monitor de estabilidad (ADR 0045):
@@ -181,9 +186,8 @@ class {{Name}}(Element):
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  {{params_extra}}):
-        if len(nodes) != {{n_nodes}}:
-            # El registro antepone "{{Name}}(id=N): " (ADR 0049, punto 4).
-            raise InvalidParameterError("requiere exactamente {{n_nodes}} nodos.")
+        # Errores del dato: InvalidParameterError, sin el nombre del componente
+        # (el registro antepone "{{Name}}(id=N): ", ADR 0049, punto 4).
         # Asignar atributos extra ANTES de super() para que estén disponibles
         # si la subclase necesita usarlos durante init.
         # TODO: self.{{param}} = {{param}}

@@ -1221,8 +1221,12 @@ class TestYaml(unittest.TestCase):
         self.assertEqual(res.stability.small_strain_limit, SMALL_STRAIN_LIMIT_DEFAULT)
 
     def test_umbral_invalido_es_error(self):
+        # Un texto lo rechaza el lector al leer (plan del gancho, ADR 0049
+        # paso 3b); el signo, el constructor del solver. Los dos son datos
+        # inválidos: la marca de entrada.
+        from solidum.core.errors import ModelInputError
         for bad in ("0.0", "-1.0e-2", "uno"):
-            with self.subTest(valor=bad), self.assertRaises(ValueError):
+            with self.subTest(valor=bad), self.assertRaises(ModelInputError):
                 self._run(f"solver: {{type: ArcLengthSolver, small_strain_limit: {bad}}}\n")
 
 

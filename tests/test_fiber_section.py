@@ -1095,7 +1095,7 @@ class TestYaml:
 
     @pytest.mark.parametrize("cambio, patron", [
         (("shape: rectangle", "shape: hexagon"), "shape='hexagon' desconocida"),
-        (("ny: 50, nz: 1}", "ny: 50, nz: 1, nx: 3}"), r"parámetros \['nx'\] no aceptados"),
+        (("ny: 50, nz: 1}", "ny: 50, nz: 1, nx: 3}"), r"patches\[0\]: RectangularPatch: parámetro desconocido nx"),
         # El componente lo antepone su from_yaml envuelto (ADR 0049, punto 4).
         (("ny: 50", "ny: 0"),
          r"sections\[0\] \(id=7\): FiberSection: patches\[0\]: RectangularPatch: ny=0"),
@@ -1134,7 +1134,7 @@ class TestYaml:
 
     def test_parametro_desconocido_de_la_seccion(self, tmp_path):
         texto = _VOLADIZO_2D.replace("    type: FiberSection\n", "    type: FiberSection\n    Gj: 1.0\n")
-        with pytest.raises(YamlValidationError, match="parámetro 'Gj' no aceptado por 'FiberSection'"):
+        with pytest.raises(YamlValidationError, match="FiberSection: parámetro desconocido Gj"):
             YamlParser(str(_escribir(tmp_path, texto))).parse()
 
     def test_material_y_seccion_a_la_vez(self, tmp_path):
@@ -1727,7 +1727,7 @@ class TestDisplacesYaml:
         (("area: 5.1e-4, displaces: 1}", "area: 5.1e-4, displaces: 4}"),
          ["no es el de ninguna fibra declarada"]),
         (("ny: 20, nz: 1}", "ny: 20, nz: 1, displaces: 1}"),
-         [r"parámetros \['displaces'\] no aceptados por RectangularPatch"]),
+         [r"RectangularPatch: parámetro desconocido displaces"]),
     ])
     def test_errores_de_displaces(self, tmp_path, cambio, patrones):
         texto = _ARMADA_YAML.replace(*cambio, 1).replace(

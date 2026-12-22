@@ -23,7 +23,7 @@ from solidum.core.node import Node
 from solidum.core.parameters import Positive
 from solidum.core.section import Section
 from solidum.core.material import linear_tangent
-from solidum.elements._line import LineElementMixin, hermite_functions
+from solidum.elements._line import LineElementMixin, hermite_functions, segment_length
 from solidum.elements.frame._section import (
     DEFAULT_N_IP,
     FrameSectionMixin,
@@ -116,9 +116,6 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
                  nu: float | None = None,
                  ref_vector: List[float] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "Iy": Iy, "Iz": Iz, "J": J},
                                  material_only={"nu": nu})
@@ -195,7 +192,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         dx = c2[0] - c1[0]
         dy = c2[1] - c1[1]
         dz = z2 - z1
-        L0 = math.sqrt(dx**2 + dy**2 + dz**2)
+        L0 = segment_length(dx, dy, dz, power=3)
         if L0 == 0.0:
             raise InvalidParameterError("la longitud del elemento no puede ser cero.")
 

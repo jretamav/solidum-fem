@@ -8,6 +8,7 @@ from typing import Dict, TYPE_CHECKING
 
 from solidum.core.dof_names import MECHANICAL, ROTATIONS, TRANSLATIONS
 from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import integer_id
 from solidum.core.node import Node
 from solidum.logging import get_logger
 
@@ -15,6 +16,35 @@ if TYPE_CHECKING:
     from solidum.results import ModalResult, SolveResult
 
 _log = get_logger("core.domain")
+
+
+def coordinates_problem(coordinates) -> str | None:
+    """Qué tienen mal unas coordenadas de nodo (2 o 3 números reales
+    finitos), o ``None``. El texto completa «las coordenadas …»."""
+    # Vía rápida: la lista de floats finitos que dan el lector y los
+    # generadores (``x - x`` es 0 sólo si x es finito).
+    if type(coordinates) is list and 2 <= len(coordinates) <= 3:
+        for v in coordinates:
+            if type(v) is not float or v - v != 0.0:
+                break
+        else:
+            return None
+    try:
+        values = list(coordinates)
+    except TypeError:  # captura: no es una secuencia; el texto lo dice
+        return f"deben ser una lista de 2 o 3 números (se recibió {coordinates!r})"
+    if len(values) not in (2, 3):
+        return f"deben ser una lista de 2 o 3 números (se recibió {coordinates!r})"
+    for v in values:
+        if isinstance(v, bool) or not isinstance(v, Real):
+            return f"deben ser números (se recibió {coordinates!r})"
+        try:
+            finite = math.isfinite(v)
+        except OverflowError:  # captura: un entero que no cabe en un float no es finito
+            finite = False
+        if not finite:
+            return f"deben ser números finitos (se recibió {coordinates!r})"
+    return None
 
 
 class Domain:
@@ -156,8 +186,22 @@ class Domain:
         })
 
     def add_node(self, node_id: int, coordinates: list[float]) -> Node:
-        if node_id in self.nodes:
-            raise InvalidParameterError(f"El nodo {node_id} ya existe.")
+        """Añade el nodo ``node_id`` (un entero) en ``coordinates`` (2 o 3
+        números finitos). Un dato inválido lanza ``InvalidParameterError``
+        (ADR 0049, punto 1); las coordenadas se guardan tal como llegan. El
+        id sigue la regla única del id (``integer_id``): ``2.0`` es el nodo 2,
+        como en el YAML (decisión del usuario H12)."""
+        problems = []
+        node_id, wrong_id = integer_id(node_id)
+        if wrong_id:
+            problems.append(f"el id de un nodo {wrong_id}.")
+        elif node_id in self.nodes:
+            problems.append(f"El nodo {node_id} ya existe.")
+        wrong = coordinates_problem(coordinates)
+        if wrong:
+            problems.append(f"nodo {node_id!r}: las coordenadas {wrong}.")
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
         new_node = Node(node_id, coordinates)
         self.nodes[node_id] = new_node
         return new_node

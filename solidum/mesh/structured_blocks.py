@@ -66,7 +66,7 @@ def _near_validation(a, b, tol=None):
     return abs(a - b) <= (1e-9 if tol is None else tol)
 
 
-def _split(structured: dict) -> tuple[list, dict, object]:
+def split_structured(structured: dict) -> tuple[list, dict, object]:
     """(bloques, grupos, merge_tol) de la forma con ``blocks`` o de un bloque."""
     if "blocks" in structured:
         return (structured.get("blocks"), structured.get("groups") or {},
@@ -122,7 +122,7 @@ def validate_structured_block(structured) -> list[str]:
         if extra:
             errors.append(f"mesh.structured: con 'blocks', las claves {extra} van dentro de cada "
                           f"bloque; al nivel de 'structured' sólo {list(STRUCTURED_KEYS)}.")
-    blocks, groups, merge_tol = _split(structured)
+    blocks, groups, merge_tol = split_structured(structured)
     if not isinstance(blocks, list) or not blocks:
         errors.append("mesh.structured.blocks: se esperaba una lista de bloques.")
         blocks = []
@@ -197,7 +197,7 @@ def build_structured_mesh(structured: dict, recipe: Callable, errors: list) -> D
     ``(nombre del elemento, kwargs del constructor)`` de la receta de un
     bloque, o ``None`` tras anotar el error en ``errors``. Los errores se
     acumulan en ``errors``; si hay alguno, devuelve ``None``."""
-    blocks, groups, merge_tol = _split(structured)
+    blocks, groups, merge_tol = split_structured(structured)
     single = len(blocks) == 1 and "name" not in blocks[0]
     many = "blocks" in structured
 

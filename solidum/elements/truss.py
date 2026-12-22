@@ -6,7 +6,7 @@ from solidum.core.node import Node
 from solidum.core.material import Material
 from solidum.core.material import linear_tangent
 from solidum.core.parameters import Positive
-from solidum.elements._line import LineElementMixin
+from solidum.elements._line import LineElementMixin, segment_length
 from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
@@ -136,16 +136,13 @@ class Truss2D(_TrussLine, Element):
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self.A = A
         super().__init__(element_id, nodes, material)
 
         coords1 = self.nodes[0].coordinates
         coords2 = self.nodes[1].coordinates
         dx, dy = coords2[0] - coords1[0], coords2[1] - coords1[1]
-        self.L0 = math.sqrt(dx**2 + dy**2)
+        self.L0 = segment_length(dx, dy)
         if self.L0 == 0.0:
             raise InvalidParameterError("la longitud del elemento no puede ser cero.")
         self.c = dx / self.L0
@@ -374,9 +371,6 @@ class Truss3D(_TrussLine, Element):
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self.A = A
         super().__init__(element_id, nodes, material)
 
@@ -389,7 +383,7 @@ class Truss3D(_TrussLine, Element):
         z2 = coords2[2] if len(coords2) > 2 else 0.0
 
         dx, dy, dz = x2 - x1, y2 - y1, z2 - z1
-        self.L0 = math.sqrt(dx**2 + dy**2 + dz**2)
+        self.L0 = segment_length(dx, dy, dz)
         if self.L0 == 0.0:
             raise InvalidParameterError("la longitud del elemento no puede ser cero.")
 

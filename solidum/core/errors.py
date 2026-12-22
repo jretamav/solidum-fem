@@ -198,6 +198,17 @@ def stopped_building(error: ModelInputError, remaining: int, total: int,
     return InvalidParameterError.from_problems(problems)
 
 
+def missing_dependency_text(purpose: str, package: str, extra: str, alternative: str,
+                            reason: str = "no está instalado") -> str:
+    """Texto único de una opción del modelo que necesita una dependencia
+    opcional que no está disponible (Gmsh para mallar un ``.geo``, pyamg para
+    el precondicionador AMG; revisión del diff del paso 3a del ADR 0049,
+    H11): qué la necesita, por qué no está, cómo instalarla y qué elegir en
+    su lugar. ``alternative`` empieza en minúscula («elija 'iterative:none'»)."""
+    return (f"{purpose} necesita {package}, que {reason}. Instálelo con "
+            f"`pip install solidum-fem[{extra}]` o {alternative}.")
+
+
 class AnalysisStoppedError(Exception):
     """El análisis se detiene por una causa del modelo o del análisis pedido,
     y el mensaje dice cuál y qué hacer: no converge, mecanismo, sistema mal

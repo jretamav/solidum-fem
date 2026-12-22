@@ -26,11 +26,55 @@ locales, los ejes (``_load_axes``) y el paso inverso (``_to_global``).
 """
 from __future__ import annotations
 
+import math
+import sys
 from typing import ClassVar
 
 import numpy as np
 
+from solidum.core.errors import InvalidParameterError
 from solidum.math.distributed_loads import field_values
+
+
+def segment_length(dx, dy, dz=None, *, power: int = 1) -> float:
+    """Longitud del segmento de componentes ``(dx, dy[, dz])``: la de siempre,
+    ``√(dx² + dy² + dz²)``, y, si los cuadrados desbordan o se anulan sin que
+    el segmento sea nulo, la de ``math.hypot``, que no desborda ni se anula en
+    los intermedios (ADR 0049, paso 3b). Una longitud
+    no finita es un dato inválido.
+
+    ``power``: la mayor potencia de L con que calcula el elemento (3 en un
+    marco de Euler-Bernoulli, ``12·E·I/L³``; 1 en una barra o un cable).
+    ``Lᵖ`` y ``1/Lᵖ`` deben ser representables en doble precisión: si no, la
+    rigidez no lo es y la longitud se rechaza como dato (revisión del diff del
+    paso 3b, I10). Una longitud cero la rechaza el elemento."""
+    try:
+        length = (math.sqrt(dx**2 + dy**2) if dz is None
+                  else math.sqrt(dx**2 + dy**2 + dz**2))
+    except OverflowError:  # captura: cuadrados que desbordan; se repite con hypot
+        length = math.inf
+    if not math.isfinite(length) or (length == 0.0 and (dx or dy or dz)):
+        length = math.hypot(dx, dy) if dz is None else math.hypot(dx, dy, dz)
+    if not math.isfinite(length):
+        raise InvalidParameterError(
+            f"la longitud del elemento no es un número finito (se obtuvo {length!r}): las "
+            f"coordenadas de sus nodos son demasiado grandes o no son finitas.")
+    if length == 0.0:
+        return length
+    lp = _POWER_TEXT.get(power, f"L^{power}")
+    if length > sys.float_info.max ** (1.0 / power):
+        raise InvalidParameterError(
+            f"la longitud del elemento (L = {length:.6g}) es demasiado grande para "
+            f"calcular su rigidez en doble precisión ({lp} no es un número finito).")
+    if length < (1.0 / sys.float_info.max) ** (1.0 / power):
+        raise InvalidParameterError(
+            f"la longitud del elemento (L = {length:.6g}) es demasiado pequeña para "
+            f"calcular su rigidez en doble precisión (1/{lp} no es un número finito).")
+    return length
+
+
+_POWER_TEXT = {1: "L", 2: "L²", 3: "L³"}
+
 
 # Gauss-Legendre de 4 puntos en [0, 1]: exacto hasta grado 7, es decir
 # N·q con N cúbica (Hermite) y una carga q de grado ≤ 4.

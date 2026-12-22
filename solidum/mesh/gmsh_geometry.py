@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from solidum.core.errors import InvalidParameterError
+from solidum.core.errors import InvalidParameterError, missing_dependency_text
 from solidum.logging import get_logger
 
 _log = get_logger("mesh.gmsh")
@@ -101,10 +101,9 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
     try:
         import gmsh
     except ImportError as exc:
-        raise InvalidParameterError(
-            "Mallar desde un .geo necesita Gmsh: pip install gmsh (o el grupo 'mesh' de "
-            "Solidum). Sin Gmsh, genere el .msh aparte y declárelo con 'mesh: archivo.msh'."
-        ) from exc
+        raise InvalidParameterError(missing_dependency_text(
+            "Mallar desde un .geo", "Gmsh", "mesh",
+            "genere el .msh aparte y declárelo con 'mesh: archivo.msh'")) from exc
     if not opts.geometry.is_file():
         raise InvalidParameterError(f"mesh.geometry: no existe {opts.geometry}.")
     texto = opts.geometry.read_text(encoding="utf-8", errors="replace")

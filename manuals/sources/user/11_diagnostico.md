@@ -1,7 +1,7 @@
 # Diagnóstico de Problemas
 
-- **`YamlValidationError: parámetro 'X' no aceptado por 'Y'.`**
-  El parser detecta un parámetro que el constructor del elemento no admite. La salida lista los parámetros aceptados; revisar el catálogo o la spec del componente.
+- **`YamlValidationError: … Y: parámetro desconocido X (admitidos: …)`**
+  El lector detecta, antes de construir el modelo, un parámetro que el componente `Y` (material, elemento, solver, sección) no admite. La salida lista los parámetros aceptados; revisar el catálogo o la spec del componente.
 
 - **`MechanismError: El modelo no está suficientemente apoyado para un análisis estático…`**
   Los apoyos no impiden que el modelo se mueva como sólido rígido, así que el problema estático no tiene solución única. Solidum lo detecta **antes de resolver** y dice exactamente qué movimiento queda libre, por ejemplo *"traslación en la dirección x"* o *"giro alrededor del eje z que pasa por (0, 0.5)"*. Añadir apoyos (o restricciones lineales) que impidan esos movimientos. Ojo con los rodillos alineados: impedir solo `uy` a lo largo de una recta vertical deja libre el giro alrededor de cualquier punto de esa recta. En un modelo térmico estacionario, el mensaje equivalente es que el campo `T` no tiene ningún valor prescrito. En análisis modal o dinámico un modelo libre sí es válido y no se comprueba.

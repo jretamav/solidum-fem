@@ -26,7 +26,7 @@ import numpy as np
 
 from solidum.core.node import Node
 from solidum.core.material import linear_tangent
-from solidum.elements._line import LineElementMixin, hermite_functions
+from solidum.elements._line import LineElementMixin, hermite_functions, segment_length
 from solidum.logging import get_logger
 from solidum.results import ElementForces
 from solidum.core.errors import InvalidParameterError
@@ -64,7 +64,7 @@ def build_geometry_2d(nodes: List[Node]):
     coords1 = nodes[0].coordinates
     coords2 = nodes[1].coordinates
     dx, dy = coords2[0] - coords1[0], coords2[1] - coords1[1]
-    L0 = math.sqrt(dx**2 + dy**2)
+    L0 = segment_length(dx, dy, power=3)
     if L0 == 0.0:
         raise InvalidParameterError("la longitud del elemento no puede ser cero.")
     c = dx / L0

@@ -251,20 +251,24 @@ class GmshParser:
         """Elemento de una celda con la receta ``spec``; los errores del dato
         (receta, celda, constructor) llevan la marca de entrada."""
         from solidum.core.element import TOTAL_LAGRANGIAN
-        from solidum.utils.yaml_parser import (
-            _constructor_kwargs, missing_total_lagrangian, total_lagrangian_variant)
+        from solidum.core.parameters import accepted_arguments
+        from solidum.utils.yaml_parser import recipe_element
+        if spec.get('unresolved'):
+            # Una referencia implícita que no existe, sólo si la receta se usa
+            # (ADR 0049, paso 3b).
+            raise InvalidParameterError(spec['unresolved'])
         if spec.get('kinematics') == TOTAL_LAGRANGIAN:
             # La celda por omisión, a su variante de Lagrangiano total (ADR
             # 0046 punto 1; la explícita ya viene traducida y sin variante ya
-            # es error en la receta, spec Quad4TL Q14).
-            variant = total_lagrangian_variant(name)
-            if variant is None:
-                raise InvalidParameterError(missing_total_lagrangian(
-                    name, mesh_level=group_name not in group_specs))
-            name = variant
+            # es error en la receta, spec Quad4TL Q14), con la regla única de
+            # la receta (revisión del diff del paso 3b, I7).
+            name, _, problem = recipe_element(name, TOTAL_LAGRANGIAN,
+                                              mesh_level=group_name not in group_specs)
+            if problem:
+                raise InvalidParameterError(problem)
         cls = ElementRegistry.get(name)
         nodes = self._ordered_nodes(cls, name, cell_type, ref_cell, ref_coords, connectivity)
-        accepted, var_kw = _constructor_kwargs(cls)
+        accepted, var_kw = accepted_arguments(cls)
         kwargs = dict(spec.get('kwargs', {}))
         kwargs.update({k: v for k, v in spec.get('optional', {}).items()
                        if v is not None and (var_kw or k in accepted)})

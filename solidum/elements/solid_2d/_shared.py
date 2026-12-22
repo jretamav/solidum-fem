@@ -104,8 +104,10 @@ def _grad2d_core(dN_dxi, coords, dN_dx):
         J11 += dN_dxi[1, i] * coords[i, 1]
     detJ = J00 * J11 - J01 * J10
     scale = math.sqrt(J00 * J00 + J01 * J01) * math.sqrt(J10 * J10 + J11 * J11)
-    if detJ <= JACOBIAN_RTOL * scale:
-        return min(detJ, 0.0)
+    # ``not … >``: un det J no finito (geometría no finita) es también
+    # degenerado, como en la cinemática TL (ADR 0049, paso 3b).
+    if not detJ > JACOBIAN_RTOL * scale:
+        return detJ if detJ <= 0.0 else 0.0
     i00 = J11 / detJ
     i01 = -J01 / detJ
     i10 = -J10 / detJ

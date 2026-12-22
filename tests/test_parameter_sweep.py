@@ -136,7 +136,7 @@ def test_todo_marcador_esta_en_un_constructor_envuelto():
     sueltos = []
     for nombre, f in candidatas:
         try:
-            marcados = [e.name for e in parameter_plan(f).entries if e.spec and e.spec.domains]
+            marcados = [e.name for e in parameter_plan(f, bound=False).entries if e.spec and e.spec.domains]
         except (TypeError, ValueError):   # firma no inspeccionable (p. ej. de C)
             continue
         if marcados and f not in envueltos:

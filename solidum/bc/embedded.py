@@ -37,7 +37,7 @@ from solidum.bc.bond_interface import INTEGRATIONS, BondSlipInterface, Interface
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.material import Material
-from solidum.core.parameters import Positive, float_array, validated_init
+from solidum.core.parameters import Positive, float_array, unknown_parameters, validated_init
 from solidum.mesh.point_location import PointLocator, is_locatable, shape_values
 from solidum.registry import (
     ConstraintRegistry,
@@ -57,6 +57,11 @@ _MIN_PIECE = 1.0e-9
 # Avance, relativo al anfitrión más pequeño, con que se entra en el anfitrión
 # siguiente al salir de uno.
 _PROBE = 1.0e-6
+# Iteraciones máximas de la bisección del corte con el borde de un
+# anfitrión. Lo que asegura el fin es que el punto medio deje de estar entre
+# los extremos (números contiguos); este tope sólo se alcanza con una barra
+# unas 1e72 veces más larga que el menor anfitrión.
+_MAX_BISECTIONS = 200
 
 
 @validated_init
@@ -202,7 +207,7 @@ class EmbeddedReinforcement:
                 "'points' debe ser una lista de al menos dos "
                 f"puntos de 2 o 3 coordenadas; se recibió la forma {pts.shape}."
             )
-        if np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) == 0.0):
+        if np.any(np.all(np.diff(pts, axis=0) == 0.0, axis=1)):
             raise InvalidParameterError("'points' tiene puntos consecutivos repetidos.")
         self.points = pts
         self.ndim = pts.shape[1]
@@ -242,23 +247,24 @@ class EmbeddedReinforcement:
                   integration: nodal # o gauss
         """
         data = dict(data)
-        allowed = {"points", "area", "material", "element", "hosts", "subdivisions",
-                   "element_kwargs", "bond"}
-        unknown = sorted(set(data) - allowed)
+        allowed = ("points", "area", "material", "element", "hosts", "subdivisions",
+                   "element_kwargs", "bond")
+        unknown = unknown_parameters(data, allowed)
         if unknown:
-            raise InvalidParameterError(
-                f"parámetros no aceptados {unknown}. "
-                f"Admitidos: {sorted(allowed)}.")
+            raise InvalidParameterError.from_problems([f"{p}." for p in unknown])
         for key in ("points", "area", "material"):
             if key not in data:
                 raise InvalidParameterError(f"falta '{key}'.")
         data["material"] = resolve(MaterialRegistry, data["material"], "material")
         if "bond" in data:
-            bond = dict(data["bond"] or {})
-            unknown = sorted(set(bond) - {"law", "diameter", "perimeter", "integration"})
+            if not isinstance(data["bond"], dict):
+                raise InvalidParameterError(
+                    f"bond debe ser un mapa {{law, diameter[, perimeter, integration]}} (se "
+                    f"recibió {data['bond']!r}).")
+            bond = dict(data["bond"])
+            unknown = unknown_parameters(bond, ("law", "diameter", "perimeter", "integration"))
             if unknown:
-                raise InvalidParameterError(f"bond con parámetros no aceptados "
-                                 f"{unknown}.")
+                raise InvalidParameterError.from_problems([f"bond: {p}." for p in unknown])
             for key in ("law", "diameter"):
                 if key not in bond:
                     raise InvalidParameterError(f"bond sin '{key}'.")
@@ -276,13 +282,29 @@ class EmbeddedReinforcement:
 
         Un dato que no encaja con el dominio (un punto fuera de los
         anfitriones, un elemento de la barra que no se puede construir) lanza
-        ``InvalidParameterError``. **No es atómico**: los nodos de la barra se
-        crean antes que sus elementos, así que tras un error el dominio queda a
-        medio modificar y no debe reutilizarse (el lector del YAML lo
-        descarta)."""
+        ``InvalidParameterError``, con ``EmbeddedReinforcement`` delante
+        (como los errores de su constructor). **No es atómico**: los nodos de
+        la barra se crean antes que sus elementos, así que tras un error el
+        dominio queda a medio modificar y no debe reutilizarse (el lector del
+        YAML lo descarta)."""
+        try:
+            return self._apply(domain)
+        except InvalidParameterError as error:
+            error.locate(type(self).__name__, self)
+            raise
+
+    def _apply(self, domain) -> EmbeddedBar:
         hosts = self._host_elements(domain)
         locator = PointLocator(hosts, self.ndim)
         h_min = float(locator.sizes.min())
+        # Los vértices de la polilínea, dentro de los anfitriones antes de
+        # recorrerla: un punto lejano (o enorme) no se recorre (ADR 0049,
+        # paso 3b: cuelgues del refuerzo).
+        for x in self.points:
+            if locator.locate(x) is None:
+                raise InvalidParameterError(
+                    f"el punto {_point_text(x, 12)} de la barra no está dentro de "
+                    f"ningún elemento anfitrión.")
         positions = self._bar_positions(locator, h_min)
 
         located = []
@@ -290,7 +312,7 @@ class EmbeddedReinforcement:
             hit = locator.locate(x)
             if hit is None:
                 raise InvalidParameterError(
-                    f"EmbeddedReinforcement: el punto {np.round(x, 12).tolist()} de la "
+                    f"el punto {_point_text(x, 12)} de la "
                     f"barra no está dentro de ningún elemento anfitrión.")
             located.append(hit)
 
@@ -308,7 +330,7 @@ class EmbeddedReinforcement:
                 hit = locator.locate(x)
                 if hit is None:
                     raise InvalidParameterError(
-                        f"EmbeddedReinforcement: el punto medio {np.round(x, 12).tolist()} "
+                        f"el punto medio {_point_text(x, 12)} "
                         f"de un tramo no está dentro de ningún anfitrión.")
                 mid_hits.append(hit)
             hits = [None] * len(ordered)
@@ -333,12 +355,11 @@ class EmbeddedReinforcement:
             except ModelInputError as error:
                 # La receta es la misma en todos los tramos: el primero que
                 # falla detiene la barra (ADR 0049, punto 3).
-                raise stopped_building(error, len(starts) - done, len(starts),
-                                       where="EmbeddedReinforcement") from error
+                raise stopped_building(error, len(starts) - done, len(starts)) from error
             missing = set(dofs) - set(el.DOF_NAMES)
             if missing or len(el.nodes) != n_el_nodes:
                 raise InvalidParameterError(
-                    f"EmbeddedReinforcement: {self.element} no es un elemento 1D de "
+                    f"{self.element} no es un elemento 1D de "
                     f"{n_el_nodes} nodos con traslaciones {list(dofs)}.")
             domain.add_element(el)
             element_ids.append(el.id)
@@ -358,15 +379,22 @@ class EmbeddedReinforcement:
             xis.append(xi)
         interface_ids = []
         if self.bond is not None:
-            for eid in element_ids:
+            for done, eid in enumerate(element_ids):
                 bar_el = domain.elements[eid]
                 X = np.array([np.asarray(n.coordinates[:self.ndim], float)
                               for n in bar_el.nodes[:2]])
                 hit = locator.locate(0.5 * (X[0] + X[1]))
                 host = locator.elements[hit[0]]
-                iface = BondSlipInterface(next_element, bar_el, host, self.bond.law,
-                                          self.bond.diameter, self.bond.perimeter,
-                                          self.bond.integration)
+                try:
+                    iface = BondSlipInterface(next_element, bar_el, host, self.bond.law,
+                                              self.bond.diameter, self.bond.perimeter,
+                                              self.bond.integration)
+                except ModelInputError as error:
+                    # La receta de la adherencia es la misma en todos los
+                    # tramos: el primero que falla la detiene (revisión del
+                    # diff del paso 3a del ADR 0049, H12).
+                    raise stopped_building(error, len(element_ids) - done,
+                                           len(element_ids)) from error
                 domain.add_element(iface)
                 interface_ids.append(iface.id)
                 next_element += 1
@@ -381,16 +409,16 @@ class EmbeddedReinforcement:
             hosts = [e for e in domain.elements.values() if is_locatable(e, self.ndim)]
             if not hosts:
                 raise InvalidParameterError(
-                    f"EmbeddedReinforcement: el dominio no tiene elementos de sólido "
+                    f"el dominio no tiene elementos de sólido "
                     f"{self.ndim}D donde embeber la barra.")
             return hosts
         missing = [h for h in self.hosts if h not in domain.elements]
         if missing:
-            raise InvalidParameterError(f"EmbeddedReinforcement: anfitriones inexistentes {missing}.")
+            raise InvalidParameterError(f"anfitriones inexistentes {missing}.")
         wrong = [h for h in self.hosts if not is_locatable(domain.elements[h], self.ndim)]
         if wrong:
             raise InvalidParameterError(
-                f"EmbeddedReinforcement: los elementos {wrong} no son sólidos "
+                f"los elementos {wrong} no son sólidos "
                 f"isoparamétricos {self.ndim}D con funciones de forma.")
         return [domain.elements[h] for h in self.hosts]
 
@@ -420,15 +448,20 @@ class EmbeddedReinforcement:
             if hit is None:
                 x = p + min(t + probe, 1.0) * d
                 raise InvalidParameterError(
-                    f"EmbeddedReinforcement: la barra sale de los anfitriones cerca de "
-                    f"{np.round(x, 9).tolist()}.")
+                    f"la barra sale de los anfitriones cerca de "
+                    f"{_point_text(x, 9)}.")
             index = hit[0]
             if locator.natural_coordinates(index, q) is not None:
                 t_exit = 1.0
             else:
                 lo, hi = min(t + probe, 1.0), 1.0
-                while (hi - lo) * L > 1.0e-12 * h_min:
+                # Termina cuando lo y hi son números contiguos (el punto medio
+                # ya no está entre ellos) o tras _MAX_BISECTIONS (ADR 0049,
+                # paso 3b: cuelgues del refuerzo).
+                for _ in range(_MAX_BISECTIONS):
                     mid = 0.5 * (lo + hi)
+                    if (hi - lo) * L <= 1.0e-12 * h_min or not lo < mid < hi:
+                        break
                     if locator.natural_coordinates(index, p + mid * d) is not None:
                         lo = mid
                     else:
@@ -441,14 +474,19 @@ class EmbeddedReinforcement:
         return params
 
 
+def _point_text(x, digits: int) -> list:
+    """Un punto para un mensaje, redondeado sin desbordar (``np.round`` de
+    un número enorme da ``inf``)."""
+    return [round(float(c), digits) for c in x]
+
+
 def _line_node_count(element_cls) -> int:
-    """Nodos de un elemento de línea: los de su ``REFERENCE_NODES`` (2 ó 3);
-    2 si no lo declara (cables)."""
-    ref = getattr(element_cls, "REFERENCE_NODES", None)
-    n = 2 if ref is None else len(ref)
+    """Nodos de un elemento de línea: su ``N_NODES`` (2 ó 3; ADR 0049, paso
+    3b)."""
+    n = element_cls.N_NODES
     if n not in (2, 3):
         raise InvalidParameterError(
-            f"EmbeddedReinforcement: {element_cls.__name__} tiene {n} nodos; la barra "
+            f"{element_cls.__name__} tiene {n} nodos; la barra "
             f"admite elementos de línea de dos o tres nodos.")
     return n
 

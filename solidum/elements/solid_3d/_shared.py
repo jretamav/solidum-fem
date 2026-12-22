@@ -142,8 +142,10 @@ def _grad3d_core(dN_dxi, coords, dN_dx):
     scale = (math.sqrt(J00 * J00 + J01 * J01 + J02 * J02)
              * math.sqrt(J10 * J10 + J11 * J11 + J12 * J12)
              * math.sqrt(J20 * J20 + J21 * J21 + J22 * J22))
-    if detJ <= JACOBIAN_RTOL * scale:
-        return min(detJ, 0.0)
+    # ``not … >``: un det J no finito (geometría no finita) es también
+    # degenerado, como en la cinemática TL (ADR 0049, paso 3b).
+    if not detJ > JACOBIAN_RTOL * scale:
+        return detJ if detJ <= 0.0 else 0.0
 
     # Inversa 3×3 por cofactores.
     i00 = (J11 * J22 - J12 * J21) / detJ

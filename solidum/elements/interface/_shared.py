@@ -344,6 +344,11 @@ class InterfaceElement(LocalJumpElement):
         if n != face.n_nodes:
             raise TypeError(f"{name}: N_FACE_NODES={n!r}, pero una cara {cell!r} tiene "
                             f"{face.n_nodes} nodos.")
+        declared = cls.__dict__.get("N_NODES")
+        if declared is not None and declared != 2 * n:
+            raise TypeError(f"{name}: N_NODES={declared!r}, pero dos caras {cell!r} tienen "
+                            f"{2 * n} nodos.")
+        cls.N_NODES = 2 * n
         a, b = tuple(getattr(cls, "A_NODES", ())), tuple(getattr(cls, "B_NODES", ()))
         if len(a) != n or len(b) != n or sorted(a + b) != list(range(2 * n)):
             raise TypeError(f"{name}: A_NODES={a} y B_NODES={b} deben repartir las "
@@ -357,9 +362,6 @@ class InterfaceElement(LocalJumpElement):
                  integration: str = "nodal",
                  thickness: Annotated[float, Positive] = 1.0):
         dim = self.JUMP_DIM
-        if len(nodes) != 2 * self.N_FACE_NODES:
-            raise InvalidParameterError(f"necesita {2 * self.N_FACE_NODES} "
-                             f"nodos (cara A y cara B); tiene {len(nodes)}.")
         if not isinstance(material, InterfaceMaterial) or not material.accepts("surface", dim):
             raise InvalidParameterError(
                 f"la ley {type(material).__name__} no es un "

@@ -86,8 +86,6 @@ class _QuadraticTruss(LineElementMixin, Element):
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive]):
-        if len(nodes) != 3:
-            raise InvalidParameterError("requiere exactamente 3 nodos [i, j, m].")
         self.A = A
         super().__init__(element_id, nodes, material)
 

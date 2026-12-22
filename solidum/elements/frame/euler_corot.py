@@ -6,6 +6,7 @@ from typing import Annotated, List
 
 import numpy as np
 
+from solidum.elements._line import segment_length
 from solidum.core.element import Element
 from solidum.core.material import Material
 from solidum.core.node import Node
@@ -86,9 +87,6 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
                  A: Annotated[float, Positive] | None = None,
                  I: Annotated[float, Positive] | None = None, *,
                  section: Section | None = None, n_ip: int = DEFAULT_N_IP):
-        if len(nodes) != 2:
-            raise InvalidParameterError("requiere exactamente 2 nodos.")
-
         self._setup_constitution(material, section, n_ip,
                                  geometry={"A": A, "I": I})
         self.A = A
@@ -99,7 +97,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
         c2 = self.nodes[1].coordinates
         dx0, dy0 = c2[0] - c1[0], c2[1] - c1[1]
         self._dX = (dx0, dy0)
-        self.L0 = math.sqrt(dx0**2 + dy0**2)
+        self.L0 = segment_length(dx0, dy0, power=3)
         if self.L0 == 0.0:
             raise InvalidParameterError("la longitud del elemento no puede ser cero.")
         self.alpha0 = math.atan2(dy0, dx0)

@@ -1,5 +1,5 @@
 # solidum_fem/solidum/utils/yaml_parser.py
-import inspect
+import math
 import re
 import yaml
 import os
@@ -8,11 +8,14 @@ from typing import NamedTuple
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from collections.abc import Hashable
-from solidum.core.domain import Domain
+from solidum.core.domain import Domain, coordinates_problem
 from solidum.core.errors import (FailedReference, InvalidParameterError, ModelInputError,
                                  try_build)
 from solidum.core.element import Element
 from solidum.core.load_vector import has_load
+from solidum.core.parameters import (Positive, ScalarSpec, accepted_arguments,
+                                     check_arguments, check_value, integer_id,
+                                     required_argument)
 from solidum.autodiscover import initialize as _ensure_registries_initialized
 from solidum.logging import get_logger
 from solidum.math.assembly import _constraint_cycles
@@ -137,41 +140,102 @@ def missing_total_lagrangian(name: str, *, mesh_level: bool) -> str:
             f"{kinematics_key}: small_strain{where}.")
 
 
-def _constructor_kwargs(cls) -> tuple[set, bool]:
-    """``(nombres aceptados, acepta **kwargs)`` del constructor de ``cls``."""
-    sig = inspect.signature(cls.__init__)
-    accepted = {
-        name for name, p in sig.parameters.items()
-        if name != 'self' and p.kind in (
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-        )
-    }
-    has_var_keyword = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
-    return accepted, has_var_keyword
+#: Lo que el lector pone en la llamada al constructor de un elemento: no
+#: falta ni se comprueba al leer (ADR 0049, paso 3b).
+_ELEMENT_SUPPLIED = frozenset({'element_id', 'nodes'})
+#: Claves de un bloque de solver que el lector trata aparte (``convergence``
+#: se materializa; las otras las pone él).
+_SOLVER_SUPPLIED = frozenset({'convergence', 'assembler', 'F_amplitude', 'F_func'})
+#: Claves de un nodo del bloque ``nodes``.
+_NODE_KEYS = ('id', 'coords')
+#: Un número positivo y finito (``mesh_thickness``, ``thickness`` de una receta).
+_POSITIVE_NUMBER = ScalarSpec(frozenset({float}), False, (Positive,))
 
 
-def _required_kwarg(cls, name: str) -> bool:
-    """``True`` si el constructor de ``cls`` exige ``name`` (sin valor por defecto)."""
-    param = inspect.signature(cls.__init__).parameters.get(name)
-    return param is not None and param.default is inspect.Parameter.empty
+def recipe_element(element, kinematics, *, mesh_level: bool) -> tuple:
+    """``(elemento que se construye, clave del problema, texto)`` de una receta
+    de malla con ``element`` y ``kinematics`` (las declaradas o las de la
+    malla): la regla única del lector al leer y al mallar (revisión del diff
+    del paso 3b, I7). Comprueba la cinemática, que el elemento esté
+    registrado y no sea de interfaz, y traduce a la variante de Lagrangiano
+    total (``Quad4`` → ``Quad4TL``; ADR 0046 punto 1). Sin problema, la
+    clave y el texto son ``None``; sin elemento (el de cada celda de Gmsh), el
+    nombre es ``None``. ``mesh_level``: la receta es la de toda la malla (el
+    texto nombra ``mesh_element``/``mesh_kinematics``)."""
+    if kinematics is not None and (not isinstance(kinematics, str)
+                                   or kinematics not in MESH_KINEMATICS):
+        return None, 'kinematics', (f"kinematics={kinematics!r}; se admite "
+                                    f"{' o '.join(repr(k) for k in MESH_KINEMATICS)}.")
+    if element is None:
+        return None, None, None
+    if not isinstance(element, str) or element not in ElementRegistry.names():
+        return None, 'element', (f"tipo de elemento desconocido {element!r}. Disponibles: "
+                                 f"{ElementRegistry.names()}.")
+    from solidum.core.point_quantity import JUMP, point_quantity
+    if point_quantity(ElementRegistry.get(element)).kind == JUMP:
+        return None, 'element', (f"'{element}' es un elemento de interfaz: lo crea el bloque "
+                                 f"'interfaces' (pair o split) entre lados de los sólidos, no un "
+                                 f"grupo de la malla.")
+    if kinematics == TOTAL_LAGRANGIAN:
+        variant = total_lagrangian_variant(element)
+        if variant is None:
+            return None, 'element', missing_total_lagrangian(element, mesh_level=mesh_level)
+        element = variant
+    return element, None, None
 
 
-def _unknown_kwargs(cls, given: set, reserved: set) -> tuple[list, list]:
-    """Claves de ``given`` que el constructor de ``cls`` no acepta, y la lista
-    de admitidas para el mensaje. Vacío si el constructor toma ``**kwargs``.
+def _normalize_id(container, key, label: str) -> str | None:
+    """Comprueba ``container[key]`` con la regla única del id
+    (:func:`~solidum.core.parameters.integer_id`) y, si vale, lo deja
+    normalizado **en el sitio** (``1.0`` → ``1``, decisión del usuario H12).
+    Devuelve el texto del problema, con ``label`` delante (``nodes[0]: 'id'``),
+    o ``None``."""
+    value, problem = integer_id(container[key])
+    if problem:
+        return f"{label} {problem}."
+    container[key] = value
+    return None
 
-    Una clase que se construye desde el YAML con ``from_yaml`` puede aceptar
-    claves que su constructor no tiene (un bloque que traduce a parámetros):
-    las declara en ``YAML_KEYS``."""
-    accepted, var_kw = _constructor_kwargs(cls)
-    accepted = accepted | set(getattr(cls, "YAML_KEYS", ()))
-    if var_kw:
-        return [], sorted(accepted - reserved)
-    unknown = sorted((given - reserved) - accepted)
-    return unknown, sorted(accepted - reserved)
+
+def _scalar_problem(value, spec: ScalarSpec) -> str | None:
+    """Texto de :func:`~solidum.core.parameters.check_value` (sin el
+    nombre), o ``None`` si el valor vale."""
+    verdict = check_value(spec, value, False)
+    return verdict + "." if isinstance(verdict, str) else None
+
+
+def _yaml_number(value: float) -> str:
+    """Un número no finito como se escribe en YAML."""
+    if value != value:
+        return ".nan"
+    return ".inf" if value > 0 else "-.inf"
+
+
+def _non_finite_numbers(obj, path: str, out: list, seen: set | None = None) -> None:
+    """Todo número no finito del árbol ``obj``, con su ruta
+    (``nodes[0].coords[1]: .nan no es un número finito.``; ADR 0049, paso
+    3b). Es la primera comprobación de la lectura: con un número no finito
+    en el archivo, sólo se informan éstos (una regla, un texto, sin repetir
+    el aviso de cada comprobación de tipo). Las expresiones son textos
+    (paso 5). Un contenedor compartido por alias de YAML (``&a`` / ``*a``)
+    se recorre una sola vez, también si se contiene a sí mismo (revisión del
+    diff del paso 3b, I3)."""
+    seen = set() if seen is None else seen
+    if id(obj) in seen:
+        return
+    if isinstance(obj, (dict, list)):
+        seen.add(id(obj))
+    if isinstance(obj, dict):
+        items = ((f"{path}.{k}" if path else str(k), v) for k, v in obj.items())
+    elif isinstance(obj, list):
+        items = ((f"{path}[{i}]", v) for i, v in enumerate(obj))
+    else:
+        return
+    for where, value in items:
+        if isinstance(value, (dict, list)):
+            _non_finite_numbers(value, where, out, seen)
+        elif isinstance(value, float) and not math.isfinite(value):
+            out.append(f"{where}: {_yaml_number(value)} no es un número finito.")
 
 
 class StagePlan(NamedTuple):
@@ -365,7 +429,7 @@ class YamlParser:
     READ_PHASES = (
         ("forma y datos", ("_read_form",)),
         ("familias", ("_parse_families",)),
-        ("malla", ("_parse_nodes", "_parse_mesh_or_elements")),
+        ("malla", ("_parse_nodes", "_parse_mesh_or_elements", "_check_reference_geometry")),
         ("interfaces y restricciones", ("_parse_interfaces", "_parse_constraints")),
         ("selectores, cargas, etapas y salida", (
             "_parse_boundary_conditions", "_parse_linear_constraints", "_parse_nodal_masses",
@@ -378,6 +442,11 @@ class YamlParser:
         # Los módulos de usuario se cargan antes de validar: aportan tipos de
         # elemento, materiales y secciones que la validación debe conocer.
         errors = self._load_user_modules(data)
+        if errors:
+            raise YamlValidationError(errors)
+        # Números no finitos en todo el árbol, con su ruta (ADR 0049, paso 3b).
+        errors = []
+        _non_finite_numbers(data, "", errors)
         if errors:
             raise YamlValidationError(errors)
         errors = self._validate(data)
@@ -681,8 +750,14 @@ class YamlParser:
                 if not isinstance(node, dict):
                     errors.append(f"{ctx}: cada nodo debe ser un diccionario, se encontró {type(node).__name__}.")
                     continue
+                unknown = sorted(str(k) for k in node if k not in _NODE_KEYS)
+                if unknown:
+                    errors.append(f"{ctx}: claves desconocidas {unknown}; se admiten "
+                                  f"{list(_NODE_KEYS)}.")
                 if 'id' not in node:
                     errors.append(f"{ctx}: falta el campo obligatorio 'id'.")
+                elif (problem := _normalize_id(node, 'id', f"{ctx}: 'id'")):
+                    errors.append(problem)
                 else:
                     nid = node['id']
                     if nid in known_node_ids:
@@ -692,25 +767,38 @@ class YamlParser:
                     errors.append(f"{ctx} (id={node.get('id', '?')}): falta el campo obligatorio 'coords'.")
                 else:
                     coords = node['coords']
-                    if not isinstance(coords, (list, tuple)) or len(coords) not in (2, 3):
-                        errors.append(f"{ctx} (id={node.get('id', '?')}): 'coords' debe ser una lista de 2 o 3 números, se encontró: {coords!r}.")
+                    wrong = coordinates_problem(coords)
+                    if wrong:
+                        errors.append(f"{ctx} (id={node.get('id', '?')}): las coordenadas {wrong}.")
         elif nodes_data:
             errors.append("El bloque 'nodes' debe ser una lista de diccionarios.")
 
         # --- Familias (ADR 0020, P2; secciones de marco, ADR 0021): una
-        # sección por registro, con su propio espacio de ids ---
+        # sección por registro, con su propio espacio de ids. Los
+        # parámetros de cada objeto se comprueban con el plan del gancho, sin
+        # construir (ADR 0049, paso 3b); los de una clase con ``from_yaml``,
+        # en su ``from_yaml`` ---
         known_ids = {}
         for fam in families:
             section, label = fam.YAML_SECTION, fam.YAML_LABEL
             ids = known_ids[section] = set()
             registered = set(fam.names())
-            for i, mat in enumerate(data.get(section, []) or []):
+            block = data.get(section)
+            if block is None:
+                continue
+            if not isinstance(block, list):
+                errors.append(f"'{section}' debe ser una lista de {label}s {{id, type, ...}}; "
+                              f"se recibió {block!r}.")
+                continue
+            for i, mat in enumerate(block):
                 ctx = f"{section}[{i}]"
                 if not isinstance(mat, dict):
                     errors.append(f"{ctx}: cada {label} debe ser un diccionario.")
                     continue
                 if 'id' not in mat:
                     errors.append(f"{ctx}: falta el campo obligatorio 'id'.")
+                elif (problem := _normalize_id(mat, 'id', f"{ctx}: 'id'")):
+                    errors.append(problem)
                 elif mat['id'] in ids:
                     # Un id repetido reemplazaría en silencio al objeto
                     # anterior, y los elementos (o las secciones) que lo
@@ -718,22 +806,24 @@ class YamlParser:
                     errors.append(f"{ctx}: id de {label} duplicado ({mat['id']}).")
                 else:
                     ids.add(mat['id'])
+                where = f"{ctx} (id={mat.get('id', '?')})"
+                kind = mat.get('type')
                 if 'type' not in mat:
-                    errors.append(f"{ctx} (id={mat.get('id', '?')}): falta el campo obligatorio 'type'.")
-                elif mat['type'] not in registered:
+                    errors.append(f"{where}: falta el campo obligatorio 'type'.")
+                elif not isinstance(kind, str):
+                    errors.append(f"{where}: 'type' debe ser el nombre de un tipo de {label} "
+                                  f"(se recibió {kind!r}).")
+                elif kind not in registered:
                     errors.append(
-                        f"{ctx} (id={mat.get('id', '?')}): tipo de {label} desconocido "
-                        f"'{mat['type']}'. Disponibles: {sorted(registered)}."
+                        f"{where}: tipo de {label} desconocido "
+                        f"'{kind}'. Disponibles: {sorted(registered)}."
                     )
                 else:
-                    unknown, advertised = _unknown_kwargs(
-                        fam.get(mat['type']), set(mat), {'id', 'type'},
-                    )
-                    for kw in unknown:
-                        errors.append(
-                            f"{ctx} (id={mat.get('id', '?')}): parámetro '{kw}' no aceptado "
-                            f"por '{mat['type']}'. Admitidos: {advertised}."
-                        )
+                    cls = fam.get(kind)
+                    if not callable(getattr(cls, 'from_yaml', None)):
+                        kwargs = {k: v for k, v in mat.items() if k not in ('id', 'type')}
+                        errors.extend(f"{where}: {cls.__name__}: {p}"
+                                      for p in check_arguments(cls, kwargs))
 
         # --- Elementos (bloque inline, no mesh) ---
         registered_elements = set(ElementRegistry.names())
@@ -745,34 +835,45 @@ class YamlParser:
                 if not isinstance(elem, dict):
                     errors.append(f"{ctx}: cada elemento debe ser un diccionario.")
                     continue
-                eid = elem.get('id')
-                if eid is None:
+                if 'id' not in elem:
                     errors.append(f"{ctx}: falta el campo obligatorio 'id'.")
-                elif eid in known_elem_ids:
-                    errors.append(f"{ctx}: id de elemento duplicado ({eid}).")
+                elif (problem := _normalize_id(elem, 'id', f"{ctx}: 'id'")):
+                    errors.append(problem)
+                elif elem['id'] in known_elem_ids:
+                    errors.append(f"{ctx}: id de elemento duplicado ({elem['id']}).")
                 else:
-                    known_elem_ids.add(eid)
+                    known_elem_ids.add(elem['id'])
+                eid = elem.get('id')
 
-                ctx = f"elements[{i}] (id={eid or '?'})"
+                ctx = f"elements[{i}] (id={eid if eid is not None else '?'})"
                 e_cls = None
+                kind = elem.get('type')
                 if 'type' not in elem:
                     errors.append(f"{ctx}: falta el campo obligatorio 'type'.")
-                elif elem['type'] not in registered_elements:
+                elif not isinstance(kind, str):
+                    errors.append(f"{ctx}: 'type' debe ser el nombre de un tipo de elemento "
+                                  f"(se recibió {kind!r}).")
+                elif kind not in registered_elements:
                     errors.append(
-                        f"{ctx}: tipo de elemento desconocido '{elem['type']}'. "
+                        f"{ctx}: tipo de elemento desconocido '{kind}'. "
                         f"Disponibles: {sorted(registered_elements)}."
                         + self._user_module_hint(data)
                     )
                 else:
-                    e_cls = ElementRegistry.get(elem['type'])
+                    e_cls = ElementRegistry.get(kind)
+                if 'element_id' in elem:
+                    errors.append(f"{ctx}: clave no admitida 'element_id': el id del elemento "
+                                  f"va en 'id'.")
                 # Referencias a familias de material que declara el elemento
                 # (ADR 0020, P3): el id debe existir en la sección de SU
                 # familia. Un elemento térmico que apunta a un material
                 # mecánico falla aquí, no al construirse.
                 for kw, fam in (e_cls.REFERENCE_KWARGS if e_cls else {}).items():
                     if kw not in elem:
-                        if _required_kwarg(e_cls, kw):
+                        if required_argument(e_cls, kw):
                             errors.append(f"{ctx}: falta el campo obligatorio '{kw}'.")
+                    elif (problem := _normalize_id(elem, kw, f"{ctx}: '{kw}'")):
+                        errors.append(problem)
                     elif elem[kw] not in known_ids.get(fam.YAML_SECTION, set()):
                         errors.append(
                             f"{ctx}: referencia a {fam.YAML_LABEL} inexistente "
@@ -780,29 +881,32 @@ class YamlParser:
                         )
                 if 'nodes' not in elem:
                     errors.append(f"{ctx}: falta el campo obligatorio 'nodes'.")
+                elif not isinstance(elem['nodes'], list):
+                    errors.append(f"{ctx}: 'nodes' debe ser una lista de ids de nodo "
+                                  f"(se recibió {elem['nodes']!r}).")
                 else:
                     node_refs = elem['nodes']
-                    if not isinstance(node_refs, list) or len(node_refs) < 2:
-                        errors.append(f"{ctx}: 'nodes' debe ser una lista con al menos 2 ids de nodo.")
-                    elif known_node_ids:
-                        for nref in node_refs:
-                            if nref not in known_node_ids:
-                                errors.append(f"{ctx}: referencia a nodo inexistente (id={nref}).")
+                    for j in range(len(node_refs)):
+                        if (problem := _normalize_id(node_refs, j, f"{ctx}: nodes[{j}]")):
+                            errors.append(problem)
+                        elif known_node_ids and node_refs[j] not in known_node_ids:
+                            errors.append(f"{ctx}: referencia a nodo inexistente (id={node_refs[j]}).")
 
-                # Validación de kwargs: los campos extra del YAML deben existir
-                # en la firma del constructor del elemento registrado.
+                # Parámetros del elemento con el plan del gancho, sin
+                # construir: el mismo texto que al construirlo.
                 if e_cls is not None:
-                    unknown, advertised = _unknown_kwargs(
-                        e_cls, set(elem),
-                        {'id', 'type', 'nodes', 'element_id'} | set(e_cls.REFERENCE_KWARGS),
-                    )
-                    for kw in unknown:
-                        errors.append(
-                            f"{ctx}: parámetro '{kw}' no aceptado por '{elem['type']}'. "
-                            f"Admitidos: {advertised}."
-                        )
+                    kwargs = {k: v for k, v in elem.items()
+                              if k not in ('id', 'type', 'element_id')
+                              and (k != 'nodes' or isinstance(v, list))}
+                    errors.extend(f"elements[{i}]: {e_cls.__name__}(id={eid}): {p}"
+                                  for p in check_arguments(e_cls, kwargs,
+                                                           supplied=_ELEMENT_SUPPLIED))
         elif elements_data:
             errors.append("El bloque 'elements' debe ser una lista de diccionarios.")
+
+        # --- Claves de la malla, declaradas aunque ningún grupo las use, y
+        # recetas de los grupos de Gmsh (ADR 0049, paso 3b) ---
+        errors.extend(self._mesh_keys_problems(data))
 
         # --- Malla desde la geometría (ADR 0035) o por bloques (ADR 0037) ---
         mesh_decl = data.get('mesh')
@@ -828,6 +932,9 @@ class YamlParser:
                 "'mesh' no puede combinarse con 'nodes'/'elements' inline: la malla "
                 "externa sustituye por completo a la geometría del archivo."
             )
+
+        # --- Archivo de malla inexistente ---
+        errors.extend(self._mesh_file_problems(data))
 
         # --- Boundary conditions (por nodo) ---
         errors.extend(self._validate_bc_node_refs(data, known_node_ids))
@@ -956,7 +1063,9 @@ class YamlParser:
         return errors
 
     def _validate_solver_cfg(self, solver_cfg, ctx: str, data: dict) -> list:
-        """Errores de un bloque de solver (el del nivel raíz o el de una etapa)."""
+        """Errores de un bloque de solver (el del nivel raíz o el de una etapa).
+        Sus parámetros se comprueban con el plan del gancho, sin construir
+        (ADR 0049, paso 3b)."""
         errors = []
         if solver_cfg and not isinstance(solver_cfg, dict):
             return [f"{ctx}: debe ser un diccionario con 'type'."]
@@ -964,6 +1073,9 @@ class YamlParser:
             s_type = solver_cfg.get('type')
             if not s_type:
                 errors.append(f"{ctx}: falta el campo 'type'.")
+            elif not isinstance(s_type, str):
+                errors.append(f"{ctx}: 'type' debe ser el nombre de un solver (se recibió "
+                              f"{s_type!r}).")
             else:
                 registered_solvers = set(SolverRegistry.names())
                 if registered_solvers and s_type not in registered_solvers:
@@ -975,15 +1087,10 @@ class YamlParser:
                 else:
                     # `convergence` se materializa aparte; `F_amplitude` y
                     # `F_func` los inyecta el parser cuando el solver los acepta.
-                    unknown, advertised = _unknown_kwargs(
-                        SolverRegistry.get(s_type), set(solver_cfg),
-                        {'type', 'convergence', 'assembler'},
-                    )
-                    for kw in unknown:
-                        errors.append(
-                            f"{ctx}: parámetro '{kw}' no aceptado por '{s_type}'. "
-                            f"Admitidos: {advertised}."
-                        )
+                    kwargs = {k: v for k, v in solver_cfg.items()
+                              if k not in ('type', 'convergence', 'assembler')}
+                    errors.extend(f"{ctx}: {s_type}: {p}" for p in check_arguments(
+                        SolverRegistry.get(s_type), kwargs, supplied=_SOLVER_SUPPLIED))
 
             # Override del backend algebraico (ADR 0003 §4) — diagnóstico, no
             # decisión de modelado. Validamos contra el registro del despachador.
@@ -1000,6 +1107,131 @@ class YamlParser:
 
         return errors
 
+    def _mesh_keys_problems(self, data: dict) -> list:
+        """Claves de la malla con su tipo, **declaradas aunque no se usen**
+        (``mesh_element``, ``mesh_material``, ``mesh_thickness``,
+        ``mesh_quadrature``, ``mesh_kinematics``), y las recetas de los grupos
+        de Gmsh y de los bloques de una malla estructurada, sin construir
+        (ADR 0049, paso 3b). Las referencias de
+        una receta a los objetos de las familias se resuelven al mallar."""
+        errors = []
+        for key, what in (('mesh_thickness', 'thickness'), ('mesh_quadrature', 'quadrature')):
+            if key in data:
+                errors.extend(self._recipe_value_problems(data, key, what, key))
+        if data.get('mesh_material') is not None:
+            problem = _normalize_id(data, 'mesh_material', "mesh_material")
+            if problem:
+                errors.append(problem)
+        if 'mesh_element' in data or 'mesh_kinematics' in data:
+            _, key, problem = recipe_element(data.get('mesh_element'), data.get('mesh_kinematics'),
+                                             mesh_level=True)
+            if problem:
+                errors.append(f"mesh_{key}: {problem}")
+        defaults = self._mesh_defaults(data)
+        groups = data.get('mesh_physical_groups')
+        if groups is not None:
+            if not isinstance(groups, dict):
+                errors.append(f"mesh_physical_groups: se esperaba {{grupo: receta}}; se recibió "
+                              f"{groups!r}.")
+            else:
+                for name, props in groups.items():
+                    ctx = f"mesh_physical_groups[{name!r}]"
+                    if props is None:
+                        continue
+                    if not isinstance(props, dict):
+                        errors.append(f"{ctx}: se esperaba la receta {{element, material, ...}}; "
+                                      f"se recibió {props!r}.")
+                        continue
+                    errors.extend(self._recipe_problems(props, defaults, ctx))
+        mesh_decl = data.get('mesh')
+        if isinstance(mesh_decl, dict) and isinstance(mesh_decl.get('structured'), dict):
+            from solidum.mesh.structured_blocks import BLOCK_KEYS, split_structured
+            structured = mesh_decl['structured']
+            blocks = split_structured(structured)[0]
+            many = 'blocks' in structured
+            for k, block in enumerate(blocks if isinstance(blocks, list) else []):
+                if isinstance(block, dict):
+                    ctx = f"mesh.structured.blocks[{k}]" if many else "mesh.structured"
+                    errors.extend(self._recipe_problems(block, defaults, ctx, ignore=BLOCK_KEYS))
+        return errors
+
+    @staticmethod
+    def _recipe_value_problems(props: dict, key: str, what: str, label: str) -> list:
+        """Problemas del espesor (``what='thickness'``) o de la cuadratura
+        (``'quadrature'``) ``props[key]`` de una receta de malla, con
+        ``label`` (la clave en el YAML) delante. ``null`` vale como no
+        declarada en la cuadratura; el espesor debe ser un número."""
+        value = props[key]
+        if what == 'thickness':
+            problem = _scalar_problem(value, _POSITIVE_NUMBER)
+            if problem:
+                return [f"{label} {problem}"]
+        elif value is not None and (not isinstance(value, str)
+                                    or value not in QuadratureRegistry.names()):
+            return [f"{label}: cuadratura desconocida {value!r}. Disponibles: "
+                    f"{QuadratureRegistry.names()}."]
+        return []
+
+    def _recipe_problems(self, recipe: dict, defaults: dict, ctx: str,
+                         ignore=()) -> list:
+        """Problemas de la receta ``recipe`` de un grupo de Gmsh o de un
+        bloque de la malla (sin sus claves ``ignore``, las geométricas del
+        bloque), sin construir: el espesor, la cuadratura, el elemento y la
+        cinemática (:func:`recipe_element`), los ids de las referencias
+        (normalizados en el sitio) y los parámetros del elemento con el plan
+        del gancho (el mismo texto que al construirlo). Un elemento o una
+        cinemática inválidos que hereda de la malla se informan una vez, en
+        ``mesh_element`` o ``mesh_kinematics``."""
+        errors = []
+        for key, what in (('thickness', 'thickness'), ('quadrature', 'quadrature')):
+            if key in recipe:
+                errors.extend(self._recipe_value_problems(recipe, key, what, f"{ctx}.{key}"))
+        name, key, problem = recipe_element(
+            recipe.get('element', defaults['element']),
+            recipe.get('kinematics', defaults['kinematics']),
+            mesh_level='element' not in recipe and 'kinematics' not in recipe)
+        if problem:
+            if 'element' in recipe or 'kinematics' in recipe:
+                errors.append(f"{ctx}: {problem}")
+            return errors
+        cls = ElementRegistry.get(name) if name else None
+        refs = cls.REFERENCE_KWARGS if cls is not None else Element.REFERENCE_KWARGS
+        for kw in refs:
+            if recipe.get(kw) is not None:
+                problem = _normalize_id(recipe, kw, f"{ctx}.{kw}")
+                if problem:
+                    errors.append(problem)
+        strict = {k: v for k, v in recipe.items()
+                  if k not in ignore and k != 'element' and k not in refs
+                  and k not in self._MESH_OPTIONAL and k not in self._MESH_RECIPE}
+        if cls is not None and strict:
+            supplied = _ELEMENT_SUPPLIED | set(self._MESH_OPTIONAL) | set(refs)
+            errors.extend(f"{ctx}: {cls.__name__}: {p}"
+                          for p in check_arguments(cls, strict, supplied=supplied))
+        return errors
+
+    def _mesh_file_problems(self, data: dict) -> list:
+        """Un archivo de malla (``mesh: placa.msh``) que no existe, al leer
+        (ADR 0049, paso 3b; adelantado del paso 5)."""
+        mesh_decl = data.get('mesh')
+        if not isinstance(mesh_decl, str) or not mesh_decl:
+            return []
+        path = self._mesh_path(mesh_decl)
+        if os.path.exists(path):
+            return []
+        return [f"mesh: no existe el archivo {mesh_decl!r} (se buscó en {path})."]
+
+    def _mesh_path(self, mesh_file: str) -> str:
+        """Ruta del archivo de malla ``mesh_file``, relativa a la carpeta del
+        YAML; sin la extensión ``.msh`` si sólo así existe."""
+        base_dir = os.path.dirname(self.filepath)
+        path = os.path.join(base_dir, mesh_file)
+        if not os.path.exists(path):
+            bare = os.path.join(base_dir, mesh_file.replace('.msh', ''))
+            if os.path.exists(bare):
+                path = bare
+        return path
+
     def _parse_nodes(self, data: dict):
         nodes_data = data.get('nodes', [])
         if not nodes_data:
@@ -1013,6 +1245,16 @@ class YamlParser:
             errors += problems
         if errors:
             raise YamlValidationError(errors)
+
+    def _check_reference_geometry(self, data: dict) -> None:
+        """Fase (iii): coordenadas finitas de todos los nodos y ``det J > 0``
+        en los puntos de integración de la configuración de referencia
+        (ADR 0049, paso 3b), antes de calcular. Con una malla (``mesh``) que
+        pasa la comprobación, su resumen de calidad en el registro."""
+        from solidum.mesh.quality import checked_reference_geometry
+        problems = checked_reference_geometry(self.domain, log_quality=bool(data.get('mesh')))
+        if problems:
+            raise YamlValidationError(problems)
 
     def _parse_families(self, data: dict):
         """Construye los objetos de cada familia a partir de su sección (ADR
@@ -1134,21 +1376,9 @@ class YamlParser:
                     raise YamlValidationError(problems)
                 mesh_path = str(made)
             else:
-                mesh_path = os.path.join(base_dir, mesh_file)
-                if not os.path.exists(mesh_path):
-                    mesh_path_sin_ext = os.path.join(base_dir, mesh_file.replace('.msh', ''))
-                    if os.path.exists(mesh_path_sin_ext):
-                        mesh_path = mesh_path_sin_ext
+                mesh_path = self._mesh_path(mesh_file)
 
-            defaults = {
-                'element': data.get('mesh_element'),
-                'material': data.get('mesh_material', 1),
-                'thickness': data.get('mesh_thickness', 1.0),
-                # Sin 'mesh_quadrature', cada elemento usa su regla por omisión
-                # (Quad4 2x2, Quad8/Quad9 3x3, Tri6 tri_3, sólidos 3D la suya).
-                'quadrature': data.get('mesh_quadrature'),
-                'kinematics': data.get('mesh_kinematics'),
-            }
+            defaults = self._mesh_defaults(data)
             errors = []
             default_spec = self._mesh_spec({}, defaults, 'mesh', errors)
             group_specs = {
@@ -1166,8 +1396,6 @@ class YamlParser:
             if domain is None:
                 raise YamlValidationError(problems)
             self.domain = domain
-            from solidum.mesh.quality import log_mesh_quality
-            log_mesh_quality(self.domain)
         else:
             elements_data = data.get('elements', [])
             if not isinstance(elements_data, list):
@@ -1200,11 +1428,16 @@ class YamlParser:
                 raise YamlValidationError(errors)
 
     def _mesh_defaults(self, data: dict) -> dict:
+        """Valores por omisión de las recetas de la malla. Sin
+        ``mesh_material``, el material es el id 1, pero sólo si una receta lo
+        usa (``material_declared``; ADR 0049, paso 3b)."""
         return {
             'element': data.get('mesh_element'),
             'material': data.get('mesh_material', 1),
+            'material_declared': 'mesh_material' in data,
             'thickness': data.get('mesh_thickness', 1.0),
-            # Sin 'mesh_quadrature', cada elemento usa su regla por omisión.
+            # Sin 'mesh_quadrature', cada elemento usa su regla por omisión
+            # (Quad4 2x2, Quad8/Quad9 3x3, Tri6 tri_3, sólidos 3D la suya).
             'quadrature': data.get('mesh_quadrature'),
             'kinematics': data.get('mesh_kinematics'),
         }
@@ -1222,7 +1455,10 @@ class YamlParser:
             if spec['element'] is None:
                 errors.append(f"{ctx}: falta 'element' (en el bloque o 'mesh_element').")
                 return None
-            accepted, var_kw = _constructor_kwargs(ElementRegistry.get(spec['element']))
+            if spec.get('unresolved'):
+                errors.append(f"{ctx}: {spec['unresolved']}")
+                return None
+            accepted, var_kw = accepted_arguments(ElementRegistry.get(spec['element']))
             kwargs = dict(spec['kwargs'])
             kwargs.update({k: v for k, v in spec['optional'].items()
                            if v is not None and (var_kw or k in accepted)})
@@ -1232,8 +1468,6 @@ class YamlParser:
         if errors:
             raise YamlValidationError(errors)
         self.domain = domain
-        from solidum.mesh.quality import log_mesh_quality
-        log_mesh_quality(self.domain)
 
     # Claves de un grupo físico que no son argumentos estrictos del elemento.
     _MESH_OPTIONAL = ('thickness', 'quadrature')
@@ -1257,49 +1491,36 @@ class YamlParser:
         su variante de Lagrangiano total (``Quad4`` → ``Quad4TL``; ADR 0046
         punto 1), también el elemento por omisión de cada celda gmsh."""
         kinematics = props.get('kinematics', defaults.get('kinematics'))
-        if kinematics not in (None, *MESH_KINEMATICS):
-            errors.append(f"{ctx}: kinematics={kinematics!r}; se admite "
-                          f"{' o '.join(repr(k) for k in MESH_KINEMATICS)}.")
+        element, _, problem = recipe_element(props.get('element', defaults['element']), kinematics,
+                                             mesh_level=not props)
+        if problem:
+            errors.append(f"{ctx}: {problem}")
             return {}
-        element = props.get('element', defaults['element'])
-        cls = None
-        if element is not None:
-            if element not in ElementRegistry.names():
-                errors.append(
-                    f"{ctx}: tipo de elemento desconocido '{element}'. "
-                    f"Disponibles: {ElementRegistry.names()}."
-                )
-                return {}
-            from solidum.core.point_quantity import JUMP, point_quantity
-            if point_quantity(ElementRegistry.get(element)).kind == JUMP:
-                errors.append(
-                    f"{ctx}: '{element}' es un elemento de interfaz: lo crea el bloque "
-                    f"'interfaces' (pair o split) entre lados de los sólidos, no un grupo de la "
-                    f"malla.")
-                return {}
-            if kinematics == TOTAL_LAGRANGIAN:
-                variant = total_lagrangian_variant(element)
-                if variant is None:
-                    errors.append(f"{ctx}: " + missing_total_lagrangian(
-                        element, mesh_level=not props))
-                    return {}
-                element = variant
-            cls = ElementRegistry.get(element)
+        cls = ElementRegistry.get(element) if element is not None else None
         refs = cls.REFERENCE_KWARGS if cls is not None else Element.REFERENCE_KWARGS
 
         kwargs = {}
+        unresolved = None
         for kw, fam in refs.items():
             ident = props.get(kw, defaults['material'] if kw == 'material' else None)
             if ident is None:
-                if cls is not None and _required_kwarg(cls, kw):
+                if cls is not None and required_argument(cls, kw):
                     errors.append(f"{ctx}: falta '{kw}' para el elemento '{element}'.")
                 continue
             objects = self.family_objects.get(fam.YAML_SECTION, {})
             if ident not in objects:
-                errors.append(
-                    f"{ctx}: {kw}={ident!r} no existe en '{fam.YAML_SECTION}' "
-                    f"(ids declarados: {sorted(objects)})."
-                )
+                text = (f"{ctx}: {kw}={ident!r} no existe en '{fam.YAML_SECTION}' "
+                        f"(ids declarados: {sorted(objects, key=str)}).")
+                if kw == 'material' and kw not in props and not defaults.get('material_declared'):
+                    # El material implícito (id 1) sólo es error si la receta
+                    # se usa: una malla de Gmsh cuyos grupos declaran cada uno
+                    # su material no lo necesita (ADR 0049, paso 3b).
+                    unresolved = (f"falta 'material' (en la receta o en "
+                                  f"'mesh_material'); el id 1 por omisión no existe en "
+                                  f"'{fam.YAML_SECTION}' (ids declarados: "
+                                  f"{sorted(objects, key=str)}).")
+                    continue
+                errors.append(text)
                 continue
             kwargs[kw] = objects[ident]
 
@@ -1311,13 +1532,6 @@ class YamlParser:
                 f"{ctx}: parámetros {sorted(strict)} sin 'element'. Sin él sólo se "
                 f"admiten {sorted(('element', *refs, *self._MESH_OPTIONAL, *self._MESH_RECIPE))}."
             )
-        elif strict:
-            unknown, advertised = _unknown_kwargs(cls, set(strict), set())
-            for kw in unknown:
-                errors.append(
-                    f"{ctx}: parámetro '{kw}' no aceptado por '{element}'. "
-                    f"Admitidos: {advertised}."
-                )
         kwargs.update(strict)
 
         quadrature = props.get('quadrature', defaults['quadrature'])
@@ -1331,7 +1545,7 @@ class YamlParser:
         # en los mensajes del lector de Gmsh.
         return {'element': element, 'kwargs': kwargs, 'optional': optional,
                 'explicit_element': 'element' in props, 'kinematics': kinematics,
-                'where': ctx}
+                'where': ctx, 'unresolved': unresolved}
 
     def _parse_boundary_conditions(self, data: dict):
         for node, dof, value in self._boundary_condition_targets(data):
@@ -1537,19 +1751,20 @@ class YamlParser:
                                   f"nombres; se encontró {split!r}.")
             if 'material' not in entry:
                 errors.append(f"{ctx}: falta 'material' (id de 'interface_materials').")
-            elif isinstance(entry['material'], bool) or entry['material'] not in material_ids:
+            elif (_normalize_id(entry, 'material', "material")
+                  or entry['material'] not in material_ids):
                 errors.append(f"{ctx}: material={entry['material']!r} no está declarado en "
                               f"'interface_materials' (ids: {sorted(material_ids, key=str)}).")
             integration = entry.get('integration', 'nodal')
-            if integration not in INTEGRATIONS:
+            if not isinstance(integration, str) or integration not in INTEGRATIONS:
                 errors.append(f"{ctx}: integration={integration!r}; se admite uno de "
                               f"{list(INTEGRATIONS)}.")
             if 'element' in entry:
                 from solidum.registry import ElementRegistry
                 from solidum.elements.interface import InterfaceElement
                 el = entry['element']
-                cls = ElementRegistry._items.get(el) if isinstance(el, str) else None
-                if not (isinstance(cls, type) and issubclass(cls, InterfaceElement)):
+                el_cls = ElementRegistry._items.get(el) if isinstance(el, str) else None
+                if not (isinstance(el_cls, type) and issubclass(el_cls, InterfaceElement)):
                     errors.append(f"{ctx}: element={el!r} no es un elemento de interfaz "
                                   f"registrado (opcional; por omisión, el de las caras).")
         return errors
@@ -2265,7 +2480,7 @@ class YamlParser:
         kwargs = {k: v for k, v in self.solver_config.items() if k != 'type'}
 
         solver_cls = SolverRegistry.get(s_type)
-        accepted, _var_kw = _constructor_kwargs(solver_cls)
+        accepted, _var_kw = accepted_arguments(solver_cls)
 
         # Bloque `convergence:` (ADR 0007). Se materializa como
         # ConvergenceCriterion si el constructor del solver lo acepta; si no

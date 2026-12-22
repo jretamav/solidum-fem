@@ -80,6 +80,19 @@ def test_elemento_invertido():
     assert any("invertido" in a and "7" in a for a in avisos)
 
 
+def test_cuarto_de_punto_no_es_invertido():
+    """Un Quad8 con los nodos intermedios de dos lados a ¼ de un vértice (el
+    elemento singular de la punta de una grieta): det J = 0 en ese vértice y
+    positivo en los puntos de integración. No es invertido (lo acepta el
+    lector) y el aviso lo dice (ADR 0049, paso 3b)."""
+    pts = [(0, 0), (4, 0), (4, 4), (0, 4), (1, 0), (4, 2), (2, 4), (0, 1)]
+    q = mesh_quality(_uno("Quad8", pts))
+    assert q.n_inverted == 0 and np.isinf(q.jacobian_ratio[0])
+    avisos = q.warnings()
+    assert not any("invertido" in a for a in avisos), avisos
+    assert any("cuarto de punto" in a and "7" in a for a in avisos), avisos
+
+
 def test_avisos_por_aspecto_y_angulo():
     largo = mesh_quality(_uno("Quad4", [(0, 0), (30, 0), (30, 1), (0, 1)]))
     assert largo.aspect_ratio[0] == pytest.approx(30.0)

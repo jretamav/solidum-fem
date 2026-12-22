@@ -1395,7 +1395,7 @@ def test_yaml_crack_trackers(tmp_path):
 
 @pytest.mark.parametrize("entrada,mensaje", [
     ("type: GlobalCrackTracking, max_cracks: 1", r"desconocido 'GlobalCrackTracking'.*CrackTracking"),
-    ("type: CrackTracking, epsilon: 1.0e-7", r"'epsilon' no aceptado"),
+    ("type: CrackTracking, epsilon: 1.0e-7", r"parámetro desconocido epsilon"),
 ])
 def test_yaml_nombres_retirados(tmp_path, entrada, mensaje):
     """acceptance.nombres_retirados: el seguimiento global y su parámetro

@@ -98,9 +98,11 @@ class ManderConcrete1D(Material):
                     f"confinamiento los calcula.")
             if not isinstance(confinement, dict):
                 raise InvalidParameterError("'confinement' debe ser un diccionario.")
+            from solidum.core.parameters import check_keywords
             from solidum.materials.concrete_confinement import mander_confined_concrete
             try:
-                core = mander_confined_concrete(**confinement)
+                core = mander_confined_concrete(
+                    **check_keywords(mander_confined_concrete, confinement))
             except InvalidParameterError as exc:
                 exc.locate("confinement", confinement)   # la clave del YAML
                 raise
