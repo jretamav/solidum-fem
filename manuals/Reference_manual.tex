@@ -18376,8 +18376,8 @@ parameters:
       desc: "Longitud de arco del primer paso en unidades de desplazamiento; sólo si se conoce la escala del problema. Excluyente con initial_dlambda" }
   - { name: max_steps,                type: int,   required: false, default: 100,
       desc: "Cota dura sobre el número de pasos. Agotarla no lanza excepción: deja termination = 'max_steps' y completed = False (ADR 0025)" }
-  - { name: dl_grow_factor,           type: float, required: false, default: 1.5 }
-  - { name: dl_max_factor,            type: float, required: false, default: 5.0,
+  - { name: dl_grow_factor,           type: float, domain: positive, required: false, default: 1.5 }
+  - { name: dl_max_factor,            type: float, domain: positive, required: false, default: 5.0,
       desc: "dl máximo = Δl₁ · dl_max_factor" }
   - { name: dl_shrink_factor,         type: float, required: false, default: 0.6 }
   - { name: dl_grow_iter_threshold,   type: int,   required: false, default: 4 }
@@ -18668,8 +18668,8 @@ parameters:
       desc: "Fracción de la carga de referencia del primer paso; Δl₁ = Δλ₁·cᵀK₀⁻¹F_ref. Excluyente con initial_dl" }
   - { name: initial_dl,               type: float, required: false, default: null,
       desc: "Incremento explícito de la magnitud controlada en el primer paso, en sus unidades. Excluyente con initial_dlambda" }
-  - { name: dl_grow_factor,           type: float, required: false, default: 1.5 }
-  - { name: dl_max_factor,            type: float, required: false, default: 1.0,
+  - { name: dl_grow_factor,           type: float, domain: positive, required: false, default: 1.5 }
+  - { name: dl_max_factor,            type: float, domain: positive, required: false, default: 1.0,
       desc: "Sin crecimiento por omisión (ver §5)" }
   - { name: dl_shrink_factor,         type: float, required: false, default: 0.6 }
   - { name: dl_grow_iter_threshold,   type: int,   required: false, default: 4 }
@@ -19201,7 +19201,7 @@ parameters:
       desc: "Política dual fuerza+desplazamiento (ADR 0007)" }
   - { name: max_iter,                    type: int,   required: false, default: 20,
       desc: "Iteraciones Newton máximas por paso antes de bisectar (keyword-only)" }
-  - { name: num_steps,                   type: int,   required: false, default: 10,
+  - { name: num_steps,                   type: int,   domain: positive, required: false, default: 10,
       desc: "Número base de incrementos para alcanzar λ=1 (keyword-only)" }
   - { name: adaptive,                    type: bool,  required: false, default: true,
       desc: "Habilita acelerado + bisección de Δλ (keyword-only)" }
@@ -20321,7 +20321,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "eigen"
 
 parameters:
-  - { name: n_modes,   type: int,   required: true,  desc: "Número de modos a calcular" }
+  - { name: n_modes,   type: int,   domain: positive, required: true,  desc: "Número de modos a calcular" }
   - { name: sigma,     type: float, required: false, default: 0.0,     desc: "Shift (rad²/s²) para shift-invert; 0 → frecuencias más bajas" }
   - { name: which,     type: str,   required: false, default: "LM",    desc: "Estrategia ARPACK: LM | SM | LA | SA | BE" }
   - { name: tolerance, type: float, required: false, default: 1.0e-9,  desc: "Tolerancia ARPACK sobre el residuo del autovalor" }
