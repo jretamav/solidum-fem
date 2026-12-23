@@ -261,9 +261,9 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
     combination : {"SRSS", "CQC"}, default "SRSS"
         Método de combinación modal.
     damping : float, default 0.05
-        Amortiguamiento modal ξ (mismo para todos los modos). Sólo
-        usado por CQC para los coeficientes de correlación; SRSS lo
-        ignora.
+        Amortiguamiento modal ξ (mismo para todos los modos), en [0, 1)
+        (decisión D9 del usuario, ADR 0049). Sólo usado por CQC para los
+        coeficientes de correlación; SRSS lo ignora.
     sigma : float, default 0.0
         Shift para shift-invert en el cálculo modal interno. Mismo
         contrato que :class:`ModalSolver`.
@@ -300,6 +300,13 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
                 f"combination='{combination}' "
                 f"no admitido. Valores: 'SRSS', 'CQC'."
             )
+        # ξ < 1 (decisión D9 del usuario, 2026-12-23): la correlación CQC
+        # supone modos que oscilan; un ξ de 1 o más es casi siempre un error
+        # de captura (5 por 0.05).
+        if not damping < 1.0:
+            raise InvalidParameterError(
+                f"damping = {damping:g} debe ser menor que 1 (amortiguamiento modal ξ: la "
+                f"combinación CQC supone modos que oscilan, ξ < 1).")
 
         self.assembler = assembler
         self.n_modes = int(n_modes)

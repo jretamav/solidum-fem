@@ -409,8 +409,10 @@ solver:
     periods: [0.1, 0.5, 1.0, 2.0, 5.0]
     values:  [10.0, 10.0, 5.0, 1.0, 0.25]
   combination: SRSS          # o "CQC" para modos cercanos
-  damping: 0.05              # ξ — sólo usado por CQC
+  damping: 0.05              # ξ en [0, 1) — sólo usado por CQC
 ```
+
+Un `damping` de 1 o más se rechaza al leer el archivo (la correlación CQC supone modos que oscilan; un valor así suele ser un error de captura, `5` por `0.05`).
 
 **Salida**: `ResponseSpectrumResult` con `u_combined` (envolvente, positiva), `u_per_mode` (contribución modal con signo), `participation_factors` ($\Gamma_n$), `effective_masses` ($\Gamma_n^2$), `frequencies_rad`, `combination`, `damping`, `direction`, `total_mass` (masa total del modelo en la dirección, apoyos incluidos) y `participating_mass` (la que puede participar). Método `.cumulative_effective_mass_ratio()` para verificar que la masa modal acumulada alcanza el objetivo normativo ($\geq 0.9$): se divide entre `participating_mass`, así que vale 1 con todos los modos (ADR 0009 §8).
 

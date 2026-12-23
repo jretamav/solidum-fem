@@ -106,6 +106,12 @@ solver: {type: ResponseSpectrumSolver, n_modes: 2, direction: {dof_name: uz},
          spectrum: {type: tabulated, kind: Sa, periods: [0.1, 1.0, 10.0],
                     values: [1.0, 1.0, 1.0]}}
 """, "solver: ResponseSpectrumSolver: direction: ningún nodo tiene el grado de libertad 'uz'"),
+    "ξ del espectral de 1 o más (D9)": (
+        _placa() + """solver: {type: ResponseSpectrumSolver, n_modes: 2, direction: {dof_name: uy},
+         combination: CQC, damping: 1.5,
+         spectrum: {type: tabulated, kind: Sa, periods: [0.1, 1.0, 10.0],
+                    values: [1.0, 1.0, 1.0]}}
+""", "solver: ResponseSpectrumSolver: damping = 1.5 debe ser menor que 1"),
     "etapa estática con un solver que no admite etapas": (
         "user_modules: [dissipation_control]\n" + _barra() + """\
 stages:
