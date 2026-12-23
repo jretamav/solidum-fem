@@ -19819,11 +19819,11 @@ parameters_extra_to_NewmarkSolver:
              α=-0.05 (default) es disipación ligera estándar; α=-1/3 disipación máxima." }
 
 parameters_overridden_with_autoderivation:
-  - { name: beta,   type: float, required: false, default: "(1-alpha)^2/4",
+  - { name: beta,   type: float, domain: nonnegative, required: false, default: "(1-alpha)^2/4",
       desc: "Auto-derivado del alpha si no se pasa; override explícito posible
              (no recomendado salvo experimentación)." }
   - { name: gamma,  type: float, required: false, default: "(1-2*alpha)/2",
-      desc: "Auto-derivado del alpha si no se pasa." }
+      desc: "Auto-derivado del alpha si no se pasa. Dado a mano, γ ≥ 1/2 (D6, ADR 0049)." }
 
 parameters_inherited:
   # Idénticos a NewmarkSolver: t_end, dt, rayleigh, u0, u0_dot, F_func,
@@ -20655,8 +20655,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
 parameters:
   - { name: t_end,     type: float, domain: positive, required: true,                desc: "Tiempo final del análisis (s)" }
   - { name: dt,        type: float, domain: positive, required: true,                desc: "Paso temporal constante (s)" }
-  - { name: beta,      type: float, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration)" }
-  - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark" }
+  - { name: beta,      type: float, domain: nonnegative, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration). β ≥ 0 (decisión D6 del usuario, ADR 0049): con β < 0 el límite de estabilidad queda por debajo del de la diferencia central" }
+  - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark. γ ≥ 1/2 (D6, ADR 0049; rango comprobado por el constructor): con γ < 1/2 el esquema es inestable con cualquier Δt" }
   - { name: rayleigh,  type: dict,  required: false, default: null, desc: "Amortiguamiento Rayleigh: {alpha, beta} directos o {xi1, omega1, xi2, omega2} para calibración modal" }
   - { name: u0,        type: ndarray, required: false, default: null, desc: "Desplazamiento inicial (ndof,); cero por defecto" }
   - { name: u0_dot,    type: ndarray, required: false, default: null, desc: "Velocidad inicial (ndof,); cero por defecto" }
@@ -20931,10 +20931,10 @@ parameters:
   # Resto heredados de NewtonNewmarkSolver.
   - { name: alpha, type: float, required: false, default: -0.05,
       desc: "Parámetro HHT-α ∈ [-1/3, 0]. α=0 recupera NewtonNewmark; α=-1/3 disipación máxima preservando orden 2" }
-  - { name: beta,  type: float, required: false, default: null,
+  - { name: beta,  type: float, domain: nonnegative, required: false, default: null,
       desc: "Override del β autoderivado (no recomendado — emite RuntimeWarning)" }
   - { name: gamma, type: float, required: false, default: null,
-      desc: "Override del γ autoderivado (no recomendado — emite RuntimeWarning)" }
+      desc: "Override del γ autoderivado (no recomendado — emite RuntimeWarning); γ ≥ 1/2 (D6, ADR 0049)" }
   # heredados de NewtonNewmarkSolver:
   #   t_end, dt, convergence, max_iter, freeze_tangent_after_iter,
   #   line_search, rayleigh, u0, u0_dot, F_func, linear_algebra, lumping,
@@ -23621,7 +23621,7 @@ Para un material \textbf{de interfaz} nuevo (ley tracción--desplazamiento relat
   \item Reducción por Dirichlet y MPC (operador \texttt{T}, \texttt{u = T\ensuremath{\cdot}u\_\allowbreak{}libre + g}) aplicada a \texttt{(K, M, C)} simultáneamente; factorización única de \texttt{A\_eff\_red} reusada en todos los pasos.
   \item Condiciones iniciales: se conservan las componentes libres de \texttt{u0}, \texttt{u0\_dot} y los esclavos se reconstruyen como \texttt{T\ensuremath{\cdot}u0[libres] + g} y \texttt{T\ensuremath{\cdot}u0\_dot[libres]}; si el valor dado en el esclavo de una MPC con maestros la incumple, se descarta con un aviso de log (común a los cinco transitorios).
   \item Aceleración inicial consistente con la ecuación de movimiento en \texttt{t=0}.
-  \item \textbf{Parámetros}: \texttt{t\_end}, \texttt{dt} (obligatorios), \texttt{beta} (default 0.25), \texttt{gamma} (default 0.5), \texttt{rayleigh} (None | \texttt{\{alpha, beta\}} directos | \texttt{\{xi1, omega1, xi2, omega2\}} para calibración modal), \texttt{u0}, \texttt{u0\_dot} (default ceros), \texttt{F\_func} (callback Python \texttt{t \ensuremath{\to} F(t)}; default vibración libre), \texttt{linear\_algebra}, \texttt{lumping}.
+  \item \textbf{Parámetros}: \texttt{t\_end}, \texttt{dt} (obligatorios; \texttt{dt} no mayor que la duración), \texttt{beta} (default 0.25, \ensuremath{\ge} 0), \texttt{gamma} (default 0.5, \ensuremath{\ge} 1/2), \texttt{rayleigh} (None | \texttt{\{alpha, beta\}} directos | \texttt{\{xi1, omega1, xi2, omega2\}} para calibración modal; coeficientes y ajuste no negativos: decisiones D5--D8 del usuario, \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0049-errores-de-entrada-al-leer-el-yaml.md}{ADR 0049}), \texttt{u0}, \texttt{u0\_dot} (default ceros), \texttt{F\_func} (callback Python \texttt{t \ensuremath{\to} F(t)}; default vibración libre), \texttt{linear\_algebra}, \texttt{lumping}.
   \item \textbf{Firma del solver}: \texttt{solve()} sin argumentos, retorna \texttt{TransientResult} con historiales \texttt{t\_history}, \texttt{u\_history}, \texttt{udot\_history}, \texttt{uddot\_history} (shape \texttt{(n\_\allowbreak{}dof, n\_\allowbreak{}steps + 1)}).
   \item \textbf{Terminación} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0025-terminacion-de-los-solvers-incrementales-y-registro.md}{ADR 0025}, §6): tras \texttt{solve()}, \texttt{termination} (\texttt{\textquotedbl{}t\_end\textquotedbl{}} al llegar al instante final; \texttt{\textquotedbl{}diverged\textquotedbl{}} si se detiene), \texttt{completed}, \texttt{steps\_done}, \texttt{t\_final} y \texttt{U\_final}, fijados también tras una excepción y reiniciados en cada \texttt{solve}; \texttt{TransientResult.\allowbreak{}termination}. Un análisis que se detiene registra una línea \texttt{ERROR} y lanza una \texttt{SolverDivergedError} tipada cuyo \texttt{partial\_result} es el \texttt{TransientResult} hasta el último paso convergido. Grados de libertad libres sin masa: aceleración inicial consistente (ver abajo); sólo un mecanismo sin masa da \texttt{MasslessDofsError}, que los nombra. Lo heredan \texttt{HHTSolver}, \texttt{NewtonNewmarkSolver} y \texttt{NewtonHHTSolver}.
   \item \textbf{Continuación} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0029-continuidad-de-los-analisis-en-el-tiempo.md}{ADR 0029}): \texttt{continue\_\allowbreak{}from(previous)} o \texttt{run\_\allowbreak{}transient(.\allowbreak{}.\allowbreak{}.\allowbreak{}, previous=)} parte de un estático (\texttt{SolveResult}: sus desplazamientos en reposo, su carga constante con sus cargas equivalentes, aviso si el estado no la equilibra) o de un transitorio (su estado final \texttt{u}, \texttt{u̇}, \texttt{ü} en su instante final; \texttt{t\_end} absoluto). Parar y continuar es igual que no parar en los cinco integradores mecánicos. \texttt{TransientResult.\allowbreak{}F\_\allowbreak{}constant} guarda la carga constante. Lo heredan \texttt{HHTSolver}, \texttt{NewtonNewmarkSolver}, \texttt{NewtonHHTSolver} y \texttt{CentralDifferenceSolver}. \textbf{Sobre una etapa no lineal} (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0048-linealizacion-completa-en-los-analisis-de-rigidez-fija.md}{ADR 0048}, paso B-ii; spec §1): los tres integradores lineales son una perturbación en el tiempo sobre la base de la etapa ($\mathbf K_b$, $\mathbf F_{\text{int}}(\mathbf u_s)$, $\mathbf C = \alpha\mathbf M + \beta\mathbf K_b$), que no cambia el estado (\texttt{TransientResult.\allowbreak{}perturbation}); sólo otro integrador lineal la continúa, con la aceleración heredada si tiene la misma base, el mismo Rayleigh y la misma masa; avisan si $\mathbf K_b$ tiene autovalores negativos; en el YAML su salida va a archivos \texttt{\textless{}modelo\textgreater{}\_\textless{}etapa\textgreater{}}.
