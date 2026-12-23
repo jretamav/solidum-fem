@@ -3232,9 +3232,11 @@ solver:
     periods: [0.1, 0.5, 1.0, 2.0, 5.0]
     values:  [10.0, 10.0, 5.0, 1.0, 0.25]
   combination: SRSS          # o "CQC" para modos cercanos
-  damping: 0.05              # ξ — sólo usado por CQC
+  damping: 0.05              # ξ en [0, 1) — sólo usado por CQC
 
 \end{lstlisting}
+
+Un \texttt{damping} de 1 o más se rechaza al leer el archivo (la correlación CQC supone modos que oscilan; un valor así suele ser un error de captura, \texttt{5} por \texttt{0.05}).
 
 \textbf{Salida}: \texttt{ResponseSpectrumResult} con \texttt{u\_combined} (envolvente, positiva), \texttt{u\_per\_mode} (contribución modal con signo), \texttt{participation\_\allowbreak{}factors} ($\Gamma_n$), \texttt{effective\_masses} ($\Gamma_n^2$), \texttt{frequencies\_rad}, \texttt{combination}, \texttt{damping}, \texttt{direction}, \texttt{total\_mass} (masa total del modelo en la dirección, apoyos incluidos) y \texttt{participating\_\allowbreak{}mass} (la que puede participar). Método \texttt{.\allowbreak{}cumulative\_\allowbreak{}effective\_\allowbreak{}mass\_\allowbreak{}ratio()} para verificar que la masa modal acumulada alcanza el objetivo normativo ($\geq 0.9$): se divide entre \texttt{participating\_\allowbreak{}mass}, así que vale 1 con todos los modos (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0009-analisis-modal-y-dinamico.md}{ADR 0009} §8).
 
@@ -4395,8 +4397,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 23 de diciembre de 2026, 15:20\\[0.5em]
-Commit Git: \texttt{0fb115a}\\[1em]
+Compilado el 23 de diciembre de 2026, 15:33\\[0.5em]
+Commit Git: \texttt{a3d5e17}\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
