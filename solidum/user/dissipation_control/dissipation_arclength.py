@@ -52,6 +52,7 @@ from solidum.math.solvers.model_checks import (
     ensure_statically_restrained,
 )
 from solidum.registry import SolverRegistry
+from solidum.core.errors import InvalidParameterError
 from solidum.core.parameters import Positive
 
 # Mismo logger que los solvers del programa principal ("solvers"): los filtros
@@ -291,20 +292,14 @@ class DissipationArcLengthSolver(ArcLengthSolver):
         )
 
     @releases_corrector
-    def solve(self, F_ext_ref: np.ndarray, step_callback=None, *,
-              u0: np.ndarray | None = None,
-              constant_load: np.ndarray | None = None) -> np.ndarray:
+    def solve(self, F_ext_ref: np.ndarray, step_callback=None) -> np.ndarray:
         # Etapas de carga del padre (ADR 0026): no se admiten todavía. La
         # restricción de disipación usa el trabajo de la carga de referencia,
         # y con una carga constante la energía disipada del paso cambia: es una
-        # decisión física pendiente, no un detalle de implementación.
-        if u0 is not None or constant_load is not None:
-            raise NotImplementedError(
-                "DissipationArcLengthSolver no admite etapas de carga (u0, "
-                "constant_load): su restricción de disipación supone toda la carga "
-                "proporcional a λ. Para un análisis por etapas use ArcLengthSolver o "
-                "IndirectDisplacementSolver."
-            )
+        # decisión física pendiente, no un detalle de implementación. La firma
+        # no declara ``u0`` ni ``constant_load``: así lo infiere el programa
+        # principal (``entry._invoke_solve``, la regla de las etapas por la
+        # firma; ADR 0049, punto 7).
         domain = self.assembler.domain
         # Cinemática lineal (ADR 0046 punto 8, hallazgo M8 del arquitecto): la
         # restricción mide la energía disipada del paso como
@@ -314,7 +309,7 @@ class DissipationArcLengthSolver(ArcLengthSolver):
         large = sorted({type(el).__name__ for el in domain.elements.values()
                         if getattr(el, "GEOMETRICALLY_NONLINEAR", False)})
         if large:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"DissipationArcLengthSolver no admite elementos de desplazamientos grandes "
                 f"({', '.join(large)}): su restricción mide la energía disipada suponiendo "
                 f"cinemática lineal (la energía elástica ½·u·F_int), y con giros grandes "

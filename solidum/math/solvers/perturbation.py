@@ -29,6 +29,7 @@ from solidum.math.solvers._shared import (
     applied_load,
     domain_is_symmetric,
     follower_new_load_error,
+    UnsupportedStageError,
 )
 from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.math.solvers.stages import make_stage
@@ -136,13 +137,13 @@ def linear_perturbation(domain, assembler, solver, F_applied, previous):
     )
 
 
-def thermal_perturbation_error(where: str) -> ValueError:
+def thermal_perturbation_error(where: str) -> UnsupportedStageError:
     """Error de una perturbación estática sobre una etapa de un modelo sólo
     térmico (revisión del plan del paso C del ADR 0048, hallazgo 12): la
     perturbación lineal (ADR 0031) es del estado mecánico. Texto de hechos,
     sin recomendar qué hacer: qué deben hacer las etapas estacionarias
     térmicas lo decidirá el usuario."""
-    return ValueError(
+    return UnsupportedStageError(
         f"{where}: un análisis estático de rigidez fija sobre una etapa es una perturbación "
         f"lineal del estado mecánico de esa etapa (ADR 0031), y el modelo sólo tiene "
         f"elementos térmicos: la perturbación de un estado térmico no está definida.")

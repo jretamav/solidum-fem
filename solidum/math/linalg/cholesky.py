@@ -47,6 +47,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from solidum.constants import SUSPECT_PIVOT_RTOL
+from solidum.core.errors import AnalysisStoppedError
 from solidum.math.linalg.base import pivot_ratios
 from sksparse.cholmod import (  # type: ignore[import-not-found]
     CholmodNotPositiveDefiniteError,
@@ -66,11 +67,16 @@ except ImportError:  # scikit-sparse 0.4.x
     _CholmodWarning = Warning
 
 
-class CholeskyNotPositiveDefiniteError(RuntimeError):
+class CholeskyNotPositiveDefiniteError(AnalysisStoppedError, RuntimeError):
     """``K`` no es positiva definida; señal para que el solver degrade a LU.
 
     Encapsula la excepción nativa de CHOLMOD para no propagar la dependencia
-    externa al resto del código.
+    externa al resto del código. La capturan los solvers que degradan a LU
+    (``LinearSolver``, el corrector de Newton, ``ThetaMethodSolver``); donde
+    nadie la captura (``linear_algebra: cholesky`` pedido para una matriz que
+    no es definida positiva) detiene el análisis con el mensaje: lleva la
+    marca del análisis detenido (ADR 0049, paso 4) y sigue siendo
+    ``RuntimeError``.
     """
 
 
@@ -183,11 +189,12 @@ class CholeskySolver:
                 if factor.rcond == 0.0:
                     # 0.5 lo detectaría al resolver; se adelanta para que el
                     # fallback a LU actúe al factorizar, como con 0.4.
-                    raise CholmodNotPositiveDefiniteError(
+                    raise CholmodNotPositiveDefiniteError(  # clase C: señal de CHOLMOD 0.5 adelantada al factorizar; la captura el except de este mismo try y la convierte en CholeskyNotPositiveDefiniteError
                         "Matrix is indefinite or singular to working precision.")
                 return CholeskyFactorized(_solver_v05(factor),
                                           lambda: _pivots_v05(factor), diag)
             factor = _cholmod_cholesky(K_csc)
         except CholmodNotPositiveDefiniteError as exc:
-            raise CholeskyNotPositiveDefiniteError(str(exc)) from exc
+            raise CholeskyNotPositiveDefiniteError(
+                f"Cholesky (CHOLMOD): la matriz no es definida positiva ({exc}).") from exc
         return CholeskyFactorized(factor, lambda: _pivots_v04(factor), diag)

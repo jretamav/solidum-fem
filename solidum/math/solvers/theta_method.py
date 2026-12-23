@@ -23,6 +23,7 @@ from typing import Annotated, Callable
 
 import numpy as np
 
+from solidum.core.element import check_lumping
 from solidum.bc.constraints import reduce_matrix
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.math.linalg import LUSolver, StiffnessProperties, select_solver
@@ -37,7 +38,7 @@ from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError, Te
 from solidum.registry import SolverRegistry
 from solidum.results import ThermalTransientResult
 from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import Positive
+from solidum.core.parameters import Positive, float_array
 
 #: Paso temporal y frecuencia de salida, con la explicación del rechazo
 #: (ADR 0049, punto 4).
@@ -221,8 +222,11 @@ class ThetaMethodSolver(TransientTerminationMixin):
         self.assembler = assembler
         self.dt = float(dt)
         self.n_steps = int(n_steps)
-        self.T_initial = T_initial
+        # Conversión al construir (ADR 0049, paso 4): un número o una lista de
+        # números finitos; su tamaño frente al modelo, al resolver.
+        self.T_initial = None if T_initial is None else float_array(T_initial, "T_initial")
         self.theta = float(theta)
+        check_lumping(lumping)       # al construir (ADR 0049, paso 4)
         self.lumping = str(lumping)
         self.F_func = F_func
         self.dirichlet_func = dirichlet_func
@@ -329,7 +333,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
         """Normaliza ``T_initial`` a un vector global de tamaño ``ndof``."""
         T0 = self.T_initial
         if T0 is None:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{type(self).__name__}: falta la temperatura inicial: dé T_initial, o "
                 f"continúe un análisis anterior (previous / continue_from, ADR 0029).")
         if np.isscalar(T0) or (isinstance(T0, np.ndarray) and T0.ndim == 0):
@@ -337,7 +341,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
 
         arr = np.asarray(T0, dtype=float).ravel()
         if arr.size != ndof:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{type(self).__name__}: T_initial es un vector de tamaño "
                 f"{arr.size}, pero el modelo tiene {ndof} DOFs. Pasa un "
                 "escalar para un campo inicial uniforme, o un vector con un "
@@ -621,7 +625,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
         reject_follower_loads(self, raw)
         F = np.asarray(raw, dtype=float).ravel()
         if F.size != ndof:
-            raise ValueError(
+            raise ValueError(  # clase C: F_func de un guion; la que arma el lector tiene el tamaño del modelo
                 f"{type(self).__name__}: F_func({t}) devolvió un vector de "
                 f"tamaño {F.size}; se esperaban {ndof} (un valor por DOF)."
             )
@@ -641,7 +645,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
         cls = type(self).__name__
         values = np.asarray(self.dirichlet_func(t), dtype=float).ravel()
         if values.size != g0.size:
-            raise ValueError(
+            raise ValueError(  # clase C: dirichlet_func sólo la da un guion (el lector no la arma)
                 f"{cls}: dirichlet_func({t}) devolvió un vector de tamaño "
                 f"{values.size}; se esperaban {g0.size} (un valor por DOF, "
                 "no nulo sólo en los DOF con Dirichlet declarado)."
@@ -651,7 +655,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
             muestra = ", ".join(str(int(d)) for d in libres_con_valor[:8])
             if libres_con_valor.size > 8:
                 muestra += f", … (+{libres_con_valor.size - 8})"
-            raise ValueError(
+            raise ValueError(  # clase C: dirichlet_func sólo la da un guion (el lector no la arma)
                 f"{cls}: dirichlet_func({t}) da un valor no nulo en "
                 f"{libres_con_valor.size} DOF(s) sin Dirichlet declarado "
                 f"[{muestra}]. La función sólo da el valor de los DOF que el "

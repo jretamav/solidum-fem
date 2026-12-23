@@ -125,6 +125,24 @@ def test_todo_marcador_esta_en_un_constructor_envuelto():
                 funciones.append(obj)
     envueltos = {inspect.unwrap(k.__dict__["__init__"]) for k in clases
                  if getattr(k.__dict__.get("__init__"), "__solidum_validated__", False)}
+    # Una función cuyo mapa del dato comprueba ``check_keywords(funcion, mapa)``
+    # (el bloque ``rayleigh``, el espectro): sus marcadores actúan por esa
+    # llamada (ADR 0049, paso 4).
+    import ast
+    for mod in list(sys.modules.values()):
+        if not (getattr(mod, "__name__", "") or "").startswith("solidum."):
+            continue
+        try:
+            arbol = ast.parse(inspect.getsource(mod))
+        except (OSError, TypeError):
+            continue
+        for n in ast.walk(arbol):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == "check_keywords" and n.args
+                    and isinstance(n.args[0], ast.Name)):
+                f = vars(mod).get(n.args[0].id)
+                if inspect.isfunction(f):
+                    envueltos.add(inspect.unwrap(f))
     candidatas = [(f.__qualname__, f) for f in funciones]
     for k in clases:
         for nombre, v in vars(k).items():

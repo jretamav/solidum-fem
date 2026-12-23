@@ -43,8 +43,10 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from solidum.bc.constraints import reduce_matrix
+from solidum.core.element import check_lumping
 from solidum.math.damping import resolve_rayleigh_config
-from solidum.math.solvers._shared import LinearizedStateMixin, _log, reject_follower_loads
+from solidum.math.solvers._shared import (LinearizedStateMixin, _log,
+                                           reject_follower_loads_at_construction)
 from solidum.registry import SolverRegistry
 from solidum.results import HarmonicResult, reaction_dofs, reaction_labels, reactions_from_residual
 from solidum.core.errors import InvalidParameterError
@@ -149,9 +151,13 @@ class HarmonicSolver(LinearizedStateMixin):
         self.assembler = assembler
         self.omega = omega_arr
         # Guarda de la amplitud (ADR 0047, punto 6 (c)): la presión seguidora
-        # en el armónico es el paso 4.
-        reject_follower_loads(self, F_amplitude)
+        # en el armónico es el paso 4. La amplitud es un dato del constructor:
+        # E3 con la marca de entrada (R3 del ADR 0049).
+        reject_follower_loads_at_construction(self, F_amplitude)
         self.F_amplitude = F_amplitude
+        # Conversiones al construir (ADR 0049, paso 4).
+        resolve_rayleigh_config(rayleigh)
+        check_lumping(lumping)
         self.rayleigh_cfg = rayleigh
         self.lumping = str(lumping)
 
@@ -163,9 +169,7 @@ class HarmonicSolver(LinearizedStateMixin):
         K = self._state_stiffness()
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         C = alpha_r * M + beta_r * K
 
         # Reducción por Dirichlet. û en DOFs prescritos es cero (el apoyo

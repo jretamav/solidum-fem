@@ -137,7 +137,7 @@ def face_edges(n_nodes: int) -> tuple:
     try:
         return _FACE_EDGES[n_nodes]
     except KeyError:
-        raise ValueError(f"Cara de {n_nodes} nodos sin aristas declaradas para la presión "
+        raise ValueError(f"Cara de {n_nodes} nodos sin aristas declaradas para la presión "  # clase C: error de programación de un elemento: declara una cara con un número de nodos sin aristas
                          f"seguidora (se admiten {sorted(_FACE_EDGES)}).") from None
 
 
@@ -189,7 +189,7 @@ def _checked_face_edges(n_fn, n_nodes: int) -> tuple:
             ok &= a in on_edge or not boundary
     if not ok:
         name = getattr(n_fn, "__qualname__", repr(n_fn))
-        raise ValueError(
+        raise ValueError(  # clase C: error de programación de un elemento: sus funciones de forma de cara no siguen la numeración de Solidum
             f"Las funciones de forma de la cara de {n_nodes} nodos ({name}) no siguen la "
             f"numeración de las caras de Solidum (vértices antihorarios y después los nodos "
             f"medios, el medio i entre los vértices i e i+1): el criterio de simetría de la "
@@ -213,7 +213,7 @@ def face_surface(local_nodes, n_fn, dn_fn, quadrature: str) -> FollowerSurface:
     local = tuple(int(i) for i in local_nodes)
     N, dN, w = face_rule(n_fn, dn_fn, str(quadrature))
     if N.shape[1] != len(local):
-        raise ValueError(f"Cara de {len(local)} nodos con funciones de forma de "
+        raise ValueError(f"Cara de {len(local)} nodos con funciones de forma de "  # clase C: error de programación de un elemento: funciones de forma de cara de otro número de nodos
                          f"{N.shape[1]}.")
     edges = _checked_face_edges(n_fn, len(local))
     return FollowerSurface("face", local, N, dN, w, 1.0, _rule_key("face", N, dN, w, edges),
@@ -349,7 +349,7 @@ def build_follower_load(domain, entries) -> FollowerLoad:
                                 nodes=[int(element.nodes[i].id) for i in local], X=X,
                                 scale=surface.scale, p=values))
     if not groups:
-        raise ValueError("build_follower_load: sin bordes ni caras; una carga sin presión "
+        raise ValueError("build_follower_load: sin bordes ni caras; una carga sin presión "  # clase C: mal uso del API: una carga sin presión seguidora es un vector (el YAML sólo la construye con presiones seguidoras)
                          "seguidora es un vector de cargas, no una FollowerLoad.")
     built, p_values = [], []
     for rule, acc in groups.items():
@@ -394,7 +394,7 @@ def follower_dof_maps(layout: FollowerLayout, domain) -> tuple:
             dofs = np.array([[[domain.nodes[int(nid)].dofs[c] for c in names] for nid in row]
                              for row in group.node_ids], dtype=np.int64)
         except KeyError as exc:
-            raise ValueError(f"Presión seguidora sobre un nodo o grado de libertad que el "
+            raise ValueError(f"Presión seguidora sobre un nodo o grado de libertad que el "  # clase C: mal uso del API: carga construida antes de sustituir elementos o nodos (sólo desde un guion)
                              f"modelo ya no tiene ({exc}): ¿se sustituyeron elementos o nodos "
                              f"después de construir la carga?") from None
         dofs.setflags(write=False)
@@ -419,7 +419,7 @@ def _check_layout_in_model(layout: FollowerLayout, domain) -> None:
             ok = (el is not None and supports_follower_pressure(el)
                   and [el.nodes[int(i)].id for i in local] == [int(n) for n in nodes])
             if not ok:
-                raise ValueError(_STALE_LOAD.format(
+                raise ValueError(_STALE_LOAD.format(  # clase C: mal uso del API: carga construida antes de cambiar el modelo (sólo desde un guion)
                     f"el elemento {int(eid)} ya no está, cambió de nodos o no admite la presión "
                     f"seguidora"))
 
@@ -427,7 +427,7 @@ def _check_layout_in_model(layout: FollowerLayout, domain) -> None:
 def check_follower_ndof(F: FollowerLoad, ndof: int) -> None:
     """La carga ``F`` tiene el número de grados de libertad del estado."""
     if F.ndof != int(ndof):
-        raise ValueError(_STALE_LOAD.format(
+        raise ValueError(_STALE_LOAD.format(  # clase C: mal uso del API: carga construida antes de cambiar el modelo (sólo desde un guion)
             f"la carga tiene {F.ndof} grados de libertad y el estado {int(ndof)}"))
 
 

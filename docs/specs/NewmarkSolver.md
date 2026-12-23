@@ -110,8 +110,8 @@ admission:                # criterio de admisión al programa principal (Reglas.
 parameters:
   - { name: t_end,     type: float, domain: positive, required: true,                desc: "Tiempo final del análisis (s)" }
   - { name: dt,        type: float, domain: positive, required: true,                desc: "Paso temporal constante (s)" }
-  - { name: beta,      type: float, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration)" }
-  - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark" }
+  - { name: beta,      type: float, domain: nonnegative, required: false, default: 0.25, desc: "Parámetro β de Newmark (default: average acceleration). β ≥ 0 (decisión D6 del usuario, ADR 0049): con β < 0 el límite de estabilidad queda por debajo del de la diferencia central" }
+  - { name: gamma,     type: float, required: false, default: 0.5,  desc: "Parámetro γ de Newmark. γ ≥ 1/2 (D6, ADR 0049; rango comprobado por el constructor): con γ < 1/2 el esquema es inestable con cualquier Δt" }
   - { name: rayleigh,  type: dict,  required: false, default: null, desc: "Amortiguamiento Rayleigh: {alpha, beta} directos o {xi1, omega1, xi2, omega2} para calibración modal" }
   - { name: u0,        type: ndarray, required: false, default: null, desc: "Desplazamiento inicial (ndof,); cero por defecto" }
   - { name: u0_dot,    type: ndarray, required: false, default: null, desc: "Velocidad inicial (ndof,); cero por defecto" }

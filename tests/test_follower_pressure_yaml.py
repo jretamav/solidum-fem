@@ -541,28 +541,7 @@ def test_the_writer_evaluates_the_load_once_per_instant(tmp_path, monkeypatch):
 #: una entrada ``Nombre[opción]`` con la opción activada. Un solver nuevo sin
 #: entrada hace fallar la prueba: un N+1 no queda fuera del barrido por
 #: omisión (revisión del diff del paso 2b, H5).
-PARAMS = {
-    "LinearSolver": "{type: LinearSolver}",
-    "NonlinearSolver": "{type: NonlinearSolver, num_steps: 2}",
-    "ArcLengthSolver": "{type: ArcLengthSolver, max_lambda: 1.0, initial_dlambda: 0.5, "
-                       "max_steps: 50}",
-    "IndirectDisplacementSolver": "{type: IndirectDisplacementSolver, control: [{node: TIP, "
-                                  "dof: uy, coef: -1.0}], initial_dlambda: 0.5, max_lambda: 1.0, "
-                                  "max_steps: 50}",
-    "ModalSolver": "{type: ModalSolver, n_modes: 2}",
-    "ResponseSpectrumSolver": "{type: ResponseSpectrumSolver, n_modes: 2, direction: {dof_name: "
-                              "uy}, spectrum: {type: tabulated, kind: Sa, periods: [0.1, 1.0, "
-                              "10.0], values: [1.0, 1.0, 1.0]}}",
-    "HarmonicSolver": "{type: HarmonicSolver, omega_min: 1.0, omega_max: 2.0, n_omega: 2}",
-    "NewmarkSolver": "{type: NewmarkSolver, t_end: 0.02, dt: 0.01}",
-    "HHTSolver": "{type: HHTSolver, t_end: 0.02, dt: 0.01}",
-    "NewtonNewmarkSolver": "{type: NewtonNewmarkSolver, t_end: 0.02, dt: 0.01}",
-    "NewtonHHTSolver": "{type: NewtonHHTSolver, t_end: 0.02, dt: 0.01}",
-    "CentralDifferenceSolver": "{type: CentralDifferenceSolver, t_end: 2.0e-4, dt: 1.0e-4}",
-    "CentralDifferenceSolver[nonlinear]": "{type: CentralDifferenceSolver, t_end: 2.0e-4, "
-                                          "dt: 1.0e-4, nonlinear: true}",
-    "ThetaMethodSolver": "{type: ThetaMethodSolver, n_steps: 2, dt: 0.01, T_initial: 0.0}",
-}
+from _solvers_minimos import PARAMS  # noqa: E402  (una sola tabla, revisión del plan del paso 4 del ADR 0049, K4)
 
 #: Textos con que un análisis rechaza la presión seguidora (E3, E4, E5).
 REFUSALS = ("todavía no la admite", "linealizar esa carga", "la carga nueva tiene presión "

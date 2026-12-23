@@ -74,8 +74,11 @@ from solidum.math.solvers._shared import (
     _log,
     base_constant,
     fixed_stiffness,
+    initial_state_error,
+    initial_vector,
     massless_error,
     mechanical_trace,
+    step_exceeds_duration,
     warn_initial_conditions_off_constraints,
 )
 from solidum.math.solvers.diagnostics import (
@@ -87,7 +90,7 @@ from solidum.math.solvers.model_checks import ensure_no_unilateral_interfaces
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
 from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import Positive
+from solidum.core.parameters import Positive, float_array
 
 
 @SolverRegistry.register
@@ -208,13 +211,18 @@ class CentralDifferenceSolver(TransientTerminationMixin):
                 f"lumping='lumped' (ADR 0009 fase 2). Si la formulación "
                 f"requiere masa consistente, usa NewmarkSolver implícito."
             )
+        # Conversiones y lo que cruza parámetros, al construir (ADR 0049, paso 4).
+        problem = step_exceeds_duration(0.0, float(t_end), float(dt))
+        if problem is not None:
+            raise InvalidParameterError(problem)
+        resolve_rayleigh_config(rayleigh)
         self.assembler = assembler
         self.t_end = float(t_end)
         self.dt = float(dt)
         self.nonlinear = bool(nonlinear)
         self.rayleigh_cfg = rayleigh
-        self.u0 = u0
-        self.u0_dot = u0_dot
+        self.u0 = None if u0 is None else float_array(u0, "u0").reshape(-1)
+        self.u0_dot = None if u0_dot is None else float_array(u0_dot, "u0_dot").reshape(-1)
         self.F_func = F_func
         self.lumping = lumping
         self.divergence_threshold = float(divergence_threshold)
@@ -275,7 +283,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
                 muestra = ", ".join(_dof_labels(domain, multi[:8]))
                 if multi.size > 8:
                     muestra += f", … (+{multi.size - 8})"
-                raise ValueError(
+                raise InvalidParameterError(
                     "CentralDifferenceSolver: la masa reducida TᵀMT no es "
                     "estrictamente diagonal porque hay restricciones "
                     "multipunto con varios maestros cuyo DOF esclavo tiene "
@@ -287,7 +295,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
                     f"Fuera de la diagonal max = {off_max:.3e} vs diagonal "
                     f"max = {diag_max:.3e}."
                 )
-            raise ValueError(
+            raise InvalidParameterError(
                 "CentralDifferenceSolver: M_lumped no es estrictamente "
                 "diagonal tras reducir Dirichlet — probablemente Frame3D "
                 "con eje oblicuo a globales (ADR 0009 fase 2 docs). "
@@ -300,7 +308,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         if error is not None:
             raise error
         if np.min(diag) < 0.0:
-            raise ValueError(
+            raise InvalidParameterError(
                 "CentralDifferenceSolver: M_lumped tiene entradas negativas en "
                 f"la diagonal (min={np.min(diag):.3e}): densidad o masa de nudo "
                 "negativa."
@@ -329,9 +337,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh.
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         if self.nonlinear:
             reject_stiffness_damping_with_large_rotations(
                 self.assembler.domain, beta_r, type(self).__name__)
@@ -366,10 +372,8 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         n_free = K_red.shape[0]
 
         # Condiciones iniciales.
-        u0_global = (np.zeros(ndof) if self.u0 is None
-                      else np.asarray(self.u0, dtype=float).reshape(ndof))
-        u0_dot_global = (np.zeros(ndof) if self.u0_dot is None
-                          else np.asarray(self.u0_dot, dtype=float).reshape(ndof))
+        u0_global = initial_vector(self.u0, ndof, "u0", type(self).__name__)
+        u0_dot_global = initial_vector(self.u0_dot, ndof, "u0_dot", type(self).__name__)
         u_free = u0_global[free_dofs].copy()
         v_free = u0_dot_global[free_dofs].copy()
         warn_initial_conditions_off_constraints(
@@ -381,7 +385,11 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         F0_raw, F0_global = self._external_load(self.t_start, ndof)
         F0_red = T.T @ F0_global
 
-        F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
+        try:
+            F_int_red = self._compute_internal_forces_reduced(u_free, T, g, K_red, F_dir)
+        except InadmissibleIterateError as exc:
+            # Fuera del bucle de pasos (ADR 0049, punto 11; H4 y K10).
+            raise initial_state_error(self, exc, self.t_start) from exc
         self._check_initial_equilibrium(T, F_int_red + F_dir, K, T @ u_free + g)
 
         a_free = self._carried_acceleration(free_dofs, rayleigh=(alpha_r, beta_r))

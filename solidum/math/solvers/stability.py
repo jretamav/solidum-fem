@@ -330,7 +330,7 @@ class StabilityMonitor:
                 continue
             unknown = [n for n in names if n not in MEASURES]
             if unknown:
-                raise TypeError(
+                raise TypeError(  # clase C: error de programación de un elemento: declara una medida que no existe
                     f"{type(elem).__name__}.SMALL_STRAIN_MEASURES declara {unknown}, que no "
                     f"son medidas conocidas ({sorted(MEASURES)}; ADR 0045).")
             measured.append((eid, elem))
@@ -353,7 +353,7 @@ class StabilityMonitor:
                                       else ())
         missing = [n for n in names if not callable(getattr(problem, n, None))]
         if missing:
-            raise TypeError(
+            raise TypeError(  # clase C: error de programación de un solver: su problema de Newton no cumple lo que pide el monitor
                 f"{type(problem).__name__} no cumple lo que el monitor de estabilidad pide al "
                 f"problema de Newton de un solver estático (ADR 0045): le faltan {missing}. "
                 f"Ver _IncrementalProblem (solidum/math/solvers/nonlinear.py) y ArcProblem; "

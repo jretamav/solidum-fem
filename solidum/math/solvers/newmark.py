@@ -27,7 +27,10 @@ from solidum.math.solvers._shared import (
     base_constant,
     domain_is_symmetric,
     initial_acceleration,
+    initial_state_error,
+    initial_vector,
     mechanical_trace,
+    step_exceeds_duration,
     warn_initial_conditions_off_constraints,
 )
 from solidum.math.solvers.linearization import (
@@ -40,14 +43,28 @@ from solidum.math.solvers.corrector import (
     releases_corrector,
     revision_note,
 )
+from solidum.math.solvers.diagnostics import SolverDivergedError
 from solidum.registry import SolverRegistry
 from solidum.results import TransientResult
-from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import NonNegative, Positive
+from solidum.core.element import check_lumping
+from solidum.core.errors import InadmissibleIterateError, InvalidParameterError
+from solidum.core.parameters import NonNegative, Positive, float_array
 
 #: Subdivisiones máximas del paso de los Newton dinámicos: ≥ 0, y el 0 tiene
 #: significado propio (ADR 0049, punto 4: la razón va en el mensaje).
 _SUBDIVISIONS = NonNegative.with_note("0 desactiva la subdivisión del paso")
+
+
+#: Tolerancia del rango de α de HHT; también la de γ ≥ 1/2, para que el γ
+#: autoderivado de un α admitido (γ = 1/2 − α) no se rechace (revisión del
+#: diff del paso 4a del ADR 0049, L9).
+_HHT_ALPHA_TOL = 1.0e-12
+
+#: Dominio de β de la familia de Newmark (decisión D6 del usuario, ADR 0049,
+#: 2026-12-23): β ≥ 0. γ ≥ 1/2 es un rango y lo comprueba el constructor.
+NEWMARK_BETA = NonNegative.with_note(
+    "Con beta < 0 el límite de estabilidad, ω·Δt ≤ 1/√(gamma/2 − beta), queda por debajo "
+    "del de la diferencia central (beta = 0)")
 
 
 @SolverRegistry.register
@@ -144,7 +161,7 @@ class NewmarkSolver(TransientTerminationMixin):
         t_end: Annotated[float, Positive],
         dt: Annotated[float, Positive],
         *,
-        beta: float = 0.25,
+        beta: Annotated[float, NEWMARK_BETA] = 0.25,
         gamma: float = 0.5,
         rayleigh: dict | None = None,
         u0: np.ndarray | None = None,
@@ -154,16 +171,27 @@ class NewmarkSolver(TransientTerminationMixin):
         lumping: str = "consistent",
         record_internal_forces: bool = False,
     ):
-        # Tipo, finitud y signo de t_end y dt: el gancho de la firma (ADR
-        # 0049, punto 4).
+        # Tipo, finitud y signo de t_end, dt y beta: el gancho de la firma
+        # (ADR 0049, punto 4). Aquí, lo que cruza parámetros, los rangos y las
+        # conversiones (paso 4): un dato inválido se rechaza al construir, por
+        # el YAML y por un guion, no al calcular.
+        if not float(gamma) >= 0.5 - _HHT_ALPHA_TOL:
+            raise InvalidParameterError(
+                f"gamma = {gamma:g} es menor que 1/2: con gamma < 1/2 el esquema es "
+                f"inestable con cualquier Δt y mete energía en vez de disiparla.")
+        problem = step_exceeds_duration(0.0, float(t_end), float(dt))
+        if problem is not None:
+            raise InvalidParameterError(problem)
+        resolve_rayleigh_config(rayleigh)
+        check_lumping(lumping)
         self.assembler = assembler
         self.t_end = float(t_end)
         self.dt = float(dt)
         self.beta = float(beta)
         self.gamma = float(gamma)
         self.rayleigh_cfg = rayleigh
-        self.u0 = u0
-        self.u0_dot = u0_dot
+        self.u0 = None if u0 is None else float_array(u0, "u0").reshape(-1)
+        self.u0_dot = None if u0_dot is None else float_array(u0_dot, "u0_dot").reshape(-1)
         self.F_func = F_func
         self.linear_algebra = str(linear_algebra)
         self.lumping = str(lumping)
@@ -187,9 +215,7 @@ class NewmarkSolver(TransientTerminationMixin):
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh: C = α·M + β·K_b.
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         C = alpha_r * M + beta_r * K
 
         # Reducción por Dirichlet y MPC (ADR 0004): u = T·u_libre + g. T
@@ -216,10 +242,8 @@ class NewmarkSolver(TransientTerminationMixin):
         n_free = K_red.shape[0]
 
         # Condiciones iniciales en globales → proyección a DOFs libres.
-        u0_global = (np.zeros(ndof) if self.u0 is None
-                      else np.asarray(self.u0, dtype=float).reshape(ndof))
-        u0_dot_global = (np.zeros(ndof) if self.u0_dot is None
-                          else np.asarray(self.u0_dot, dtype=float).reshape(ndof))
+        u0_global = initial_vector(self.u0, ndof, "u0", type(self).__name__)
+        u0_dot_global = initial_vector(self.u0_dot, ndof, "u0_dot", type(self).__name__)
         u_free = u0_global[free_dofs].copy()
         udot_free = u0_dot_global[free_dofs].copy()
         warn_initial_conditions_off_constraints(
@@ -492,7 +516,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
         max_iter: int = 20,
         freeze_tangent_after_iter: int | None = None,
         line_search: bool = False,
-        beta: float = 0.25,
+        beta: Annotated[float, NEWMARK_BETA] = 0.25,
         gamma: float = 0.5,
         rayleigh: dict | None = None,
         u0: np.ndarray | None = None,
@@ -573,7 +597,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
             return None, res2, good2
         return end, res2, end
 
-    def _fail_step(self, trace, state, good, res, t_next, message: str):
+    def _fail_step(self, trace, state, good, res, t_next, message: str) -> "SolverDivergedError":
         """Excepción tipada de un paso que no convergió ni subdividido; con
         un subpaso convergido fuera de la malla, el resultado parcial termina
         en él (el estado que guardan los elementos)."""
@@ -617,10 +641,8 @@ class NewtonNewmarkSolver(NewmarkSolver):
         # en un esclavo incumple su MPC, se avisa en el log). Ensamblar
         # ``F_int(u₀)`` antes de imponer ``g`` daba ü₀ inconsistente con
         # apoyos prescritos no nulos.
-        u0_global = (np.zeros(ndof) if self.u0 is None
-                     else np.asarray(self.u0, dtype=float).reshape(ndof))
-        udot0_global = (np.zeros(ndof) if self.u0_dot is None
-                        else np.asarray(self.u0_dot, dtype=float).reshape(ndof))
+        u0_global = initial_vector(self.u0, ndof, "u0", type(self).__name__)
+        udot0_global = initial_vector(self.u0_dot, ndof, "u0_dot", type(self).__name__)
         u_total = np.asarray(T_op @ u0_global[free_dofs] + g_vec, dtype=float)
         udot_total = np.asarray(T_op @ udot0_global[free_dofs], dtype=float)
         warn_initial_conditions_off_constraints(
@@ -632,12 +654,14 @@ class NewtonNewmarkSolver(NewmarkSolver):
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Sistema no lineal en u_0 para obtener K_0 (Rayleigh) y F_int(u_0).
-        K_0, F_int = self.assembler.assemble_non_linear_system(u_total)
+        try:
+            K_0, F_int = self.assembler.assemble_non_linear_system(u_total)
+        except InadmissibleIterateError as exc:
+            # Fuera del corrector (ADR 0049, punto 11; H4 y K10).
+            raise initial_state_error(self, exc, self.t_start) from exc
         self._check_initial_equilibrium(T_op, T_op.T @ F_int, K_0, u_total)
 
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         reject_stiffness_damping_with_large_rotations(
             self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0
@@ -815,7 +839,7 @@ class HHTSolver(NewmarkSolver):
         dt: Annotated[float, Positive],
         *,
         alpha: float = -0.05,
-        beta: float | None = None,
+        beta: Annotated[float | None, NEWMARK_BETA] = None,
         gamma: float | None = None,
         rayleigh: dict | None = None,
         u0: np.ndarray | None = None,
@@ -825,7 +849,7 @@ class HHTSolver(NewmarkSolver):
         lumping: str = "consistent",
         record_internal_forces: bool = False,
     ):
-        if not (-1.0 / 3.0 - 1.0e-12 <= alpha <= 0.0 + 1.0e-12):
+        if not (-1.0 / 3.0 - _HHT_ALPHA_TOL <= alpha <= 0.0 + _HHT_ALPHA_TOL):
             raise InvalidParameterError(
                 f"alpha={alpha} fuera del rango [-1/3, 0]. "
                 "Valores fuera de este rango pierden estabilidad incondicional u orden 2."
@@ -873,9 +897,7 @@ class HHTSolver(NewmarkSolver):
         K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         C = alpha_r * M + beta_r * K
 
         cs = self.assembler.constraint_set
@@ -900,10 +922,8 @@ class HHTSolver(NewmarkSolver):
         ndof = self.assembler.ndof
         n_free = K_red.shape[0]
 
-        u0_global = (np.zeros(ndof) if self.u0 is None
-                      else np.asarray(self.u0, dtype=float).reshape(ndof))
-        u0_dot_global = (np.zeros(ndof) if self.u0_dot is None
-                          else np.asarray(self.u0_dot, dtype=float).reshape(ndof))
+        u0_global = initial_vector(self.u0, ndof, "u0", type(self).__name__)
+        u0_dot_global = initial_vector(self.u0_dot, ndof, "u0_dot", type(self).__name__)
         u_free = u0_global[free_dofs].copy()
         udot_free = u0_dot_global[free_dofs].copy()
         warn_initial_conditions_off_constraints(
@@ -1072,7 +1092,7 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         max_iter: int = 20,
         freeze_tangent_after_iter: int | None = None,
         line_search: bool = False,
-        beta: float | None = None,
+        beta: Annotated[float | None, NEWMARK_BETA] = None,
         gamma: float | None = None,
         rayleigh: dict | None = None,
         u0: np.ndarray | None = None,
@@ -1083,7 +1103,7 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         record_internal_forces: bool = False,
         max_subdivisions: Annotated[int, _SUBDIVISIONS] = 6,
     ):
-        if not (-1.0 / 3.0 - 1.0e-12 <= alpha <= 0.0 + 1.0e-12):
+        if not (-1.0 / 3.0 - _HHT_ALPHA_TOL <= alpha <= 0.0 + _HHT_ALPHA_TOL):
             raise InvalidParameterError(
                 f"alpha={alpha} fuera del rango [-1/3, 0]. "
                 "Valores fuera de este rango pierden estabilidad incondicional u orden 2."
@@ -1137,10 +1157,8 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         free_dofs = cs.free_dofs(ndof)
         n_free = T_op.shape[1]
 
-        u0_global = (np.zeros(ndof) if self.u0 is None
-                     else np.asarray(self.u0, dtype=float).reshape(ndof))
-        udot0_global = (np.zeros(ndof) if self.u0_dot is None
-                        else np.asarray(self.u0_dot, dtype=float).reshape(ndof))
+        u0_global = initial_vector(self.u0, ndof, "u0", type(self).__name__)
+        udot0_global = initial_vector(self.u0_dot, ndof, "u0_dot", type(self).__name__)
         u_total = np.asarray(T_op @ u0_global[free_dofs] + g_vec, dtype=float)
         udot_total = np.asarray(T_op @ udot0_global[free_dofs], dtype=float)
         warn_initial_conditions_off_constraints(
@@ -1150,12 +1168,14 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
 
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        K_0, F_int = self.assembler.assemble_non_linear_system(u_total)
+        try:
+            K_0, F_int = self.assembler.assemble_non_linear_system(u_total)
+        except InadmissibleIterateError as exc:
+            # Fuera del corrector (ADR 0049, punto 11; H4 y K10).
+            raise initial_state_error(self, exc, self.t_start) from exc
         self._check_initial_equilibrium(T_op, T_op.T @ F_int, K_0, u_total)
 
-        alpha_r, beta_r = resolve_rayleigh_config(
-            self.rayleigh_cfg, source=type(self).__name__,
-        )
+        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
         reject_stiffness_damping_with_large_rotations(
             self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0

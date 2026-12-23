@@ -29,19 +29,42 @@ _crack_band_warned: set = set()
 SUPPORTED_LUMPING: frozenset[str] = frozenset({"consistent", "lumped"})
 
 
-def validate_lumping_kwarg(lumping: str, elem_class_name: str) -> None:
-    """Valida el kwarg ``lumping`` contra el set canónico del proyecto.
+class UnsupportedLumpingError(InvalidParameterError, NotImplementedError):
+    """Discretización de la masa (``lumping``) no admitida. Es un dato
+    inválido (la marca de entrada, ADR 0049) y conserva ``NotImplementedError``,
+    la clase que prometía :func:`validate_lumping_kwarg`."""
 
-    Lanza ``NotImplementedError`` con mensaje uniforme si el valor no
-    está soportado. El primer argumento es el string recibido; el
-    segundo es el nombre de la clase concreta, para que el mensaje le
-    sea útil al usuario.
+
+def lumping_problem(lumping) -> str | None:
+    """Texto único de un ``lumping`` no admitido (los elementos y los solvers
+    que lo reciben; revisión del plan del paso 4 del ADR 0049, K9), o
+    ``None`` si es válido."""
+    if lumping in SUPPORTED_LUMPING:
+        return None
+    return (f"lumping={lumping!r} no admitido; admitidos: "
+            f"{', '.join(repr(v) for v in sorted(SUPPORTED_LUMPING))}.")
+
+
+def check_lumping(lumping) -> None:
+    """:class:`UnsupportedLumpingError` si ``lumping`` no es un valor
+    admitido; la llaman los constructores de los solvers que lo reciben,
+    para que el dato se rechace al construir y no al ensamblar la masa."""
+    problem = lumping_problem(lumping)
+    if problem is not None:
+        raise UnsupportedLumpingError(problem)
+
+
+def validate_lumping_kwarg(lumping: str, elem_class_name: str) -> None:
+    """Valida el kwarg ``lumping`` de ``compute_mass_matrix`` contra el set
+    canónico del proyecto, con el texto de :func:`lumping_problem`.
+
+    Lanza :class:`UnsupportedLumpingError` (un ``NotImplementedError``) si
+    el valor no está soportado. El segundo argumento es el nombre de la
+    clase concreta, para que el mensaje le sea útil al usuario.
     """
-    if lumping not in SUPPORTED_LUMPING:
-        raise NotImplementedError(
-            f"{elem_class_name}.compute_mass_matrix: lumping={lumping!r} "
-            f"no soportado. Valores admitidos: {sorted(SUPPORTED_LUMPING)}."
-        )
+    problem = lumping_problem(lumping)
+    if problem is not None:
+        raise UnsupportedLumpingError(f"{elem_class_name}.compute_mass_matrix: {problem}")
 
 
 #: Formulaciones cinemáticas del camino por lotes (``BATCH_FORMULATION``,

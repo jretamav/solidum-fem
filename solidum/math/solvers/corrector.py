@@ -112,7 +112,7 @@ def _finite(x: np.ndarray) -> np.ndarray:
     (fresca, reutilizada o congelada): una no finita delata una tangente
     singular o casi singular (ADR 0011)."""
     if not np.all(np.isfinite(x)):
-        raise RuntimeError(
+        raise RuntimeError(  # clase C: señal de tangente singular; la capturan el bucle de Newton y los predictores del arco y del módulo de disipación (except RuntimeError)
             "La solución del sistema tangente no es finita (matriz singular o "
             "casi singular).")
     return x
@@ -475,7 +475,7 @@ class NewtonCorrector:
             # Validación temprana (revisión del diff del paso 2a, B9): sin
             # proveedor el veredicto sería el del constructor, que no ve la
             # rigidez de carga, no simétrica en general.
-            raise TypeError(
+            raise TypeError(  # clase C: mal uso del API: el corrector de un análisis con presión seguidora se construye con su proveedor de simetría
                 "NewtonCorrector: los términos de carga tienen presión seguidora y el corrector "
                 "no tiene proveedor de simetría; constrúyalo con "
                 "symmetry=assembler.tangent_symmetry (ADR 0047, punto 5).")
@@ -942,7 +942,7 @@ class NewtonCorrector:
                 return last
             alpha *= LINE_SEARCH_RHO
         if last is None:
-            raise inverted
+            raise inverted  # clase C: señal InadmissibleIterateError, sin marca a propósito (ADR 0049, punto 11); la captura el bucle de Newton, que abandona el paso
         if inverted is not None:
             # El último ensamblaje fue el de un punto no admisible, que dejó a
             # medias el estado de prueba de los elementos: se vuelve a
@@ -1055,7 +1055,7 @@ def _check_protocol(problem) -> None:
     missing = [name for name in _PROTOCOL if not callable(getattr(problem, name, None))]
     missing += [name for name in _PROTOCOL_ATTRIBUTES if not hasattr(problem, name)]
     if missing:
-        raise TypeError(
+        raise TypeError(  # clase C: error de programación de un solver: su problema de Newton no cumple el protocolo
             f"{type(problem).__name__} no cumple el protocolo NewtonProblem del "
             f"corrector compartido (ADR 0015): le faltan {missing}. roundoff_force(x, "
             f"state) es la escala del error de redondeo del residuo (ADR 0007, "

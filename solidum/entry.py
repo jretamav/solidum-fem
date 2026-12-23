@@ -31,7 +31,8 @@ from solidum.core.load_vector import LoadVector, as_load_vector, is_load
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
                                            reject_follower_loads, reject_perturbation,
-                                           static_perturbation, warn_follower_after_linear)
+                                           static_perturbation, warn_follower_after_linear,
+                                           UnsupportedStageError)
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
     HarmonicSolver,
     LinearSolver,
@@ -92,7 +93,7 @@ def _invoke_solve(solver: Any, F_applied: np.ndarray,
     if stage_kwargs:
         params = inspect.signature(solver.solve).parameters
         if not all(k in params for k in stage_kwargs):
-            raise ValueError(
+            raise UnsupportedStageError(
                 f"{type(solver).__name__} no admite etapas de carga (u0, "
                 f"constant_load): continuar un análisis exige un solver incremental "
                 f"(NonlinearSolver, ArcLengthSolver, IndirectDisplacementSolver)."
@@ -258,7 +259,7 @@ def _require_stage_assembler(previous, assembler_given: bool, where: str) -> Non
     """Un análisis sobre el estado de una etapa necesita el ensamblador de esa
     etapa: guarda el estado interno de los elementos (ADR 0026, 0031)."""
     if not assembler_given:
-        raise ValueError(
+        raise ValueError(  # clase C: mal uso del API de guion; las etapas del YAML pasan siempre su ensamblador
             f"{where}: con 'previous' pase también el 'assembler' de la etapa "
             f"anterior; guarda el estado interno de los elementos y uno nuevo "
             f"partiría del estado virgen.")
@@ -308,7 +309,7 @@ def run_modal(
         assembler = Assembler(domain)
     if solver is None:
         if n_modes is None:
-            raise ValueError(
+            raise ValueError(  # clase C: mal uso del API de guion (el lector construye el solver)
                 "run_modal: pasar `solver` o `n_modes` (no ambos None)."
             )
         solver = ModalSolver(assembler, n_modes=n_modes)
@@ -392,7 +393,7 @@ def run_transient(
         assembler = Assembler(domain)
     if solver is None:
         if t_end is None or dt is None:
-            raise ValueError(
+            raise ValueError(  # clase C: mal uso del API de guion (el lector construye el solver)
                 "run_transient: pasar `solver` o (`t_end` y `dt`)."
             )
         solver = NewmarkSolver(assembler, t_end=t_end, dt=dt, **solver_kwargs)
@@ -477,7 +478,7 @@ def run_thermal_transient(
         assembler = Assembler(domain)
     if solver is None:
         if dt is None or n_steps is None or (T_initial is None and previous is None):
-            raise ValueError(
+            raise ValueError(  # clase C: mal uso del API de guion (el lector construye el solver)
                 "run_thermal_transient: pasar `solver`, o bien `dt`, "
                 "`n_steps` y `T_initial` (o `previous`)."
             )
@@ -691,7 +692,7 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
     devuelve su resultado."""
     where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
     if kind == "static" and previous is not None and not isinstance(previous, SolveResult):
-        raise ValueError(
+        raise UnsupportedStageError(
             f"{where}: una etapa estática no puede continuar un análisis en el "
             f"tiempo (qué carga se mantiene y qué pasa con la velocidad son "
             f"decisiones físicas pendientes); sólo continúa otra estática.")
@@ -780,13 +781,13 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
         # Perturbación lineal alrededor del estado de la etapa que continúa
         # (ADR 0031): no lo cambia.
         if previous is not None and not isinstance(previous, (SolveResult, TransientResult)):
-            raise ValueError(
+            raise UnsupportedStageError(
                 f"{where}: un análisis {kind!r} linealiza alrededor de un estado "
                 f"mecánico; la etapa anterior es {type(previous).__name__}.")
         run_fn = {"modal": run_modal, "harmonic": run_harmonic,
                   "spectrum": run_response_spectrum}[kind]
         return run_fn(domain, assembler=assembler, solver=solver, previous=previous)
-    raise ValueError(
+    raise ValueError(  # clase C: PIPELINE_KIND fuera de _KNOWN_PIPELINE_KINDS (contrato del solver); todos los conocidos se despachan arriba
         f"{where}: tipo de análisis {kind!r} no admitido en una etapa.")
 
 
@@ -985,7 +986,7 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
 
     pipeline_kind = getattr(solver, "PIPELINE_KIND", "static")
     if pipeline_kind not in _KNOWN_PIPELINE_KINDS:
-        raise ValueError(
+        raise ValueError(  # clase C: contrato del solver (un PIPELINE_KIND que Solidum no despacha)
             f"run_yaml: PIPELINE_KIND={pipeline_kind!r} no reconocido en "
             f"{type(solver).__name__}. Valores válidos: "
             f"{sorted(_KNOWN_PIPELINE_KINDS)}."

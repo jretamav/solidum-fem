@@ -64,6 +64,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from solidum.constants import BACKWARD_ERROR_RTOL, SUSPECT_PIVOT_RTOL
+from solidum.core.errors import InvalidParameterError
 from solidum.math.linalg.base import normwise_backward_error, out_of_memory_error, pivot_ratios
 
 try:
@@ -95,7 +96,7 @@ class LDLTFactorized:
 
     def solve(self, b: np.ndarray) -> np.ndarray:
         if self._solve is None:
-            raise RuntimeError("LDLTFactorized: la factorización no está disponible.")
+            raise RuntimeError("LDLTFactorized: la factorización no está disponible.")  # clase C: invariante: sólo un factor no certificado carece de resolución, y stability._classify lo da por «no comprobado» sin resolver con él
         return self._solve(b)
 
     def release(self) -> None:
@@ -122,9 +123,9 @@ class LDLTSolver:
 
     def __init__(self, engine: str = "auto"):
         if engine not in ENGINES:
-            raise ValueError(f"LDLTSolver: motor desconocido {engine!r}; disponibles {ENGINES}.")
+            raise InvalidParameterError(f"LDLTSolver: motor desconocido {engine!r}; disponibles {ENGINES}.")
         if engine == "pardiso" and not _HAS_PARDISO:
-            raise ValueError("LDLTSolver: el motor 'pardiso' requiere pypardiso.")
+            raise InvalidParameterError("LDLTSolver: el motor 'pardiso' requiere pypardiso.")
         self.engine = ("pardiso" if _HAS_PARDISO else "superlu") if engine == "auto" else engine
 
     def solve(self, K: sp.spmatrix, b: np.ndarray) -> np.ndarray:
@@ -138,7 +139,7 @@ class LDLTSolver:
         K = sp.csr_matrix(K, dtype=np.float64)
         n = K.shape[0]
         if K.shape[0] != K.shape[1]:
-            raise ValueError(f"LDLTSolver: la matriz debe ser cuadrada (forma {K.shape}).")
+            raise ValueError(f"LDLTSolver: la matriz debe ser cuadrada (forma {K.shape}).")  # clase C: mal uso del API: la matriz que recibe del ensamblador es siempre cuadrada
         if n == 0:
             return LDLTFactorized(engine=self.engine, n_negative=0, n_small=0,
                                   backward_error=0.0, uncertified_reason=None,
@@ -258,7 +259,7 @@ def nearest_zero_scaled_eigenvalue(K, solve, *, residual: bool = False):
         w, V = spla.eigsh(A, k=1, sigma=0.0, which="LM", OPinv=Op, tol=1e-10, v0=v0,
                           maxiter=max(200, n), return_eigenvectors=True)
     except spla.ArpackNoConvergence as exc:
-        raise RuntimeError(f"ARPACK no convergió ({exc})") from exc
+        raise RuntimeError(f"ARPACK no convergió ({exc})") from exc  # clase C: señal; la captura stability._confirm (único consumidor), que deja el paso «indeterminado»
     mu = float(w[0])
     if not residual:
         return mu

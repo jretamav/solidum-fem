@@ -246,6 +246,20 @@ class ElementRegistry(Registry):
 
 
 class SolverRegistry(Registry):
+    """Solvers (métodos de solución).
+
+    **Contrato de construcción** (ADR 0049, punto 6; para todo solver, también
+    los de los módulos de usuario): construir un solver no cambia el
+    ensamblador ni el dominio, y su constructor no lee los apoyos ni los
+    grados de libertad libres (cambian entre etapas y con el contacto). El
+    constructor convierte y comprueba sus datos (tipos, dominios, rangos, los
+    bloques como ``rayleigh``) y lanza ``InvalidParameterError``; lo que
+    depende del modelo (el tamaño de un vector frente a los grados de
+    libertad, un nodo que existe) se comprueba al resolver. El lector del YAML
+    construye cada solver sólo para validarlo y lo descarta; las cargas que el
+    archivo le da (``F_func``, ``F_amplitude``) las deriva aparte, al calcular.
+    Lo vigila ``tests/test_solver_construction_contract.py``. No hay una clase
+    base de los solvers: todos pasan por este registro."""
     SPEC_KIND = "solver"
     YAML_LABEL = "solver"
 

@@ -24,7 +24,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from solidum.core.errors import AnalysisStoppedError
+from solidum.core.errors import AnalysisStoppedError, InvalidParameterError
 from solidum.logging import get_logger
 
 _log = get_logger("linalg.eigen")
@@ -163,7 +163,7 @@ class EigenSolver:
         """
         n = K.shape[0]
         if not (1 <= n_modes <= n):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"EigenSolver: n_modes={n_modes} fuera de rango. Debe cumplir "
                 f"1 ≤ n_modes ≤ {n} (= número de DOFs libres)."
             )
@@ -240,14 +240,14 @@ class EigenSolver:
 
         rows = M[zero]
         if rows.nnz and np.any(rows.data != 0.0):
-            raise fail("indefinite_mass",
+            raise fail("indefinite_mass",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                        "EigenSolver: la matriz de masa tiene filas con diagonal nula y "
                        "términos fuera de la diagonal no nulos: no es semidefinida "
                        "positiva.")
         if n_mass == 0:
-            raise fail("no_mass", "EigenSolver: ningún grado de libertad tiene masa.")
+            raise fail("no_mass", "EigenSolver: ningún grado de libertad tiene masa.")  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
         if n_modes > n_mass:
-            raise fail("too_many_modes",
+            raise fail("too_many_modes",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                        f"EigenSolver: se piden {n_modes} modos y sólo {n_mass} grados de "
                        f"libertad tienen masa (frecuencias finitas).")
 
@@ -259,7 +259,7 @@ class EigenSolver:
         try:
             lu_zz = spla.splu(K_zz)
         except RuntimeError as exc:
-            raise fail("massless_mechanism",
+            raise fail("massless_mechanism",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                        f"EigenSolver: los grados de libertad sin masa no tienen "
                        f"rigidez que los fije (K₀₀ singular: {exc}).") from exc
 
@@ -276,7 +276,7 @@ class EigenSolver:
             try:
                 vals, vecs = sla.eigh(K_hat, M_mm.toarray())
             except np.linalg.LinAlgError as exc:
-                raise fail("singular_mass",
+                raise fail("singular_mass",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                            f"EigenSolver: la matriz de masa de los grados de libertad "
                            f"con masa es singular ({exc}).") from exc
             vals, phi_m = vals[:n_modes], vecs[:, :n_modes]
@@ -288,7 +288,7 @@ class EigenSolver:
         phi[mass] = phi_m
         phi[zero] = -lu_zz.solve(np.asarray(K_zm @ phi_m))
         if not np.all(np.isfinite(phi)):
-            raise fail("massless_mechanism",
+            raise fail("massless_mechanism",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                        "EigenSolver: los grados de libertad sin masa no tienen rigidez "
                        "que los fije (K₀₀ singular a efectos numéricos).")
         return vals, phi
@@ -334,7 +334,7 @@ class EigenSolver:
         try:
             vals, vecs = self._eigsh(K_HAT, M_mm, n_modes, sigma, OPinv=OP)
         except spla.ArpackError as exc:
-            raise fail("singular_mass",
+            raise fail("singular_mass",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
                        f"EigenSolver: ARPACK no pudo resolver el problema condensado "
                        f"({exc}); la matriz de masa de los grados de libertad con masa "
                        f"puede ser singular.") from exc

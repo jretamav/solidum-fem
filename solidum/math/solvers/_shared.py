@@ -15,6 +15,7 @@
   multipunto con maestros (ADR 0004).
 """
 import inspect
+import math
 
 import numpy as np
 import scipy.sparse as sp
@@ -23,6 +24,7 @@ import scipy.sparse.linalg as spla
 from solidum.constants import CONVERGENCE_ROUNDOFF_FACTOR, INITIAL_CONDITION_MPC_RTOL
 from solidum.core.load_vector import (LoadVector, as_load_vector, equivalent_loads_of,
                                       is_follower_load)
+from solidum.core.errors import InvalidParameterError
 from solidum.logging import get_logger
 from solidum.math.convergence import roundoff_vector
 from solidum.math.linalg import IterativeNotConvergedError
@@ -31,6 +33,14 @@ from solidum.math.solvers.diagnostics import MasslessDofsError, SingularMassErro
 
 
 _log = get_logger("solvers")
+
+
+class UnsupportedStageError(InvalidParameterError, TypeError):
+    """Un análisis que no puede continuar el resultado que se le da (un
+    transitorio que continúa un modal, un térmico que continúa un mecánico):
+    en el YAML es una secuencia de etapas que su solver no admite, un dato
+    (ADR 0049, punto 7). Conserva ``TypeError``, la clase que lanzaba
+    ``continue_from``."""
 
 
 class TransientTerminationMixin:
@@ -155,19 +165,19 @@ class TransientTerminationMixin:
             static = False
         else:
             kind = "térmico" if self._is_thermal else "mecánico"
-            raise TypeError(
+            raise UnsupportedStageError(
                 f"{name}.continue_from: un análisis {kind} en el tiempo continúa un "
                 f"estático (SolveResult) o un transitorio del mismo tipo; se recibió "
                 f"{type(previous).__name__}.")
         if self._is_thermal:
             if getattr(self, "T_initial", None) is not None and not self._continuing:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}: T_initial y el análisis anterior (previous) se excluyen: "
                     f"la temperatura inicial es la final de aquél.")
             self.T_initial = np.array(state, dtype=float)
         else:
             if (self.u0 is not None or self.u0_dot is not None) and not self._continuing:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}: u0/u0_dot y el análisis anterior (previous) se excluyen: "
                     f"el estado inicial es el final de aquél.")
             self.u0 = np.array(state, dtype=float)
@@ -206,7 +216,7 @@ class TransientTerminationMixin:
             return None
         if not self._is_thermal and fixed_stiffness(self):
             if rayleigh is None:
-                raise TypeError(
+                raise TypeError(  # clase C: contrato interno entre el integrador y el mixin, no depende de los datos
                     f"{type(self).__name__}: un integrador de rigidez fija pasa su Rayleigh "
                     f"(α, β) a _carried_acceleration (ADR 0048 punto 9).")
             prev = self._continued
@@ -244,13 +254,30 @@ class TransientTerminationMixin:
         return as_load_vector(F if raw is None else raw)
 
     def _number_of_steps(self, dt: float) -> int:
-        """Pasos de ``t_start`` a ``t_end`` (instante final absoluto)."""
+        """Pasos de ``t_start`` a ``t_end`` (instante final absoluto).
+
+        Red al calcular de lo que se decide con los datos (ADR 0049, paso 4):
+        ``t_end`` no posterior al instante en que empieza y ``dt`` mayor que
+        la duración (decisión D7 del usuario), con la marca de entrada. Si la
+        duración no es múltiplo de ``dt``, el análisis termina en el primer
+        instante que llega a ``t_end`` o lo pasa (:func:`transient_final_time`)
+        y lo avisa en una línea (D7)."""
+        name = type(self).__name__
         if not self.t_end > self.t_start:
-            raise ValueError(
-                f"{type(self).__name__}: t_end = {self.t_end:.6g} no es posterior al "
+            raise InvalidParameterError(
+                f"{name}: t_end = {self.t_end:.6g} no es posterior al "
                 f"instante en que empieza el análisis, t_start = {self.t_start:.6g}. "
                 f"Al continuar un transitorio, t_end es el instante final absoluto.")
-        return number_of_steps(self.t_end - self.t_start, dt)
+        problem = step_exceeds_duration(self.t_start, self.t_end, dt)
+        if problem is not None:
+            raise InvalidParameterError(f"{name}: {problem}")
+        n = number_of_steps(self.t_end - self.t_start, dt)
+        t_final = transient_final_time(self.t_start, self.t_end, dt)
+        if not _whole_steps(self.t_end - self.t_start, dt):
+            _log.warning(
+                f"{name}: el análisis termina en t = {t_final:.6g}, después de "
+                f"t_end = {self.t_end:.6g}: la duración no es múltiplo de dt = {dt:.6g}.")
+        return n
 
     def _check_initial_equilibrium(self, T_op, F_int_red, K, u0) -> None:
         """Al continuar un estático, el estado inicial debe equilibrar la carga
@@ -309,12 +336,12 @@ def reject_perturbation(previous, where: str, *, allow_time_continuation: bool =
     if isinstance(previous, TransientResult):
         if allow_time_continuation:
             return
-        raise ValueError(
+        raise InvalidParameterError(
             f"{where}: 'previous' es un tramo de un integrador lineal sobre una etapa no "
             f"lineal (una perturbación en el tiempo, ADR 0048), que no cambia el estado de "
             f"los elementos; sólo otro integrador lineal lo continúa en el tiempo. Para "
             f"cualquier otro análisis, continúe la etapa sobre la que se calculó.")
-    raise ValueError(
+    raise InvalidParameterError(
         f"{where}: 'previous' es una perturbación lineal (un LinearSolver sobre "
         f"una etapa, ADR 0031), que no cambia el estado de los elementos; "
         f"continúe la etapa sobre la que se calculó.")
@@ -360,13 +387,13 @@ class LinearizedStateMixin:
         elif isinstance(previous, TransientResult):
             U = previous.u_history[:, -1]
         else:
-            raise TypeError(
+            raise UnsupportedStageError(
                 f"{type(self).__name__}.continue_from: se esperaba un resultado "
                 f"estático (SolveResult) o un transitorio mecánico "
                 f"(TransientResult); se recibió {type(previous).__name__}.")
         U = np.asarray(U, dtype=float).ravel()
         if U.size != self.assembler.ndof:
-            raise ValueError(
+            raise ValueError(  # clase C: el estado de otro modelo sólo lo puede pasar un guion; las etapas del YAML comparten el modelo
                 f"{type(self).__name__}.continue_from: el estado tiene {U.size} grados "
                 f"de libertad y el modelo {self.assembler.ndof}; ¿otro modelo?")
         self._previous = previous
@@ -515,22 +542,37 @@ def follower_capable_solvers() -> tuple[list[str], list[str]]:
     return follows, linear
 
 
-def follower_unsupported_error(solver_name: str) -> "UnsupportedFollowerLoadError":
-    """Error de un análisis que no admite la presión seguidora (texto E3).
-    El tipo de retorno anotado lo lee la guarda de los constructores
-    (``tests/test_constructor_errors_are_marked.py``)."""
-    from solidum.core.follower_load import UnsupportedFollowerLoadError
+def follower_unsupported_text() -> str:
+    """Texto E3 (ADR 0047), sin el análisis delante: lo ponen
+    :func:`follower_unsupported_error` o el envoltorio del constructor."""
     follows, linear = follower_capable_solvers()
     applies = (f"; {', '.join(linear)} la aplica{'n' if len(linear) > 1 else ''} sobre la "
                f"geometría inicial" if linear else "")
-    return UnsupportedFollowerLoadError(
-        f"{solver_name}: la carga tiene presión seguidora (actúa sobre la cara deformada) y "
-        f"este análisis todavía no la admite. La siguen a la cara: {', '.join(follows)}"
-        f"{applies}. Para una presión muerta: follower: false en el YAML, o la tracción "
-        f"−p·n en Python (compute_edge_traction, compute_face_traction).")
+    return (f"la carga tiene presión seguidora (actúa sobre la cara deformada) y "
+            f"este análisis todavía no la admite. La siguen a la cara: {', '.join(follows)}"
+            f"{applies}. Para una presión muerta: follower: false en el YAML, o la tracción "
+            f"−p·n en Python (compute_edge_traction, compute_face_traction).")
 
 
-def follower_base_error(solver_name: str):
+def follower_unsupported_error(solver_name: str) -> "UnsupportedFollowerLoadError":
+    """Error de un análisis que no admite la presión seguidora (texto E3)
+    al calcular: análisis detenido. El tipo de retorno anotado lo leen las
+    guardas de los errores."""
+    from solidum.core.follower_load import UnsupportedFollowerLoadError
+    return UnsupportedFollowerLoadError(f"{solver_name}: {follower_unsupported_text()}")
+
+
+def reject_follower_loads_at_construction(solver, *loads) -> None:
+    """Guarda E3 de una carga que recibe el **constructor** (la amplitud del
+    armónico): un dato inválido, :class:`FollowerLoadInputError` con el texto
+    E3; el envoltorio del constructor pone el análisis delante (R3 del ADR
+    0049)."""
+    from solidum.core.follower_load import FollowerLoadInputError
+    if follower_mode(solver) is None and any(is_follower_load(F) for F in loads):
+        raise FollowerLoadInputError(follower_unsupported_text())
+
+
+def follower_base_error(solver_name: str) -> "UnsupportedFollowerLoadError":
     """Error de un análisis de rigidez fija sobre un estado con presión
     seguidora (texto E4; base capturada con presión, paso 4 del ADR 0047)."""
     from solidum.core.follower_load import UnsupportedFollowerLoadError
@@ -540,7 +582,7 @@ def follower_base_error(solver_name: str):
         f"todavía no está disponible.")
 
 
-def follower_new_load_error(solver_name: str):
+def follower_new_load_error(solver_name: str) -> "UnsupportedFollowerLoadError":
     """Error de una presión seguidora **nueva** aplicada con un análisis de
     rigidez fija sobre una etapa no lineal (texto E5; perturbación, paso 4
     del ADR 0047; revisión del diff del paso 2a, A3: E4 habla de la etapa
@@ -855,6 +897,83 @@ except ImportError:
 # binario (``3 * 0.1 / 0.1 = 3.0000000000000004``). Sin ella ``ceil`` añade
 # un paso espurio en una fracción apreciable de las parejas ``(n, dt)``.
 _STEP_COUNT_RTOL = 1.0e-9
+#: Pasos que caben en un entero de 64 bits (con margen): más es un dato que
+#: no describe un análisis (``t_end: 1e308``).
+_MAX_STEPS = float(2 ** 62)
+
+
+def step_exceeds_duration(t_start: float, t_end: float, dt: float) -> str | None:
+    """Texto del problema de un ``dt`` mayor que la duración ``t_end − t_start``
+    de un transitorio que integra hasta ``t_end`` (decisión D7 del usuario,
+    ADR 0049, 2026-12-23), o ``None``. Con un solo paso hasta
+    ``t_start + dt`` el análisis terminaría después de ``t_end``, con la
+    carga evaluada fuera de lo declarado. Lo llaman el constructor del
+    solver (con ``t_start = 0``: sin continuar otro análisis) y
+    ``_number_of_steps`` al calcular (con el instante en que empieza)."""
+    duration = float(t_end) - float(t_start)
+    if not duration > 0.0 or float(dt) <= duration * (1.0 + _STEP_COUNT_RTOL):
+        return None
+    if t_start == 0.0:
+        span = f"t_end = {t_end:.6g}"
+    else:
+        span = f"t_end − t_start = {t_end:.6g} − {t_start:.6g} = {duration:.6g}"
+    return (f"dt = {dt:.6g} es mayor que la duración del análisis, {span}: con un solo "
+            f"paso terminaría en t = {t_start + dt:.6g}, con la carga evaluada después de "
+            f"t_end.")
+
+
+def transient_final_time(t_start: float, t_end: float, dt: float) -> float:
+    """Instante en que termina un transitorio de ``t_start`` a ``t_end`` con
+    paso ``dt``: ``t_start + n·dt`` con ``n`` de :func:`number_of_steps`, la
+    misma aritmética que el último instante de ``t_history``. Si la duración
+    no es múltiplo de ``dt``, es el primer instante que llega a ``t_end`` o
+    lo pasa. Una sola función para los solvers y el plan de etapas
+    (revisión del plan del paso 4 del ADR 0049, K2)."""
+    n = number_of_steps(float(t_end) - float(t_start), dt)
+    return float(t_start + np.linspace(0.0, n * dt, n + 1)[-1])
+
+
+def _whole_steps(duration: float, dt: float) -> bool:
+    """¿La duración es un número entero de pasos? La misma regla adimensional
+    con que :func:`number_of_steps` decide no añadir un paso: no depende de
+    las unidades de tiempo (revisión del diff del paso 4a, L4)."""
+    ratio = float(duration) / float(dt)
+    return abs(ratio - round(ratio)) <= _STEP_COUNT_RTOL * max(1.0, abs(ratio))
+
+
+def initial_vector(value, ndof: int, name: str, solver: str) -> np.ndarray:
+    """Condición inicial global ``(ndof,)`` de un transitorio: ceros si es
+    ``None``; si no, el arreglo ya convertido por el constructor
+    (:func:`~solidum.core.parameters.float_array`), con su tamaño frente a
+    los grados de libertad del modelo, que el constructor no conoce (un
+    guion puede construir el solver antes de numerar). Un tamaño distinto
+    es un dato inválido (ADR 0049, paso 4)."""
+    if value is None:
+        return np.zeros(ndof)
+    array = np.asarray(value, dtype=float).reshape(-1)
+    if array.size != ndof:
+        raise InvalidParameterError(
+            f"{solver}: {name} tiene {array.size} componentes y el modelo tiene {ndof} "
+            f"grados de libertad.")
+    return array.copy()
+
+
+def initial_state_error(solver, exc, t: float
+                        ) -> "InvalidParameterError | InadmissibleInitialStateError":
+    """Error de un estado inicial no admisible evaluado **fuera del
+    corrector** (``F_int(u₀)`` de un transitorio no lineal; ADR 0049, punto
+    11, H4). Si la condición inicial es un dato del usuario (``u0``, sin
+    continuar otra etapa), es un dato inválido: la marca de entrada. Si el
+    análisis continúa otra etapa, el estado no lo escribió el usuario: se
+    detiene el análisis (:class:`InadmissibleInitialStateError`; revisión
+    del plan del paso 4, K10). ``exc`` lleva la causa y el elemento."""
+    from solidum.math.solvers.diagnostics import InadmissibleInitialStateError
+    name = type(solver).__name__
+    if getattr(solver, "_continuing", False):
+        return InadmissibleInitialStateError(time=t, extra_message=f"{name}: {exc}")
+    return InvalidParameterError(
+        f"{name}: la condición inicial (u0, u0_dot) lleva a un estado que el modelo no "
+        f"admite: {exc}")
 
 
 def number_of_steps(t_end: float, dt: float) -> int:
@@ -866,12 +985,14 @@ def number_of_steps(t_end: float, dt: float) -> int:
     pasos y el instante final es ``t_end`` y no ``t_end + dt``.
     """
     if dt <= 0.0:
-        raise ValueError(f"dt={dt} debe ser > 0.")
+        raise InvalidParameterError(f"dt={dt} debe ser > 0.")
     ratio = float(t_end) / float(dt)
+    if not math.isfinite(ratio) or ratio > _MAX_STEPS:
+        raise InvalidParameterError(
+            f"t_end/dt = {t_end:.6g}/{dt:.6g} no es un número de pasos representable.")
     nearest = round(ratio)
     if abs(ratio - nearest) <= _STEP_COUNT_RTOL * max(1.0, abs(ratio)):
         return int(nearest)
-    import math
     return int(math.ceil(ratio))
 
 

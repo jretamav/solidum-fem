@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from solidum.core.errors import InvalidParameterError
 from solidum.core.follower_load import FollowerLoad
 from solidum.core.load_vector import LoadVector
 from solidum.math.follower_pressure import evaluate_load
@@ -73,7 +74,7 @@ def make_stage(assembler, u0, constant_load, solver_name: str) -> Stage:
         # seguidora no es un arreglo; se valida su tamaño y se conserva.
         if isinstance(value, FollowerLoad):
             if value.ndof != ndof:
-                raise ValueError(f"{solver_name}: {name} tiene {value.ndof} componentes y el "
+                raise InvalidParameterError(f"{solver_name}: {name} tiene {value.ndof} componentes y el "
                                  f"modelo {ndof} grados de libertad.")
             return value
         if isinstance(value, LoadVector):
@@ -84,10 +85,10 @@ def make_stage(assembler, u0, constant_load, solver_name: str) -> Stage:
     def as_vector(value, name):
         arr = np.asarray(value, dtype=float).reshape(-1)
         if arr.size != ndof:
-            raise ValueError(f"{solver_name}: {name} tiene {arr.size} componentes y el "
+            raise InvalidParameterError(f"{solver_name}: {name} tiene {arr.size} componentes y el "
                              f"modelo {ndof} grados de libertad.")
         if not np.all(np.isfinite(arr)):
-            raise ValueError(f"{solver_name}: {name} tiene valores no finitos.")
+            raise InvalidParameterError(f"{solver_name}: {name} tiene valores no finitos.")
         return arr.copy()
 
     U0 = np.zeros(ndof) if u0 is None else as_vector(u0, "u0")

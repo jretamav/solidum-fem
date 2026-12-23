@@ -278,6 +278,39 @@ class ExplicitInadmissibleStateError(InadmissibleIterateStopError):
         return "\n".join(parts)
 
 
+class InadmissibleInitialStateError(InadmissibleIterateStopError):
+    """El estado del que parte un transitorio no lineal que **continúa** otra
+    etapa no es admisible con su cinemática (ADR 0049, punto 11, «Fuera del
+    corrector»; revisión del plan del paso 4, K10): el estado final de una
+    etapa de rigidez fija (lineal) se evalúa aquí por primera vez con la
+    cinemática no lineal y puede invertir un elemento. No es un dato del
+    usuario (no escribió ese estado): detiene el análisis antes del primer
+    paso. Si la condición inicial es un dato (``u0``), el error es de entrada
+    (:func:`~solidum.math.solvers._shared.initial_state_error`)."""
+
+    def __init__(self, *, time: float, extra_message: str = ""):
+        self.hint = (
+            "El análisis parte del estado final de la etapa anterior, y ese estado no es "
+            "admisible con la cinemática de este análisis (la causa, en «Detalle»): se "
+            "calculó con otra formulación y aquí se evalúa por primera vez."
+        )
+        super().__init__(
+            last_residual=float("nan"), last_delta=float("nan"),
+            last_load_factor=float(time), n_bisections=0,
+            extra_message=extra_message,
+        )
+
+    def __str__(self) -> str:
+        parts = [
+            f"[{self.mode}] El estado inicial del análisis no es admisible.",
+            f"  Instante: t = {self.last_load_factor:.6g}",
+            f"  Hint: {self.hint}",
+        ]
+        if self.extra_message:
+            parts.append(f"  Detalle: {self.extra_message}")
+        return "\n".join(parts)
+
+
 class TimeIntegrationInstabilityError(SolverDivergedError):
     """La integración en el tiempo se volvió inestable (ADR 0025).
 

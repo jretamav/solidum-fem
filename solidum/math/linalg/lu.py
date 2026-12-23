@@ -9,7 +9,7 @@ import scipy.sparse.linalg as spla
 
 from solidum.constants import SLOW_FACTORIZATION_SECONDS, SUSPECT_PIVOT_RTOL
 from solidum.logging import get_logger
-from solidum.math.linalg.base import out_of_memory_error, pivot_ratios
+from solidum.math.linalg.base import SingularSystemError, out_of_memory_error, pivot_ratios
 
 _log = get_logger("linalg")
 _slow_warning_emitted = False
@@ -98,7 +98,7 @@ class LUSolver:
         # se vigila además que la solución sea finita.
         x = self.factorize(K).solve(b)
         if not np.all(np.isfinite(x)):
-            raise RuntimeError(
+            raise SingularSystemError(
                 "LUSolver: la solución no es finita (matriz singular o casi "
                 "singular)."
             )
@@ -116,7 +116,11 @@ class LUSolver:
         except RuntimeError as exc:
             if "memory" in str(exc).lower():
                 raise out_of_memory_error(K_csc.shape[0], "SuperLU") from exc
-            raise
+            # Factor exactamente singular: la misma clase que Pardiso (sigue
+            # siendo RuntimeError, la que capturan el Newton y la red de
+            # seguridad); donde nadie la captura, el análisis se detiene con el
+            # mensaje (revisión del diff del paso 4a del ADR 0049, L3).
+            raise SingularSystemError(f"LUSolver: {exc} (matriz singular).") from exc
         if self.suggest_faster_backend:
             _suggest_pardiso_if_slow(time.perf_counter() - t0, K_csc.shape[0])
         return LUFactorized(lu, diag=K_csc.diagonal())

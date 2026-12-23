@@ -4,7 +4,7 @@ from typing import Annotated, List
 
 import numpy as np
 
-from solidum.core.element import Element
+from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.parameters import Positive
@@ -244,11 +244,7 @@ class Frame2DEuler(Frame2DLine, FrameSectionMixin, Element):
         -------
         np.ndarray, shape (6, 6)
         """
-        if lumping not in ("lumped", "consistent"):
-            raise NotImplementedError(
-                f"Frame2DEuler.compute_mass_matrix: lumping='{lumping}' no "
-                f"soportado. Valores admitidos: 'consistent', 'lumped'."
-            )
+        validate_lumping_kwarg(lumping, type(self).__name__)
         rhoA = self._linear_density()
         if lumping == "lumped":
             M_local = _frame2d_lumped_mass_local(rhoA, self.L0)

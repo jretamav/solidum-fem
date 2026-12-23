@@ -212,13 +212,13 @@ def _pcg(K: sp.csr_matrix, r0: np.ndarray, apply_M, tol_abs: float,
     z = apply_M(r)
     rz = float(r @ z)
     if rz <= 0.0:
-        raise _NegativeCurvature
+        raise _NegativeCurvature  # clase C: señal interna; la captura IterativeFactorized.solve, único llamador de _solve_cg, y sigue con MINRES
     p = z.copy()
     for k in range(1, max_iter + 1):
         Kp = K @ p
         pKp = float(p @ Kp)
         if pKp <= 0.0:
-            raise _NegativeCurvature
+            raise _NegativeCurvature  # clase C: señal interna; la captura IterativeFactorized.solve, único llamador de _solve_cg, y sigue con MINRES
         alpha = rz / pKp
         d += alpha * p
         r -= alpha * Kp
@@ -227,7 +227,7 @@ def _pcg(K: sp.csr_matrix, r0: np.ndarray, apply_M, tol_abs: float,
         z = apply_M(r)
         rz_new = float(r @ z)
         if rz_new <= 0.0:
-            raise _NegativeCurvature
+            raise _NegativeCurvature  # clase C: señal interna; la captura IterativeFactorized.solve, único llamador de _solve_cg, y sigue con MINRES
         p = z + (rz_new / rz) * p
         rz = rz_new
     return d, max_iter, False
@@ -301,7 +301,11 @@ class IterativeFactorized:
                 try:
                     x = self._solve_minres(b, b_norm)
                 except IterativeNotConvergedError:
-                    raise exc from None
+                    # Se informa la de CG, la del método pedido.
+                    raise IterativeNotConvergedError(
+                        method=exc.method, preconditioner=exc.preconditioner,
+                        iterations=exc.iterations, relative_residual=exc.relative_residual,
+                        rtol=exc.rtol, size=exc.size) from None
                 # MINRES resolvió lo que CG no: la matriz es la misma en las
                 # siguientes resoluciones, así que se sigue con MINRES.
                 self.method = "minres"
@@ -395,7 +399,7 @@ class IterativeSolver:
                  rtol: float = ITERATIVE_RTOL, max_iter: int = ITERATIVE_MAX_ITER):
         preconditioner = str(preconditioner).lower()
         if preconditioner not in PRECONDITIONERS:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"IterativeSolver: precondicionador '{preconditioner}' desconocido. "
                 f"Disponibles: {list(PRECONDITIONERS)}."
             )
@@ -405,9 +409,9 @@ class IterativeSolver:
                 "elija 'none' o 'jacobi' (en Windows con Python sin binarios de pyamg, ver el "
                 "anexo de la capa algebraica del manual)", reason=PYAMG_UNAVAILABLE_REASON))
         if not (0.0 < float(rtol) < 1.0):
-            raise ValueError(f"IterativeSolver: rtol={rtol} fuera de (0, 1).")
+            raise InvalidParameterError(f"IterativeSolver: rtol={rtol} fuera de (0, 1).")
         if int(max_iter) < 1:
-            raise ValueError(f"IterativeSolver: max_iter={max_iter} debe ser ≥ 1.")
+            raise InvalidParameterError(f"IterativeSolver: max_iter={max_iter} debe ser ≥ 1.")
         self.props = props
         self.preconditioner = preconditioner
         self.rtol = float(rtol)

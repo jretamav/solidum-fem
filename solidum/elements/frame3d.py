@@ -17,7 +17,7 @@ from typing import Annotated, List
 
 import numpy as np
 
-from solidum.core.element import Element
+from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.core.parameters import Positive
@@ -498,11 +498,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         -------
         np.ndarray, shape (12, 12)
         """
-        if lumping not in ("lumped", "consistent"):
-            raise NotImplementedError(
-                f"Frame3D.compute_mass_matrix: lumping='{lumping}' no "
-                f"soportado. Valores admitidos: 'consistent', 'lumped'."
-            )
+        validate_lumping_kwarg(lumping, type(self).__name__)
         props = self._mass_properties()
         if lumping == "lumped":
             M_local = self._build_local_mass_lumped(*props)

@@ -41,6 +41,7 @@ from typing import Annotated, Callable
 
 import numpy as np
 
+from solidum.core.element import check_lumping
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.modal_response import (
     combine_modal,
@@ -61,7 +62,7 @@ from solidum.results import (
     reactions_from_residual,
 )
 from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import NonNegative, Positive
+from solidum.core.parameters import NonNegative, Positive, check_keywords, float_array
 
 
 def spectrum_from_sa(spectrum_sa_fn: Callable[[float], float]) -> Callable[[float], float]:
@@ -119,21 +120,17 @@ def spectrum_tabulated(
     callable
         ``S_d(ω) -> float``.
     """
-    periods = np.asarray(periods, dtype=float).ravel()
-    values = np.asarray(values, dtype=float).ravel()
+    periods = float_array(periods, "periods").ravel()
+    values = float_array(values, "values").ravel()
     if periods.size != values.size:
-        raise ValueError(
-            f"spectrum_tabulated: periods.size ({periods.size}) "
-            f"!= values.size ({values.size})."
+        raise InvalidParameterError(
+            f"periods y values tienen tamaños distintos ({periods.size} y {values.size})."
         )
     if np.any(np.diff(periods) <= 0.0):
-        raise ValueError(
-            "spectrum_tabulated: periods deben ser estrictamente crecientes."
-        )
+        raise InvalidParameterError("periods deben ser estrictamente crecientes.")
     if kind not in ("Sd", "Sa"):
-        raise ValueError(
-            f"spectrum_tabulated: kind='{kind}' no admitido. "
-            f"Valores válidos: 'Sd', 'Sa'."
+        raise InvalidParameterError(
+            f"kind='{kind}' no admitido. Valores válidos: 'Sd', 'Sa'."
         )
 
     def interp_T(T: float) -> float:
@@ -160,6 +157,59 @@ def spectrum_tabulated(
         return Sa / (omega * omega)
 
     return Sd_from_Sa
+
+
+
+def _direction_block(dof_name: str) -> str:
+    """Forma ``{dof_name: ux}`` de ``direction``."""
+    return dof_name
+
+
+def _tabulated_block(type: str, periods: list, values: list,  # noqa: A002 — clave del dato
+                     kind: str = "Sd") -> Callable[[float], float]:
+    """Forma ``{type: tabulated, periods, values, kind}`` del espectro."""
+    return spectrum_tabulated(periods=periods, values=values, kind=kind)
+
+
+def _constant_block(type: str, Sa: float) -> Callable[[float], float]:  # noqa: A002
+    """Forma ``{type: constant_acceleration, Sa}`` del espectro."""
+    Sa = float(Sa)
+    return spectrum_from_sa(lambda _w: Sa)
+
+
+_SPECTRUM_TYPES = {"tabulated": _tabulated_block, "constant_acceleration": _constant_block}
+
+
+def _converted_direction(raw):
+    """``direction`` del dato: el nombre de un grado de libertad (un mapa
+    ``{dof_name: ...}``) o un vector de números finitos."""
+    if isinstance(raw, dict):
+        try:
+            return _direction_block(**check_keywords(_direction_block, raw))
+        except InvalidParameterError as exc:
+            raise exc.locate("direction", raw) from None
+    return float_array(raw, "direction").ravel()
+
+
+def _converted_spectrum(raw) -> Callable[[float], float]:
+    """El espectro del dato: una función ``S_d(ω)`` (guion) o un mapa con
+    ``type``; sus claves, tipos y valores se comprueban aquí."""
+    if callable(raw):
+        return raw
+    if not isinstance(raw, dict):
+        raise InvalidParameterError(
+            f"spectrum debe ser un mapa con 'type' o una función "
+            f"(se recibió {type(raw).__name__}).")
+    stype = raw.get("type")
+    block = _SPECTRUM_TYPES.get(stype) if isinstance(stype, str) else None
+    if block is None:
+        raise InvalidParameterError(
+            f"spectrum: type={stype!r} no admitido. Valores: "
+            f"{', '.join(repr(k) for k in _SPECTRUM_TYPES)}.")
+    try:
+        return block(**check_keywords(block, raw))
+    except InvalidParameterError as exc:
+        raise exc.locate("spectrum", raw) from None
 
 
 @SolverRegistry.register
@@ -238,63 +288,40 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
         self.n_modes = int(n_modes)
         self.direction_raw = direction
         self.spectrum_raw = spectrum
+        # Conversiones al construir (ADR 0049, paso 4): la forma de la
+        # dirección y el espectro; lo que depende del modelo (el nombre del
+        # grado de libertad, el tamaño del vector), al resolver.
+        self._direction = _converted_direction(direction)
+        self._spectrum = _converted_spectrum(spectrum)
         self.combination = combination
         self.damping = float(damping)
         self.sigma = float(sigma)
+        check_lumping(lumping)       # al construir (ADR 0049, paso 4)
         self.lumping = str(lumping)
 
     def _resolve_direction(self) -> np.ndarray:
-        """Resuelve el vector de excitación rígida desde el formato de
-        entrada (ndarray directo o dict ``{"dof_name": ...}``).
-        """
+        """El vector de excitación rígida: el del dato (ya convertido al
+        construir) o el unitario del grado de libertad ``dof_name``, con lo
+        que depende del modelo."""
         ndof = self.assembler.ndof
-        raw = self.direction_raw
-        if isinstance(raw, dict):
-            dof_name = raw.get("dof_name")
-            if dof_name is None:
-                raise ValueError(
-                    "ResponseSpectrumSolver.direction: dict requiere "
-                    "clave 'dof_name' (e.g. 'ux'). Recibido: "
-                    f"{list(raw.keys())}."
-                )
+        raw = self._direction
+        if isinstance(raw, str):
             try:
-                return dof_unit_vector(self.assembler.domain, dof_name, ndof)
+                return dof_unit_vector(self.assembler.domain, raw, ndof)
             except ValueError as exc:
-                raise ValueError(f"ResponseSpectrumSolver.direction: {exc}") from None
-        r = np.asarray(raw, dtype=float).ravel()
-        if r.size != ndof:
-            raise ValueError(
-                f"ResponseSpectrumSolver.direction: shape {r.shape} "
-                f"!= ndof={ndof}."
+                raise InvalidParameterError(
+                    f"ResponseSpectrumSolver: direction: {exc}") from None
+        if raw.size != ndof:
+            raise InvalidParameterError(
+                f"ResponseSpectrumSolver: direction tiene {raw.size} componentes y el "
+                f"modelo tiene {ndof} grados de libertad."
             )
-        return r
+        return raw
 
     def _resolve_spectrum(self) -> Callable[[float], float]:
-        """Resuelve el espectro desde el formato de entrada (callable o
-        dict descriptivo).
-        """
-        raw = self.spectrum_raw
-        if callable(raw):
-            return raw
-        if isinstance(raw, dict):
-            stype = raw.get("type")
-            if stype == "tabulated":
-                return spectrum_tabulated(
-                    periods=raw["periods"],
-                    values=raw["values"],
-                    kind=raw.get("kind", "Sd"),
-                )
-            if stype == "constant_acceleration":
-                Sa_const = float(raw["Sa"])
-                return spectrum_from_sa(lambda _w: Sa_const)
-            raise ValueError(
-                f"ResponseSpectrumSolver.spectrum: type='{stype}' "
-                f"no admitido. Valores: 'tabulated', 'constant_acceleration'."
-            )
-        raise ValueError(
-            f"ResponseSpectrumSolver.spectrum: tipo no admitido "
-            f"({type(raw).__name__}). Debe ser callable o dict."
-        )
+        """El espectro ``S_d(ω)``, ya convertido al construir."""
+        return self._spectrum
+
 
     def solve(self) -> ResponseSpectrumResult:
         _log.info("--- INICIANDO SOLVER RESPONSE SPECTRUM ---")

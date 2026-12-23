@@ -88,6 +88,7 @@ lateral con la gravedad ya aplicada.
 from __future__ import annotations
 
 import math
+import numbers
 
 import numpy as np
 
@@ -120,6 +121,7 @@ from solidum.math.solvers.model_checks import (
 from solidum.math.solvers.stages import Stage, check_initial_equilibrium, make_stage
 from solidum.registry import SolverRegistry
 from solidum.core.errors import InvalidParameterError
+from solidum.core.parameters import integer_id
 
 # |cᵀ·du_t| por debajo de esta fracción de ‖c‖·‖du_t‖: la magnitud
 # controlada no responde a la carga y ``Δλ`` no está determinado.
@@ -133,7 +135,7 @@ def normalize_control(control) -> list[tuple]:
     """Lista de ``(nodo, dof, coef)`` validada en forma (no en existencia: los
     nodos y sus grados de libertad se comprueban al resolver). Cada término es
     una tupla ``(nodo, dof, coef)`` o un dict ``{node, dof, coef}``."""
-    if isinstance(control, dict) or not control:
+    if not isinstance(control, (list, tuple)) or not control:
         raise InvalidParameterError(
             "'control' debe ser una lista no vacía de términos "
             "(nodo, dof, coef), p. ej. [(b, 'ux', 1.0), (a, 'ux', -1.0)].")
@@ -153,7 +155,18 @@ def normalize_control(control) -> list[tuple]:
                 raise InvalidParameterError(
                     f"el término {k} de 'control' debe ser (nodo, dof, "
                     f"coef) o {{node, dof, coef}}; recibido {term!r}.") from None
+        # Conversión al construir (ADR 0049, paso 4; revisión del diff, L2):
+        # un número (no un booleano ni un texto) y un nodo que es un id entero
+        # o un objeto nodo del guion.
+        if isinstance(coef, (bool, np.bool_)) or not isinstance(coef, numbers.Real):
+            raise InvalidParameterError(
+                f"coef {coef!r} del término {k} de 'control' debe ser un número.")
         coef = float(coef)
+        if not hasattr(node, "dofs"):
+            node_id, problem = integer_id(node)
+            if problem is not None:
+                raise InvalidParameterError(f"node del término {k} de 'control' {problem}.")
+            node = node_id
         if not isinstance(dof, str):
             raise InvalidParameterError(f"dof {dof!r} del término {k} debe ser un nombre ('ux', …).")
         if not math.isfinite(coef) or coef == 0.0:
@@ -358,7 +371,7 @@ class _ArcProblem:
             c = np.dot(dU_new, dU_new) - self.dl ** 2
             det = b ** 2 - 4.0 * a * c
             if det < 0:
-                raise CorrectionAborted("Raíces imaginarias. La solución diverge del arco.")
+                raise CorrectionAborted("Raíces imaginarias. La solución diverge del arco.")  # clase C: señal que captura NewtonCorrector (abandona el paso)
             ddl1 = (-b + np.sqrt(det)) / (2.0 * a)
             ddl2 = (-b - np.sqrt(det)) / (2.0 * a)
             # Raíz que produce el menor ángulo con el incremento previo.
@@ -369,12 +382,12 @@ class _ArcProblem:
         if self.mode == "indirect":
             denom = float(self.c @ du_t)
             if abs(denom) <= _INSENSITIVE_RTOL * np.linalg.norm(self.c) * np.linalg.norm(du_t):
-                raise CorrectionAborted(
+                raise CorrectionAborted(  # clase C: señal que captura NewtonCorrector (abandona el paso)
                     "cᵀ·du_t ≈ 0: la magnitud controlada no responde a la carga en "
                     "este estado; el paso no determina Δλ.")
             ddlambda = (self.dl - float(self.c @ (dU_iter + du_R))) / denom
             return du_R + ddlambda * du_t, ddlambda
-        raise ValueError(f"_ArcProblem: modo desconocido {self.mode!r}.")
+        raise ValueError(f"_ArcProblem: modo desconocido {self.mode!r}.")  # clase C: invariante interno (el solver sólo crea los dos modos)
 
 
 @SolverRegistry.register
@@ -610,17 +623,17 @@ class ArcLengthSolver:
             if not hasattr(node, 'dofs'):
                 node_obj = domain.get_node(node)
                 if node_obj is None:
-                    raise ValueError(
+                    raise InvalidParameterError(
                         f"{name}: el nodo {node!r} de 'control' no existe en el modelo.")
                 node = node_obj
             if dof not in node.dofs:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}: el nodo {node.id} no tiene el grado de libertad {dof!r}; "
                     f"tiene {sorted(node.dofs)}.")
             index = node.dofs[dof]
             row = T.data[T.indptr[index]:T.indptr[index + 1]]
             if not np.any(row):
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{name}: el grado de libertad {dof!r} del nodo {node.id} está "
                     f"prescrito (apoyo, o esclavo de una restricción multipunto cuyos "
                     f"maestros están todos prescritos): su incremento no depende del "
@@ -633,7 +646,7 @@ class ArcLengthSolver:
         c_free = T.T @ c
         scale = abs(T).T @ np.abs(c)
         if np.linalg.norm(c_free) <= _INSENSITIVE_RTOL * np.linalg.norm(scale):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{name}: los términos de 'control' se anulan entre sí (Tᵀ·c = 0: "
                 f"tras aplicar las restricciones multipunto, la combinación no "
                 f"depende de ningún grado de libertad libre).")
@@ -668,7 +681,7 @@ class ArcLengthSolver:
         else:
             norm = self._control_measure(du_t)
             if not np.isfinite(norm) or norm == 0.0:
-                raise ValueError(
+                raise InvalidParameterError(
                     f"{type(self).__name__}: la carga de referencia no produce "
                     f"desplazamiento (‖K⁻¹·F_ref‖ = {norm}); no hay escala para el "
                     f"primer paso. Revisar F_ref o declarar 'initial_dl'."

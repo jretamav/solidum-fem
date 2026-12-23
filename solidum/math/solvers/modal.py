@@ -4,6 +4,7 @@
 """
 import numpy as np
 
+from solidum.core.element import check_lumping
 from solidum.constants import MODAL_ARPACK_TOLERANCE, MODAL_EIGENVALUE_ZERO_RTOL
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.math.linalg import EigenSolver
@@ -104,6 +105,7 @@ class ModalSolver(LinearizedStateMixin):
         self.sigma = float(sigma)
         self.which = str(which)
         self.tolerance = float(tolerance)
+        check_lumping(lumping)       # al construir (ADR 0049, paso 4)
         self.lumping = str(lumping)
         self.linear_algebra = str(linear_algebra)
 

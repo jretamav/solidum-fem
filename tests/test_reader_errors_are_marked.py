@@ -109,6 +109,9 @@ def test_la_guarda_del_lector_llega_a_los_cinco_caminos():
     # (y con él las fases de selectores y cargas).
     assert "solidum.utils.yaml_parser.YamlParser.parse" not in alcanzadas
     assert "solidum.utils.yaml_parser.YamlParser._parse_boundary_conditions" not in alcanzadas
+    # H9 (paso 4): lo que devuelve 'try_build(lugar, Registro.get(...), ...)' es
+    # de las clases del registro; su 'apply' no arrastra el de los solvers.
+    assert "solidum.math.solvers.corrector.NewtonProblem.apply" not in alcanzadas
 
 
 def test_todo_raise_de_las_fases_que_construyen_el_modelo_lleva_la_marca_o_la_etiqueta():

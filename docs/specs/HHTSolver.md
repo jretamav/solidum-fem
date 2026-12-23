@@ -130,11 +130,11 @@ parameters_extra_to_NewmarkSolver:
              α=-0.05 (default) es disipación ligera estándar; α=-1/3 disipación máxima." }
 
 parameters_overridden_with_autoderivation:
-  - { name: beta,   type: float, required: false, default: "(1-alpha)^2/4",
+  - { name: beta,   type: float, domain: nonnegative, required: false, default: "(1-alpha)^2/4",
       desc: "Auto-derivado del alpha si no se pasa; override explícito posible
              (no recomendado salvo experimentación)." }
   - { name: gamma,  type: float, required: false, default: "(1-2*alpha)/2",
-      desc: "Auto-derivado del alpha si no se pasa." }
+      desc: "Auto-derivado del alpha si no se pasa. Dado a mano, γ ≥ 1/2 (D6, ADR 0049)." }
 
 parameters_inherited:
   # Idénticos a NewmarkSolver: t_end, dt, rayleigh, u0, u0_dot, F_func,

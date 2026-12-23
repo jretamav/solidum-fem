@@ -111,10 +111,10 @@ parameters:
   # Resto heredados de NewtonNewmarkSolver.
   - { name: alpha, type: float, required: false, default: -0.05,
       desc: "Parámetro HHT-α ∈ [-1/3, 0]. α=0 recupera NewtonNewmark; α=-1/3 disipación máxima preservando orden 2" }
-  - { name: beta,  type: float, required: false, default: null,
+  - { name: beta,  type: float, domain: nonnegative, required: false, default: null,
       desc: "Override del β autoderivado (no recomendado — emite RuntimeWarning)" }
   - { name: gamma, type: float, required: false, default: null,
-      desc: "Override del γ autoderivado (no recomendado — emite RuntimeWarning)" }
+      desc: "Override del γ autoderivado (no recomendado — emite RuntimeWarning); γ ≥ 1/2 (D6, ADR 0049)" }
   # heredados de NewtonNewmarkSolver:
   #   t_end, dt, convergence, max_iter, freeze_tangent_after_iter,
   #   line_search, rayleigh, u0, u0_dot, F_func, linear_algebra, lumping,

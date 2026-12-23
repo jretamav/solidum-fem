@@ -507,7 +507,7 @@ class TestSpectrumTabulated(unittest.TestCase):
         self.assertAlmostEqual(sp(omega), 5.0 / (omega ** 2), places=10)
 
     def test_unequal_lengths_rejected(self):
-        with self.assertRaisesRegex(ValueError, "periods.size"):
+        with self.assertRaisesRegex(ValueError, "tamaños distintos"):
             spectrum_tabulated([0.1, 0.5], [1.0, 2.0, 3.0])
 
     def test_non_monotonic_periods_rejected(self):

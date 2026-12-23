@@ -325,6 +325,31 @@ def branch_stage_kinds(stages) -> dict:
     return {stage_name(stages[i], i): plan[i].kind == 'static' for i in _branch_indices(plan)}
 
 
+
+def solver_kwargs(solver_cls, cfg: dict) -> tuple[dict, list[str]]:
+    """La parte **pura** de construir el solver de un bloque ``solver`` del
+    YAML (ADR 0049, punto 6): los argumentos del dato, con el bloque
+    ``convergence`` convertido en ``ConvergenceCriterion`` si el constructor
+    lo acepta; sin cargas y sin tocar el modelo. Devuelve ``(kwargs,
+    notas)``: las notas (``convergence`` que no aplica) las avisa una sola
+    vez quien construye el solver para calcular, no quien sólo lo valida
+    (revisión del plan del paso 4, K13)."""
+    kwargs = {k: v for k, v in cfg.items() if k != 'type'}
+    notes = []
+    # Bloque `convergence:` (ADR 0007). Se materializa como
+    # ConvergenceCriterion si el constructor del solver lo acepta; si no
+    # (solvers lineales, modal, armónico, espectral) se descarta CON AVISO.
+    if 'convergence' in kwargs:
+        from solidum.math.convergence import make_convergence_from_config
+        accepted, _var_kw = accepted_arguments(solver_cls)
+        block = kwargs.pop('convergence')
+        if 'convergence' in accepted:
+            kwargs['convergence'] = make_convergence_from_config(block)
+        else:
+            notes.append(f"solver: el bloque 'convergence' no aplica a {solver_cls.__name__} "
+                         f"(sin Newton interno); se ignora.")
+    return kwargs, notes
+
 class YamlParser:
     """Lector automatizado de modelos estructurales desde archivos YAML."""
 
@@ -2475,26 +2500,30 @@ class YamlParser:
         return F
 
     def get_solver(self, assembler):
-        """Construye y retorna el solver dinámicamente según la configuración YAML."""
+        """Construye y retorna el solver dinámicamente según la configuración
+        YAML, para calcular: :func:`solver_kwargs` (la parte pura, cuyas notas
+        se avisan aquí, una sola vez) y las cargas que el archivo da al
+        solver (:meth:`_solver_loads`), que ensamblan las distribuidas y
+        modifican el registro de cargas equivalentes del ensamblador (ADR
+        0049, punto 6: por eso no se derivan al leer)."""
         s_type = self.solver_config.get('type', 'LinearSolver')
-        kwargs = {k: v for k, v in self.solver_config.items() if k != 'type'}
-
         solver_cls = SolverRegistry.get(s_type)
-        accepted, _var_kw = accepted_arguments(solver_cls)
+        kwargs, notes = solver_kwargs(solver_cls, self.solver_config)
+        for note in notes:
+            _log.warning(note)
+        kwargs.update(self._solver_loads(solver_cls, kwargs, assembler))
+        return SolverRegistry.create(s_type, assembler=assembler, **kwargs)
 
-        # Bloque `convergence:` (ADR 0007). Se materializa como
-        # ConvergenceCriterion si el constructor del solver lo acepta; si no
-        # (solvers lineales, modal, armónico, espectral) se descarta CON AVISO.
-        if 'convergence' in kwargs:
-            from solidum.math.convergence import make_convergence_from_config
-            cfg = kwargs.pop('convergence')
-            if 'convergence' in accepted:
-                kwargs['convergence'] = make_convergence_from_config(cfg)
-            else:
-                _log.warning(
-                    f"solver: el bloque 'convergence' no aplica a {s_type} "
-                    f"(sin Newton interno); se ignora."
-                )
+    def _solver_loads(self, solver_cls, kwargs: dict, assembler) -> dict:
+        """Las cargas del archivo que recibe el constructor del solver, según
+        su firma (no su nombre: revisión del plan del paso 4 del ADR 0049):
+        ``F_func`` de un transitorio (mecánico o térmico, por
+        ``PIPELINE_KIND``) y ``F_amplitude`` de un análisis armónico. Las que
+        el dato ya da (desde Python) no se derivan."""
+        accepted, _var_kw = accepted_arguments(solver_cls)
+        s_type = solver_cls.__name__
+        kind = getattr(solver_cls, 'PIPELINE_KIND', None)
+        loads = {}
 
         # Solvers transitorios mecánicos: `F_func` es un callable que el YAML
         # no puede expresar. Las cargas del archivo (puntuales + peso propio o
@@ -2502,8 +2531,7 @@ class YamlParser:
         # desde t = 0. Antes se descartaban en silencio y el análisis corría
         # como vibración libre (auditoría 2026-09-22). Para una historia F(t)
         # arbitraria, construir el solver desde Python con su propio `F_func`.
-        if (getattr(solver_cls, 'PIPELINE_KIND', None) == 'transient'
-                and 'F_func' in accepted and 'F_func' not in kwargs):
+        if kind == 'transient' and 'F_func' in accepted and 'F_func' not in kwargs:
             F_const = self.get_external_forces() + self.get_distributed_loads(assembler)
             # «¿Hay carga?», también con presión seguidora (ADR 0047): el
             # transitorio la rechaza con su texto al pedir la carga del instante.
@@ -2512,16 +2540,16 @@ class YamlParser:
                     f"solver {s_type}: las cargas del YAML se aplican como escalón "
                     f"constante en el tiempo (F_func = cte)."
                 )
-                kwargs['F_func'] = lambda t, _F=F_const: _F
+                loads['F_func'] = lambda t, _F=F_const: _F
 
-        # HarmonicSolver: si no se pasó `F_amplitude` explícito, derivar la
-        # amplitud compleja del bloque estándar de cargas externas del YAML
-        # (point_loads / etc.). Las cargas se interpretan como amplitudes
-        # reales con fase cero; para cargas con fase, el usuario pasa
-        # `F_amplitude` numpy complejo directamente desde código (YAML no
+        # Análisis armónico (acepta `F_amplitude`): si no se pasó explícita,
+        # derivar la amplitud compleja del bloque estándar de cargas externas
+        # del YAML (point_loads / etc.). Las cargas se interpretan como
+        # amplitudes reales con fase cero; para cargas con fase, el usuario
+        # pasa `F_amplitude` numpy complejo directamente desde código (YAML no
         # soporta tipos complejos nativos).
-        if s_type == 'HarmonicSolver' and 'F_amplitude' not in kwargs:
-            kwargs['F_amplitude'] = self.get_external_forces()
+        if 'F_amplitude' in accepted and 'F_amplitude' not in kwargs:
+            loads['F_amplitude'] = self.get_external_forces()
             # Las cargas distribuidas no entran en la amplitud: avisarlo, porque
             # sin él la respuesta sale de las nodales (o nula) y quien declaró
             # una carga repartida cree que excita la estructura. Decisión del
@@ -2541,10 +2569,8 @@ class YamlParser:
         # envuelve en una función del tiempo. Mismo patrón que `F_amplitude`
         # arriba. Para una carga variable en el tiempo, el usuario construye el
         # solver desde código y pasa su propio `F_func`.
-        if (getattr(solver_cls, 'PIPELINE_KIND', None) == 'thermal_transient'
-                and 'F_func' not in kwargs):
+        if kind == 'thermal_transient' and 'F_func' in accepted and 'F_func' not in kwargs:
             F_termico = self.get_thermal_loads() + self.get_external_forces()
             if has_load(F_termico):
-                kwargs['F_func'] = lambda t, _F=F_termico: _F
-
-        return SolverRegistry.create(s_type, assembler=assembler, **kwargs)
+                loads['F_func'] = lambda t, _F=F_termico: _F
+        return loads

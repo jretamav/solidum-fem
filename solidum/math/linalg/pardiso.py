@@ -113,7 +113,7 @@ import scipy.sparse as sp
 from pypardiso import PyPardisoSolver as _PyPardisoSolver  # type: ignore[import-not-found]
 
 from solidum.constants import SUSPECT_PIVOT_RTOL
-from solidum.math.linalg.base import out_of_memory_error
+from solidum.math.linalg.base import SingularSystemError, out_of_memory_error
 
 # Real no simétrica, matriz completa en CSR (ver la nota del módulo).
 _MTYPE = 11
@@ -204,7 +204,7 @@ class _MklPardiso:
         try:
             fn = lib.pardiso
         except AttributeError as exc:  # pragma: no cover - depende de la MKL instalada
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: instalación rota de pypardiso o de la MKL, no un dato del modelo ni un resultado del análisis; el texto dice cómo resolverlo
                 "PardisoSolver: la biblioteca MKL que localizó pypardiso no exporta "
                 "'pardiso'. Use linear_algebra: lu o reinstale pypardiso/mkl."
             ) from exc
@@ -276,7 +276,7 @@ class _MklPardiso:
                  b.ctypes.data_as(ctypes.c_void_p), x.ctypes.data_as(ctypes.c_void_p),
                  ctypes.byref(error))
         if error.value != 0:
-            raise PardisoError(error.value, phase)
+            raise PardisoError(error.value, phase)  # clase C: señal; toda llamada a _MklPardiso.call la captura (except PardisoError) y la convierte
         return np.ascontiguousarray(x) if phase == 33 else None
 
 
@@ -339,7 +339,7 @@ class PardisoFactorized:
         # veces— no se ve afectado. Quien retiene factores consulta antes
         # ``is_current`` (ADR 0040).
         if not self.is_current:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: uso fuera de orden: otra factorización invalidó ésta; quien retiene factores consulta is_current (ADR 0040)
                 "PardisoFactorized: esta factorización fue invalidada por una "
                 "posterior (el handle de MKL Pardiso guarda una sola). Refactoriza "
                 "antes de resolver, o usa el backend 'lu' si necesitas mantener "
@@ -349,9 +349,9 @@ class PardisoFactorized:
             x = PardisoSolver._handle().call(33, self._K.data, self._ia, self._ja, b)
         except PardisoError as exc:
             PardisoSolver._forget_handle_state()
-            raise RuntimeError(f"PardisoSolver: la resolución falló ({exc}).") from exc
+            raise SingularSystemError(f"PardisoSolver: la resolución falló ({exc}).") from exc
         if not np.all(np.isfinite(x)):
-            raise RuntimeError(
+            raise SingularSystemError(
                 "PardisoSolver: la solución no es finita (matriz singular o "
                 "casi singular)."
             )
@@ -455,7 +455,7 @@ class PardisoSolver:
         fila vacía hace la matriz singular, y la MKL no lo detecta (ver la
         nota del módulo)."""
         if K.shape[0] != K.shape[1]:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: mal uso del API: la matriz que recibe del ensamblador es siempre cuadrada
                 f"PardisoSolver: la matriz debe ser cuadrada (forma {K.shape}).")
         K_csr = K.tocsr() if not sp.isspmatrix_csr(K) else K
         if K_csr.dtype != np.float64:
@@ -463,7 +463,7 @@ class PardisoSolver:
         if not K_csr.has_sorted_indices:
             K_csr.sort_indices()
         if not np.diff(K_csr.indptr).all():
-            raise RuntimeError(
+            raise SingularSystemError(
                 "PardisoSolver: la factorización falló (la matriz tiene filas "
                 "vacías). La matriz es singular.")
         return K_csr
@@ -524,7 +524,7 @@ class PardisoSolver:
             cls._forget_handle_state()
             if exc.value == _MKL_OUT_OF_MEMORY:
                 raise out_of_memory_error(n, "Pardiso") from exc
-            raise RuntimeError(
+            raise SingularSystemError(
                 f"PardisoSolver: la factorización falló ({exc}). La matriz "
                 "puede ser singular."
             ) from exc
@@ -547,7 +547,7 @@ class PardisoSolver:
             cls._forget_handle_state()
             if exc.value == _MKL_OUT_OF_MEMORY:
                 raise out_of_memory_error(n, "Pardiso") from exc
-            raise RuntimeError(f"PardisoSolver: la factorización falló ({exc}).") from exc
+            raise SingularSystemError(f"PardisoSolver: la factorización falló ({exc}).") from exc
         cls._token += 1
         factor._token = cls._token
         factor._analysis_id = cls._new_analysis_id()
@@ -564,7 +564,7 @@ def upper_triangle_with_diagonal(K: sp.spmatrix) -> sp.csr_matrix:
     falten), como lo exige la MKL con ``mtype = -2`` (ver la nota del
     módulo). Lanza ``RuntimeError`` si ``K`` no es cuadrada."""
     if K.shape[0] != K.shape[1]:
-        raise RuntimeError(f"PardisoLDLT: la matriz debe ser cuadrada (forma {K.shape}).")
+        raise RuntimeError(f"PardisoLDLT: la matriz debe ser cuadrada (forma {K.shape}).")  # clase C: mal uso del API: la matriz que recibe del ensamblador es siempre cuadrada
     n = K.shape[0]
     C = sp.triu(K, format="coo")
     idx = np.arange(n)
@@ -576,7 +576,7 @@ def upper_triangle_with_diagonal(K: sp.spmatrix) -> sp.csr_matrix:
     U.sort_indices()
     # Toda fila empieza por su diagonal (índices ordenados, triángulo superior).
     if n and not np.array_equal(U.indices[U.indptr[:-1]], idx):  # pragma: no cover
-        raise RuntimeError("PardisoLDLT: falta una entrada diagonal del triángulo superior.")
+        raise RuntimeError("PardisoLDLT: falta una entrada diagonal del triángulo superior.")  # clase C: invariante interno: el triángulo con ceros explícitos tiene toda su diagonal
     return U
 
 
@@ -607,13 +607,13 @@ class PardisoLDLTFactorized:
 
     def solve(self, b: np.ndarray) -> np.ndarray:
         if not self.is_current:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: uso fuera de orden: otra factorización invalidó ésta; quien la retiene consulta is_current
                 "PardisoLDLT: la factorización ya no está en el handle de la inercia.")
         try:
             return PardisoLDLT._handle().call(33, self._U.data, self._ia, self._ja, b)
         except PardisoError as exc:
             PardisoLDLT._token += 1
-            raise RuntimeError(f"PardisoLDLT: la resolución falló ({exc}).") from exc
+            raise SingularSystemError(f"PardisoLDLT: la resolución falló ({exc}).") from exc
 
     def release(self) -> None:
         """Suelta la memoria de la factorización (fase −1)."""
@@ -671,7 +671,7 @@ class PardisoLDLT:
             # factorizar (medido: diagonal nula con emparejamiento), así que no
             # se toma por falta de memoria.
             cls._discard_handle(U, ia, ja)
-            raise RuntimeError(f"PardisoLDLT: la factorización falló ({exc}).") from exc
+            raise SingularSystemError(f"PardisoLDLT: la factorización falló ({exc}).") from exc
         n_small = 0
         if handle.getdiag is not None:
             df, da = np.zeros(n), np.zeros(n)

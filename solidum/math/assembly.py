@@ -10,7 +10,7 @@ from solidum.bc.constraints import ConstraintSet, reduce_matrix
 from solidum.constants import BATCH_ASSEMBLY_DEFAULT, BATCH_PARALLEL_DEFAULT
 from solidum.core.domain import Domain
 from solidum.core.element import Element
-from solidum.core.errors import InadmissibleIterateError
+from solidum.core.errors import InadmissibleIterateError, InvalidParameterError
 from solidum.core.load_vector import (EquivalentLoadLayout, EquivalentLoads, LoadSamples,
                                       LoadVector, is_follower_load)
 from solidum.logging import get_logger
@@ -167,6 +167,30 @@ class Assembler:
         resultado es bit a bit el mismo. El número de hilos lo fija Numba
         (``numba.set_num_threads`` / ``NUMBA_NUM_THREADS``).
     """
+
+    #: Cachés derivadas del modelo, con su valor de partida: se reconstruyen
+    #: solas cuando hacen falta y no son estado. :meth:`invalidate` las
+    #: descarta recorriendo esta tabla (un valor invocable da uno nuevo).
+    _RESET_CACHES = {
+        "_topology_built": False, "_topology_key": None,
+        "_constraint_set": None, "_constraint_fp": None,
+        "_M_global": None, "_M_lumping": None, "_M_nodal_key": None,
+        "_pt_cache": None, "_hook_cache": dict, "_element_symmetry": None,
+    }
+    #: Lo que construye la topología y el ensamblaje (válido mientras
+    #: ``_topology_built``; se rehace al reconstruirla) y las cachés débiles.
+    _DERIVED_CACHES = (
+        "ndof", "K_global", "F_global", "_coo_rows", "_coo_cols", "_total_entries",
+        "_elem_dof_indices", "_elem_ptr", "_csr_indptr", "_csr_indices", "_nnz",
+        "_csr_src_ptr", "_csr_src_idx", "_data", "_families", "_loose",
+        "_load_symmetry", "_follower_positions",
+    )
+    #: Todo lo que no es estado del ensamblador. La prueba del contrato de
+    #: construcción de los solvers (``tests/test_solver_construction_contract.py``;
+    #: ADR 0049, punto 6) compara todo lo demás antes y después de construir
+    #: cada solver; el estado de las familias por lotes (``_families``) lo
+    #: compara aparte. Un atributo nuevo es estado salvo que se declare aquí.
+    CACHES = tuple(_RESET_CACHES) + _DERIVED_CACHES
 
     def __init__(self, domain: Domain, batch: bool | None = None,
                  batch_memory_budget: int | None = None,
@@ -461,17 +485,10 @@ class Assembler:
         self._epoch += 1
         self._release_families()
         self.forget_converged_forces()
-        self._topology_built = False
-        self._topology_key = None
-        self._constraint_set = None
-        self._constraint_fp = None
-        self._M_global = None
-        self._M_lumping = None
-        self._M_nodal_key = None
-        self._pt_cache = None
-        self._hook_cache = {}
-        # Un material cambiado dentro de un elemento puede cambiar la simetría.
-        self._element_symmetry = None
+        # Topología, restricciones, masa y simetría de los elementos (un
+        # material cambiado dentro de un elemento puede cambiarla).
+        for name, value in self._RESET_CACHES.items():
+            setattr(self, name, value() if callable(value) else value)
 
     def _elements(self) -> list:
         return list(self.domain.elements.values())
@@ -1120,7 +1137,7 @@ class Assembler:
                     "- Masas de nudo (ADR 0024) en grados de libertad que el "
                     "nodo no tiene: " + "; ".join(missing_nodal) + "."
                 )
-            raise ValueError("\n".join(parts))
+            raise InvalidParameterError("\n".join(parts))
 
         data = self._data
         for i, element in enumerate(self.domain.elements.values()):
@@ -2067,7 +2084,7 @@ class Assembler:
                     )
         if missing:
             unique = sorted(set(missing))
-            raise ValueError(
+            raise InvalidParameterError(
                 "assemble_self_weight: los siguientes materiales no declaran "
                 "density y son requeridos por el cálculo de peso propio: "
                 f"{unique}. Añade el atributo `density` (kg/m³ en las unidades "

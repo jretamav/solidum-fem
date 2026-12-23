@@ -483,7 +483,7 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
     history = getattr(domain, "committed_history", False)
     if previous is None:
         if history:
-            raise _committed_history_error(solver)
+            raise _committed_history_error(solver)  # clase C: llamada fuera de orden de un guion (otro análisis sobre el mismo ensamblador sin previous); el YAML pasa siempre la etapa anterior
         ensure_no_own_state_elements(domain, solver, kind)
         return assembler.install_virgin_base(source=solver)
     base = getattr(previous, "linearization", None)
@@ -494,7 +494,7 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
         if not assembler.base_is_current(base):
             if not base.virgin or history:
                 who = f" (la retiró {base.retired_by})" if base.retired_by else ""
-                raise ValueError(
+                raise ValueError(  # clase C: previous sobre una base caducada, llamada fuera de orden de un guion; las etapas del YAML continúan siempre la anterior
                     f"{solver}: el análisis que continúa ('previous', de {base.source}) se "
                     f"calculó sobre una base que ya no describe el modelo{who}: el estado "
                     f"de los elementos cambió después. Continúe el último análisis que "
@@ -519,7 +519,7 @@ def resolve_linearization_base(assembler, previous, solver: str, *, kind: str | 
     elif isinstance(previous, TransientResult):
         U = previous.u_history[:, -1]
     else:
-        raise TypeError(f"{solver}: no se puede linealizar sobre un {type(previous).__name__}.")
+        raise TypeError(f"{solver}: no se puede linealizar sobre un {type(previous).__name__}.")  # clase C: tipo de previous; las etapas del YAML lo comprueban antes (UnsupportedStageError)
     return assembler.capture_base(U, source=solver,
                                   equivalent_loads=getattr(previous, "equivalent_loads", None))
 

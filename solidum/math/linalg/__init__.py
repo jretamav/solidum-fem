@@ -9,6 +9,7 @@ from solidum.math.linalg.base import (
     FactorizedSolver,
     LinearAlgebraSolver,
     OutOfMemoryError,
+    SingularSystemError,
     StiffnessProperties,
 )
 from solidum.math.linalg.dispatcher import select_solver
@@ -53,6 +54,7 @@ __all__ = [
     "IterativeSolver",
     "IterativeNotConvergedError",
     "OutOfMemoryError",
+    "SingularSystemError",
     "rigid_body_modes",
 ]
 if _HAS_CHOLESKY:

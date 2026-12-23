@@ -17,10 +17,9 @@ ejecución, y exige que todo ``raise`` alcanzado
   dice por qué; si es un objeto del tipo equivocado, qué invariante del
   lector lo hace inalcanzable).
 
-El ``raise`` desnudo (relanzar) está exento. Única excepción, temporal:
-``UnsupportedFollowerLoadError`` (presión seguidora no admitida, con la
-marca del análisis detenido), que la decisión D3 lleva al leer con la marca
-de entrada en el paso 4 del ADR; entonces se retira de ``EXCEPCIONES``.
+El ``raise`` desnudo (relanzar) está exento. Sin excepciones: la presión
+seguidora no admitida que detecta un constructor (el armónico) lleva la
+marca de entrada desde el paso 4 del ADR (R3).
 
 Resolución del grafo:
 
@@ -67,7 +66,6 @@ import pytest
 
 import solidum  # noqa: F401  (carga los registros)
 from solidum.core.errors import FailedReference, ModelInputError, try_build
-from solidum.core.follower_load import UnsupportedFollowerLoadError
 from solidum.core.parameters import validated_classes
 from solidum.registry import Registry
 
@@ -78,11 +76,9 @@ from _paquete_completo import importar_todo_solidum
 importar_todo_solidum()
 
 #: Clases sin la marca de entrada admitidas, con su razón y su caducidad.
-EXCEPCIONES = (
-    # Decisión D3 del ADR 0049: la presión seguidora no admitida se detectará
-    # al leer, con la marca de entrada, en el paso 4; entonces se retira.
-    UnsupportedFollowerLoadError,
-)
+#: Vacía desde el paso 4 del ADR 0049 (R3): la presión seguidora no admitida
+#: que detecta un constructor lleva la marca de entrada.
+EXCEPCIONES = ()
 
 _ETIQUETA = re.compile(r"#\s*clase C:\s*\S")
 
@@ -301,13 +297,70 @@ def _clases_anotadas(func, parametro: str) -> tuple:
     return tuple(out)
 
 
+def _clases_de_registro(metodo) -> tuple:
+    """Si ``metodo`` es ``get`` o ``create`` de un registro de Solidum, las
+    clases registradas en él; si no, ``()``."""
+    registro = getattr(metodo, "__self__", None)     # los registros son clases
+    if (isinstance(registro, type) and issubclass(registro, Registry)
+            and getattr(metodo, "__name__", "") in ("get", "create")):
+        return tuple(k for k in registro._items.values() if isinstance(k, type))
+    return ()
+
+
+def _asignaciones(func, nombre: str) -> list:
+    """Valores asignados a la variable ``nombre`` en ``func`` (``x = v``)."""
+    datos = _arbol(func)
+    if datos is None:
+        return []
+    out = []
+    for n in ast.walk(datos[0]):
+        if isinstance(n, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == nombre for t in n.targets):
+            out.append(n.value)
+    return out
+
+
+def _clases_que_es(func, nodo, prof: int = 3) -> tuple:
+    """Clases de Solidum que **es** (como objeto clase) la expresión ``nodo``,
+    o cuyo ``from_yaml`` es: una clase, ``Registro.get(...)``, una variable
+    asignada así, ``Clase.from_yaml`` o ``getattr(clase, 'from_yaml', …)``
+    (revisión del diff del paso 3a, H9: la fábrica de ``try_build``)."""
+    if prof <= 0:
+        return ()
+    if isinstance(nodo, (ast.Name, ast.Attribute)):
+        obj = _resolver(func, nodo)
+        if isinstance(obj, type) and _de_solidum(obj):
+            return (obj,)
+        if isinstance(nodo, ast.Attribute) and nodo.attr == "from_yaml":
+            return _clases_que_es(func, nodo.value, prof - 1)
+        if isinstance(nodo, ast.Name) and obj is _DINAMICO:
+            out = []
+            for v in _asignaciones(func, nodo.id):
+                out += _clases_que_es(func, v, prof - 1)
+            return tuple(out)
+        return ()
+    if isinstance(nodo, ast.Call) and isinstance(nodo.func, (ast.Name, ast.Attribute)):
+        f = _resolver(func, nodo.func)
+        if f is getattr and len(nodo.args) >= 2:
+            return _clases_que_es(func, nodo.args[0], prof - 1)
+        if not isinstance(f, type):
+            return _clases_de_registro(f) if getattr(f, "__name__", "") == "get" else ()
+    return ()
+
+
 def _tipos_del_valor(func, valor) -> tuple:
-    """Clases de Solidum de un valor asignado: ``Clase(...)`` o un parámetro
-    anotado de ``func``."""
+    """Clases de Solidum de las que es instancia un valor asignado:
+    ``Clase(...)``, ``Registro.create(...)``, ``try_build(lugar, fábrica,
+    ...)`` (lo que construye la fábrica; H9) o un parámetro anotado de
+    ``func``."""
     if isinstance(valor, ast.Call) and isinstance(valor.func, (ast.Name, ast.Attribute)):
         obj = _resolver(func, valor.func)
         if isinstance(obj, type) and _de_solidum(obj):
             return (obj,)
+        if obj is try_build and len(valor.args) >= 2:
+            return _clases_que_es(func, valor.args[1])
+        if getattr(obj, "__name__", "") == "create":
+            return _clases_de_registro(obj)
     if isinstance(valor, ast.Name):
         return _clases_anotadas(func, valor.id)
     return ()
@@ -355,6 +408,11 @@ def _clases_del_receptor(cls, func, receptor) -> tuple:
             else:
                 continue
             if any(_mismo_destino(t, receptor) for t in objetivos):
+                out += _tipos_del_valor(f, valor)
+            elif (isinstance(receptor, ast.Name) and isinstance(valor, ast.Call)
+                  and any(isinstance(t, ast.Tuple) and t.elts and _mismo_destino(t.elts[0], receptor)
+                          for t in objetivos)):
+                # obj, problemas = try_build(lugar, fábrica, ...) (H9).
                 out += _tipos_del_valor(f, valor)
     return tuple(out)
 
@@ -435,6 +493,25 @@ def _retorno_marcado(func) -> bool:
         except Exception:  # noqa: BLE001
             return False
     return _marcada(anotacion)
+
+
+def _clases_capturadas(func, receptor) -> tuple:
+    """Clases que captura ``except Clase as receptor`` en ``func`` (todas
+    las capturas con ese nombre), o ``()`` si el receptor no es una variable
+    de captura o alguna no se resuelve a clases."""
+    if not isinstance(receptor, ast.Name) or _arbol(func) is None:
+        return ()
+    tipos = [n.type for n in ast.walk(_arbol(func)[0])
+             if isinstance(n, ast.ExceptHandler) and n.name == receptor.id]
+    clases = []
+    for t in tipos:
+        nodos = t.elts if isinstance(t, ast.Tuple) else [t]
+        for nodo in nodos:
+            k = _resolver(func, nodo) if isinstance(nodo, (ast.Name, ast.Attribute)) else None
+            if not isinstance(k, type):
+                return ()
+            clases.append(k)
+    return tuple(clases)
 
 
 class _Recorrido:
@@ -518,6 +595,13 @@ class _Recorrido:
             bien = _marcada(obj) or _senal_admitida(obj, nombre)
         elif isinstance(exc, ast.Call) and obj not in (_DINAMICO, _NO_RESUELTO, _AUSENTE):
             bien = _retorno_marcado(obj)
+        elif (isinstance(exc, ast.Call) and isinstance(llamado, ast.Attribute)
+              and _clases_capturadas(func, llamado.value)):
+            # except Clase as exc: raise exc.locate(...): el tipo de retorno
+            # del método en la clase capturada (paso 4).
+            bien = all(getattr(k, llamado.attr, None) is not None
+                       and _retorno_marcado(getattr(k, llamado.attr))
+                       for k in _clases_capturadas(func, llamado.value))
         elif (isinstance(exc, ast.Call) and isinstance(llamado, ast.Attribute)
               and isinstance(llamado.value, ast.Call)
               and isinstance(llamado.value.func, (ast.Name, ast.Attribute))):

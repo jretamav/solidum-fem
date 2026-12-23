@@ -140,6 +140,16 @@ class OutOfMemoryError(AnalysisStoppedError, MemoryError):
     que es lo que capturan los guiones y las comprobaciones del modelo."""
 
 
+class SingularSystemError(AnalysisStoppedError, RuntimeError):
+    """El solver directo no resolvió el sistema: la factorización falló o la
+    solución no es finita (matriz singular o casi singular). Es
+    ``RuntimeError``, la clase que capturan el Newton (tangente singular: el
+    paso se abandona) y la red de seguridad del análisis estático (ADR 0011,
+    0019); donde nadie la captura —un análisis de rigidez fija, una
+    perturbación— detiene el análisis con el mensaje (marca del análisis
+    detenido, ADR 0049 paso 4) en vez de salir con la traza de Python."""
+
+
 def out_of_memory_error(n: int, backend: str) -> OutOfMemoryError:
     """Error de memoria del solver directo con la salida para el usuario
     (ADR 0019). La memoria de un directo crece más deprisa que el modelo

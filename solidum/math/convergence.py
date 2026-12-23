@@ -162,7 +162,7 @@ class ConvergenceCriterion:
     def atol_force(self) -> float:
         """Tolerancia absoluta efectiva de fuerza tras la calibración."""
         if self._atol_force is None:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: uso fuera de orden: el solver calibra el criterio al empezar solve()
                 "ConvergenceCriterion no calibrado: invocar calibrate() "
                 "antes de leer atol_force."
             )
@@ -172,7 +172,7 @@ class ConvergenceCriterion:
     def atol_disp(self) -> float:
         """Tolerancia absoluta efectiva de desplazamiento tras la calibración."""
         if self._atol_disp is None:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: uso fuera de orden: el solver calibra el criterio al empezar solve()
                 "ConvergenceCriterion no calibrado: invocar calibrate() "
                 "antes de leer atol_disp."
             )
@@ -250,7 +250,7 @@ class ConvergenceCriterion:
             logging.
         """
         if not self.is_calibrated:
-            raise RuntimeError(
+            raise RuntimeError(  # clase C: uso fuera de orden: el solver calibra el criterio al empezar solve()
                 "ConvergenceCriterion.evaluate() invocado antes de calibrar. "
                 "Llamar a calibrate(force_scale, disp_scale) al inicio de solve()."
             )

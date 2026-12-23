@@ -36,7 +36,7 @@ import weakref
 
 import numpy as np
 
-from solidum.core.errors import AnalysisStoppedError
+from solidum.core.errors import AnalysisStoppedError, InvalidParameterError
 from solidum.core.load_vector import LoadVector
 
 #: Texto de todo uso como arreglo de una carga con presión seguidora.
@@ -60,8 +60,18 @@ class UnsupportedFollowerLoadError(AnalysisStoppedError, FollowerLoadError):
     ``python -m solidum`` la explica sin traza y termina con el código 3."""
 
 
+class FollowerLoadInputError(InvalidParameterError, FollowerLoadError):
+    """La presión seguidora no admitida (texto E3 del ADR 0047) detectada al
+    **construir** el análisis: la amplitud del armónico es un dato de su
+    constructor, así que es un dato inválido (la marca de entrada, código 2;
+    revisión del plan del paso 2b del ADR 0049, R3). Es también
+    ``FollowerLoadError``, como :class:`UnsupportedFollowerLoadError`, que es
+    la clase de E3 al **calcular** (``run``: análisis detenido, código 3).
+    Dos clases según el camino (revisión del plan del paso 4, K16)."""
+
+
 def _refuse(operation: str):
-    raise FollowerLoadError(f"{operation}: {FOLLOWER_LOAD_MESSAGE}.")
+    raise FollowerLoadError(f"{operation}: {FOLLOWER_LOAD_MESSAGE}.")  # clase C: uso de una FollowerLoad como arreglo: error del guion (docstring de FollowerLoadError)
 
 
 # ---------------------------------------------------------------------------
@@ -113,14 +123,14 @@ class FollowerGroup:
                 or self.node_ids.shape != (n, k) or self.X.shape[:2] != (n, k)
                 or self.scale.shape != (n,) or self.dN.shape[0] != self.N.shape[0]
                 or self.dN.shape[2] != k or self.weights.shape != (self.N.shape[0],)):
-            raise ValueError("FollowerGroup: datos de caras con formas incompatibles.")
+            raise ValueError("FollowerGroup: datos de caras con formas incompatibles.")  # clase C: invariante interno: build_follower_load arma las caras con formas coherentes
         # Relativas al primer nodo de la cara: x_,ξ = Σ N_a,ξ·(X_a − X_1) da lo
         # mismo (Σ N_a,ξ = 0) sin restar coordenadas grandes (ADR 0007).
         self.dX = self.X - self.X[:, :1, :]
         self._index = {(int(e), int(s)): r for r, (e, s) in
                        enumerate(zip(self.element_ids, self.sides))}
         if len(self._index) != n:
-            raise ValueError("FollowerGroup: una cara aparece dos veces.")
+            raise ValueError("FollowerGroup: una cara aparece dos veces.")  # clase C: invariante interno: build_follower_load acumula una cara repetida en una sola fila
 
     @property
     def n_rows(self) -> int:
@@ -170,7 +180,7 @@ class FollowerLayout:
         self.groups = tuple(groups)
         self._keys = {g.key: i for i, g in enumerate(self.groups)}
         if len(self._keys) != len(self.groups):
-            raise ValueError("FollowerLayout: dos grupos con la misma regla.")
+            raise ValueError("FollowerLayout: dos grupos con la misma regla.")  # clase C: invariante interno: la unión de disposiciones agrupa por regla
         self._union_cache = weakref.WeakKeyDictionary()
         # Mapa de grados de libertad por dominio y numeración
         # (solidum.math.follower_pressure.follower_dof_maps).
@@ -207,7 +217,7 @@ class FollowerLayout:
             common = pos >= 0
             if np.any(common) and not np.array_equal(base.node_ids[pos[common]],
                                                      g.node_ids[common]):
-                raise ValueError(
+                raise ValueError(  # clase C: mal uso del API: sumar cargas de modelos distintos (el YAML las construye todas sobre el mismo modelo)
                     "FollowerPressure: la misma cara con nodos distintos en las dos cargas; "
                     "¿cargas de modelos distintos?")
             new = ~common
@@ -239,7 +249,7 @@ class FollowerPressure:
         p = tuple(np.asarray(v, dtype=np.float64) for v in p)
         if len(p) != len(layout.groups) or any(
                 v.shape != (g.n_rows, g.n_points) for v, g in zip(p, layout.groups)):
-            raise ValueError("FollowerPressure: valores de p incompatibles con la disposición.")
+            raise ValueError("FollowerPressure: valores de p incompatibles con la disposición.")  # clase C: invariante interno: la presión se calcula con la disposición que la acompaña
         self.layout = layout
         self.p = p
 
@@ -309,13 +319,13 @@ class FollowerLoad:
 
     def __init__(self, fixed, follower: FollowerPressure):
         if isinstance(fixed, FollowerLoad):
-            raise TypeError("FollowerLoad: la parte fija no puede ser otra FollowerLoad.")
+            raise TypeError("FollowerLoad: la parte fija no puede ser otra FollowerLoad.")  # clase C: mal uso del API: tipo equivocado
         if not isinstance(fixed, LoadVector):
             fixed = LoadVector(np.asarray(fixed, dtype=float))
         if fixed.ndim != 1:
-            raise ValueError("FollowerLoad: la parte fija es un vector (ndof,).")
+            raise ValueError("FollowerLoad: la parte fija es un vector (ndof,).")  # clase C: mal uso del API: la parte fija es un vector
         if not isinstance(follower, FollowerPressure):
-            raise TypeError("FollowerLoad: la parte seguidora es una FollowerPressure.")
+            raise TypeError("FollowerLoad: la parte seguidora es una FollowerPressure.")  # clase C: mal uso del API: tipo equivocado
         self.fixed = fixed
         self.follower = follower
 
@@ -350,7 +360,7 @@ class FollowerLoad:
                                 self.follower.plus(other.follower, sign))
         if isinstance(other, np.ndarray) and other.ndim == 1:
             if other.shape != self.fixed.shape:
-                raise ValueError(f"FollowerLoad: se suma un vector de {other.size} componentes "
+                raise ValueError(f"FollowerLoad: se suma un vector de {other.size} componentes "  # clase C: mal uso del API: sumar a la carga un vector de otro tamaño
                                  f"a una carga de {self.ndof}.")
             return FollowerLoad(self.fixed + sign * other, self.follower)
         if _is_scalar(other) and float(other) == 0.0:
@@ -451,7 +461,7 @@ class FollowerLoad:
         # el texto del ADR; los demás, el AttributeError de siempre.
         if name in _ARRAY_ATTRIBUTES:
             _refuse(f"atributo de arreglo .{name}")
-        raise AttributeError(f"'FollowerLoad' object has no attribute {name!r}")
+        raise AttributeError(f"'FollowerLoad' object has no attribute {name!r}")  # clase C: protocolo de Python: atributo inexistente
 
     def __eq__(self, other):
         # Comparar con un valor (F == 0, F != 0) sería una operación de
