@@ -1,0 +1,36 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): IndirectDisplacementSolver.
+# Barra de dos elementos elastoplásticos (E = 1000, sigma_y = 1, H = 100,
+# A = 1, L = 2) con carga axial en la punta. La magnitud controlada es el
+# alargamiento del segundo elemento, u_x(3) - u_x(2) (dos términos), hasta
+# 0.002 (el doble del de fluencia): parada por 'control_target'. Sintaxis de
+# tests/test_indirect_displacement.py, tests/test_yaml_stages.py y
+# tests/test_analysis_stopped_error.py.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastoplastic1D, E: 1000.0, sigma_y: 1.0, H: 100.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+  - {id: 2, type: Truss2D, material: 1, A: 1.0, nodes: [2, 3]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 3, ux: 1.0}
+solver:
+  type: IndirectDisplacementSolver
+  control:
+    - {node: 3, dof: ux, coef: 1.0}
+    - {node: 2, dof: ux, coef: -1.0}
+  control_target: 0.002
+  initial_dl: 0.0004
+  max_lambda: 1.0e3
+  max_steps: 50
+  max_iter: 20
+  dl_max_factor: 1.0
+  linear_algebra: auto
+  convergence: {rtol_force: 1.0e-8, rtol_disp: 1.0e-8}
+output: {file_name: m, log_level: ERROR}

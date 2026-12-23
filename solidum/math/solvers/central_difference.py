@@ -69,6 +69,7 @@ from solidum.math.damping import (
     resolve_rayleigh_config,
 )
 from solidum.math.solvers._shared import (
+    transient_time_grid,
     TransientTerminationMixin,
     _dof_labels,
     _log,
@@ -215,12 +216,13 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         problem = step_exceeds_duration(0.0, float(t_end), float(dt))
         if problem is not None:
             raise InvalidParameterError(problem)
-        resolve_rayleigh_config(rayleigh)
+        # (α, β) convertidos una vez, al construir (revisión del diff del paso
+        # 4a del ADR 0049, L11): los usan solve y la lectura del YAML.
+        self.rayleigh_coefficients = resolve_rayleigh_config(rayleigh)
         self.assembler = assembler
         self.t_end = float(t_end)
         self.dt = float(dt)
         self.nonlinear = bool(nonlinear)
-        self.rayleigh_cfg = rayleigh
         self.u0 = None if u0 is None else float_array(u0, "u0").reshape(-1)
         self.u0_dot = None if u0_dot is None else float_array(u0_dot, "u0_dot").reshape(-1)
         self.F_func = F_func
@@ -337,7 +339,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh.
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         if self.nonlinear:
             reject_stiffness_damping_with_large_rotations(
                 self.assembler.domain, beta_r, type(self).__name__)
@@ -403,7 +405,7 @@ class CentralDifferenceSolver(TransientTerminationMixin):
 
         # Historiales.
         n_steps = self._number_of_steps(dt)
-        t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
+        t_history = transient_time_grid(self.t_start, n_steps, dt)
         C = alpha_r * M + beta_r * K
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         u0_total = T @ u_free + g

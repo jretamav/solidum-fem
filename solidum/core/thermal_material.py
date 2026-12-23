@@ -109,6 +109,28 @@ class ThermalMaterial(BatchMaterialHooks, ABC):
         """
         pass
 
+    def capacity_problem(self, consumer: str = "el análisis transitorio") -> str | None:
+        """Texto del problema de :meth:`volumetric_capacity` (falta
+        ``density``, ``c`` o ambas), o ``None``: lo comparten la capacidad al
+        calcular y la lectura del YAML (ADR 0049, paso 4b). Nombra el
+        material, los parámetros ausentes y la salida."""
+        faltan = []
+        if self.density is None:
+            faltan.append("'density'")
+        if self.specific_heat is None:
+            faltan.append("'c'")
+        if not faltan:
+            return None
+        lista = " y ".join(faltan)
+        if len(faltan) > 1:
+            sujeto, verbo, imperativo = "los parámetros", "declararon", "Decláralos"
+        else:
+            sujeto, verbo, imperativo = "el parámetro", "declaró", "Decláralo"
+        return (f"{type(self).__name__}: {consumer} requiere {sujeto} {lista}, "
+                f"que no se {verbo} al construir el material. "
+                f"{imperativo} en el material, o usa un solver estacionario "
+                f"(LinearSolver), que no necesita la capacidad calorífica.")
+
     def volumetric_capacity(self, consumer: str = "el análisis transitorio") -> float:
         """Devuelve ``ρ·c`` [J/(m³·K)], validando que ambas estén declaradas.
 
@@ -120,28 +142,14 @@ class ThermalMaterial(BatchMaterialHooks, ABC):
 
         Raises
         ------
-        ValueError
-            Si falta ``density``, ``specific_heat`` o ambas. El mensaje
+        InvalidParameterError
+            (un ``ValueError``) Si falta ``density``, ``specific_heat`` o
+            ambas: un dato del material (ADR 0049, paso 4b). El mensaje
             nombra el material, los parámetros ausentes y **la salida** —
             no sólo lo que falta, sino qué hacer al respecto.
         """
-        faltan = []
-        if self.density is None:
-            faltan.append("'density'")
-        if self.specific_heat is None:
-            faltan.append("'c'")
-
-        if faltan:
-            lista = " y ".join(faltan)
-            if len(faltan) > 1:
-                sujeto, verbo, imperativo = "los parámetros", "declararon", "Decláralos"
-            else:
-                sujeto, verbo, imperativo = "el parámetro", "declaró", "Decláralo"
-            raise ValueError(
-                f"{type(self).__name__}: {consumer} requiere {sujeto} {lista}, "
-                f"que no se {verbo} al construir el material. "
-                f"{imperativo} en el material, o usa un solver estacionario "
-                f"(LinearSolver), que no necesita la capacidad calorífica."
-            )
-
+        problem = self.capacity_problem(consumer)
+        if problem is not None:
+            from solidum.core.errors import InvalidParameterError
+            raise InvalidParameterError(problem)
         return self.density * self.specific_heat

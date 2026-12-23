@@ -89,7 +89,7 @@ admission:                # criterio de admisión al programa principal (Reglas.
     - opensees: "eigen"
 
 parameters:
-  - { name: n_modes,   type: int,   required: true,  desc: "Número de modos a calcular" }
+  - { name: n_modes,   type: int,   domain: positive, required: true,  desc: "Número de modos a calcular" }
   - { name: sigma,     type: float, required: false, default: 0.0,     desc: "Shift (rad²/s²) para shift-invert; 0 → frecuencias más bajas" }
   - { name: which,     type: str,   required: false, default: "LM",    desc: "Estrategia ARPACK: LM | SM | LA | SA | BE" }
   - { name: tolerance, type: float, required: false, default: 1.0e-9,  desc: "Tolerancia ARPACK sobre el residuo del autovalor" }

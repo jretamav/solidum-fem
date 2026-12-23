@@ -1,0 +1,59 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): etapas en el tiempo.
+# Columna de acero de 3 m (tres Frame2DEulerCorot, A = 0.06, I = 4.5e-4;
+# T1 ~ 0.04 s), empotrada en la base.
+#   1. 'precarga': gravedad en la punta, NonlinearSolver (estática).
+#   2. 'golpe': escalón horizontal en la punta, NewtonNewmarkSolver de 0 a
+#      0.004 s (continúa la estática, ADR 0029). Rayleigh sólo de masa: con
+#      elementos corrotacionales la parte beta·K se rechaza (ADR 0046 punto 8).
+#   3. 'sigue': otro escalón, NewtonHHTSolver hasta 0.008 s (un transitorio
+#      que continúa otro; 't_end' es absoluto).
+#   4. 'vibra': NewmarkSolver hasta 0.012 s, integrador lineal sobre la etapa
+#      no lineal: perturbación en el tiempo (ADR 0048 punto 8; su salida va a
+#      su rama).
+# Sintaxis de tests/test_yaml_stages.py (_DYNAMIC_STAGES),
+# tests/test_linearization_time_branch.py y
+# tests/test_linear_time_integrators_output.py. (Con la sección de fibras
+# Elastoplastic1D de _DYNAMIC_STAGES, NewtonNewmark no converge en 20
+# iteraciones y subdivide cada paso, aun en régimen elástico.)
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [0.0, 1.0]}
+  - {id: 3, coords: [0.0, 2.0]}
+  - {id: 4, coords: [0.0, 3.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEulerCorot, material: 1, nodes: [1, 2], A: 0.06, I: 4.5e-4}
+  - {id: 2, type: Frame2DEulerCorot, material: 1, nodes: [2, 3], A: 0.06, I: 4.5e-4}
+  - {id: 3, type: Frame2DEulerCorot, material: 1, nodes: [3, 4], A: 0.06, I: 4.5e-4}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+stages:
+  - name: precarga
+    loads:
+      point_loads:
+        - {node_id: 4, uy: -1.0e5}
+    solver: {type: NonlinearSolver, num_steps: 2}
+  - name: golpe
+    loads:
+      point_loads:
+        - {node_id: 4, ux: 5.0e4}
+    solver:
+      type: NewtonNewmarkSolver
+      t_end: 0.004
+      dt: 0.002
+      rayleigh: {alpha: 1.0, beta: 0.0}
+      max_iter: 20
+      convergence: {rtol_force: 1.0e-8, rtol_disp: 1.0e-8}
+  - name: sigue
+    loads:
+      point_loads:
+        - {node_id: 4, ux: 2.0e4}
+    solver: {type: NewtonHHTSolver, t_end: 0.008, dt: 0.002, alpha: -0.1}
+  - name: vibra
+    solver:
+      type: NewmarkSolver
+      t_end: 0.012
+      dt: 0.002
+      rayleigh: {alpha: 1.0, beta: 1.0e-4}
+output: {file_name: m, log_level: ERROR}

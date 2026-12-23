@@ -90,6 +90,8 @@ from __future__ import annotations
 import math
 import numbers
 
+from typing import Annotated
+
 import numpy as np
 
 from solidum.constants import (
@@ -121,7 +123,7 @@ from solidum.math.solvers.model_checks import (
 from solidum.math.solvers.stages import Stage, check_initial_equilibrium, make_stage
 from solidum.registry import SolverRegistry
 from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import integer_id
+from solidum.core.parameters import Positive, integer_id
 
 # |cᵀ·du_t| por debajo de esta fracción de ‖c‖·‖du_t‖: la magnitud
 # controlada no responde a la carga y ``Δλ`` no está determinado.
@@ -129,6 +131,37 @@ _INSENSITIVE_RTOL = 1.0e-12
 # ``control_target`` se da por alcanzado a esta fracción de su valor: la
 # llegada es exacta salvo el redondeo de acumular ``cᵀ·U`` paso a paso.
 _TARGET_RTOL = 1.0e-12
+
+
+def _prescribed_control_text(name: str, dof: str, node_id) -> str:
+    return (f"{name}: el grado de libertad {dof!r} del nodo {node_id} está "
+            f"prescrito (apoyo, o esclavo de una restricción multipunto cuyos "
+            f"maestros están todos prescritos): su incremento no depende del "
+            f"equilibrio y no puede formar parte de la magnitud controlada. "
+            f"Para controlar el desplazamiento de un nodo respecto de un apoyo "
+            f"fijo basta con el nodo solo.")
+
+
+def control_problems(control, domain, name: str, prescribed=None) -> list[str]:
+    """Problemas de los términos de ``control`` (ya normalizados,
+    :func:`normalize_control`) frente al modelo: el nodo existe y tiene el
+    grado de libertad y, con ``prescribed`` (pares ``(id, dof)`` con apoyo),
+    no está prescrito. Lo comparten ``_setup_control`` al calcular (sin
+    ``prescribed``: allí decide la fila de ``T``, que ve también el cierre
+    transitivo de las restricciones) y la lectura de las etapas del YAML,
+    con los apoyos del nivel raíz y de las etapas hasta la que se lee
+    (revisión del plan del paso 4 del ADR 0049, K1)."""
+    out = []
+    for node, dof, _coef in control:
+        node_obj = node if hasattr(node, 'dofs') else domain.get_node(node)
+        if node_obj is None:
+            out.append(f"{name}: el nodo {node!r} de 'control' no existe en el modelo.")
+        elif dof not in node_obj.dofs:
+            out.append(f"{name}: el nodo {node_obj.id} no tiene el grado de libertad {dof!r}; "
+                       f"tiene {sorted(node_obj.dofs)}.")
+        elif prescribed is not None and (node_obj.id, dof) in prescribed:
+            out.append(_prescribed_control_text(name, dof, node_obj.id))
+    return out
 
 
 def normalize_control(control) -> list[tuple]:
@@ -472,7 +505,8 @@ class ArcLengthSolver:
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None,
                  max_iter: int = 20, max_lambda: float = 1.0,
                  initial_dl: float | None = None, max_steps: int = 100,
-                 dl_grow_factor: float = 1.5, dl_max_factor: float = 5.0,
+                 dl_grow_factor: Annotated[float, Positive] = 1.5,
+                 dl_max_factor: Annotated[float, Positive] = 5.0,
                  dl_shrink_factor: float = 0.6,
                  dl_grow_iter_threshold: int = 4, dl_shrink_iter_threshold: int = 8,
                  linear_algebra: str = "auto", *, initial_dlambda: float | None = None,
@@ -617,29 +651,20 @@ class ArcLengthSolver:
         name = type(self).__name__
         domain = self.assembler.domain
         ndof = domain.total_dofs
+        problems = control_problems(self.control, domain, name)
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
         T = self.assembler.constraint_set.build(ndof)[0].tocsr()
         c = np.zeros(ndof)
         for node, dof, coef in self.control:
             if not hasattr(node, 'dofs'):
-                node_obj = domain.get_node(node)
-                if node_obj is None:
-                    raise InvalidParameterError(
-                        f"{name}: el nodo {node!r} de 'control' no existe en el modelo.")
-                node = node_obj
-            if dof not in node.dofs:
-                raise InvalidParameterError(
-                    f"{name}: el nodo {node.id} no tiene el grado de libertad {dof!r}; "
-                    f"tiene {sorted(node.dofs)}.")
+                node = domain.get_node(node)
             index = node.dofs[dof]
             row = T.data[T.indptr[index]:T.indptr[index + 1]]
             if not np.any(row):
-                raise InvalidParameterError(
-                    f"{name}: el grado de libertad {dof!r} del nodo {node.id} está "
-                    f"prescrito (apoyo, o esclavo de una restricción multipunto cuyos "
-                    f"maestros están todos prescritos): su incremento no depende del "
-                    f"equilibrio y no puede formar parte de la magnitud controlada. "
-                    f"Para controlar el desplazamiento de un nodo respecto de un apoyo "
-                    f"fijo basta con el nodo solo.")
+                # Prescrito por el cierre transitivo de las restricciones
+                # (sólo se sabe con T): la red de la lectura.
+                raise InvalidParameterError(_prescribed_control_text(name, dof, node.id))
             c[index] += coef
         # Proyección sobre los grados de libertad libres: cᵀ·ΔU = (Tᵀc)ᵀ·Δu_libre
         # + Δλ·cᵀg. Sin restricciones multipunto, Tᵀc = 0 sólo si c = 0.

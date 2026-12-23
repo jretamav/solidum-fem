@@ -248,7 +248,10 @@ class TestErrores(_Quiet):
                 solver: {type: LinearSolver}
             """)
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, "no puede continuar un análisis en el tiempo"):
+            # Al leer, sin calcular la etapa dinámica (ADR 0049, paso 4b).
+            with self.assertRaisesRegex(YamlValidationError,
+                                        r"stages\[1\] \('estatico'\): LinearSolver: una etapa "
+                                        r"estática no puede continuar un análisis en el tiempo"):
                 run_yaml(_write(tmp, text))
 
 

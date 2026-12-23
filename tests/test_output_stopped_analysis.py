@@ -172,29 +172,27 @@ stages:
     loads: {point_loads: [{node_id: 2, ux: 1.0e6}]}
     solver: {type: NonlinearSolver, num_steps: 2, max_iter: 15}
   - name: dos
-    loads: {point_loads: [{node_id: 2, ux: 1.0e6}]}
-    solver: {type: NonlinearSolver, num_steps: 2, small_strain_limit: -1.0}
+    solver: {type: ArcLengthSolver, max_steps: 2}
 """
 
 
 def test_un_dato_invalido_descubierto_al_calcular_no_escribe_el_resultado_final(tmp_path, capsys):
-    """El solver de la etapa 2 se construye hoy al calcularla, después de la
-    etapa 1: su parámetro inválido sale con el código 2 y sin el VTK final ni
-    la nota de resultados (antes, con traza y con ``et_final.vtu`` escrito por
-    ``finish_stopped``). Desde el paso 3b el lector comprueba al leer los
-    escalares de los solvers con el plan del gancho (``max_iter: .nan`` ya no
-    llega a calcularse); el signo de ``small_strain_limit`` lo comprueba el
-    constructor del solver. El paso 4 del ADR 0049 construirá los solvers al
-    leer y esta prueba pasará a ser la de un caso de red tardío."""
+    """Red tardía de la lectura (revisión del plan del paso 4 del ADR 0049,
+    K11): la etapa 2 es un arco sin carga de referencia, y que ‖K⁻¹·F_ref‖ = 0
+    sólo se sabe calculando. Sale con el código 2, con la etapa delante (K14),
+    sin el VTK final ni la nota de resultados (H13); la etapa 1 sí se calculó
+    (sus pasos en el VTK)."""
     from solidum.__main__ import main
     ruta = tmp_path / "et.yaml"
     ruta.write_text(ETAPAS, encoding="utf-8")
     assert main([str(ruta)]) == 2
     err = capsys.readouterr().err
     assert "El modelo tiene errores" in err
-    assert "[1] NonlinearSolver: small_strain_limit=-1.0 debe ser un número positivo" in err
+    assert ("stages[1] ('dos'): ArcLengthSolver: la carga de referencia no produce "
+            "desplazamiento") in err
     assert "Resultados escritos" not in err
     assert not (tmp_path / "et_final.vtu").exists()
+    assert list(tmp_path.glob("et_*.vtu")), "la etapa 1 no se calculó"
 
 
 @pytest.mark.parametrize("rama", [None, "uno"])

@@ -3,8 +3,10 @@ paso 3b).
 
 Sobre unos modelos base, cada hoja y cada nodo de los subárboles cubiertos
 (:data:`COVERED`, las fases i–iv del lector: geometría, familias, malla,
-interfaces y restricciones) se cambia por un valor del tipo equivocado, no
-finito o fuera de dominio, se quita o se duplica. La corrida, por
+interfaces y restricciones; y los solvers y las etapas, paso 4) se cambia por
+un valor del tipo equivocado, no finito o fuera de dominio, se quita o se
+duplica; el solver de cada etapa se sustituye además por el de cada solver
+registrado (mutaciones derivadas, paso 4). La corrida, por
 ``solidum.__main__.main`` en el proceso, sólo puede terminar en 0
 (resultado), 2 (dato inválido) o 3 (análisis detenido): una excepción que
 escapa es un fallo de Solidum (código 1), salvo que la función de Solidum más
@@ -190,13 +192,66 @@ output: {file_name: m, log_level: ERROR}
 """,
 }
 
+#: Modelos base del paso 4 (ADR 0049): uno por solver del programa principal y
+#: tres con etapas (estática → perturbación → modal; estática → NewtonNewmark
+#: → NewtonHHT → perturbación en el tiempo; presión seguidora en cuatro
+#: etapas). Son los del barrido medido del plan del paso 4
+#: (``informes/prototipos_2026-12-21/paso4_adr0049/bases/``).
+BASES["p4_contacto_etapas"] = """
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.0, density: 1.0}
+interface_materials:
+  - {id: 1, type: ContactPenalty, K_n: 1.0e5}
+mesh_element: Quad4
+mesh:
+  structured:
+    blocks:
+      - {name: abajo, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+      - {name: arriba, material: 1, origin: [0, 1.1], x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+interfaces:
+  - {name: junta, pair: [abajo.ymax, arriba.ymin], material: 1}
+boundary_conditions_by_group:
+  abajo.ymin: {ux: 0.0, uy: 0.0}
+  arriba.ymax: {ux: 0.0, uy: -0.2}
+stages:
+  - name: cierra
+    solver: {type: NonlinearSolver, num_steps: 2}
+  - name: sigue
+    solver: {type: NonlinearSolver, num_steps: 1}
+output: {file_name: m, log_level: ERROR}
+"""
+BASES_PASO4 = ROOT / "tests" / "data" / "barrido_paso4"
+for _ruta in sorted(BASES_PASO4.glob("*.yaml")):
+    BASES[f"p4_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
+
 #: Subárboles del YAML que cubre el barrido: los de las fases i–iv del lector
-#: (ADR 0049, paso 3). Los pasos 4 (solvers, etapas) y 5 (selectores, cargas,
-#: salida, expresiones) los añaden.
+#: (ADR 0049, paso 3) y los solvers y las etapas (paso 4). El paso 5
+#: (selectores, cargas, salida, expresiones) añade el resto.
 COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_materials",
            "elements", "mesh", "mesh_element", "mesh_material", "mesh_thickness",
            "mesh_quadrature", "mesh_kinematics", "mesh_physical_groups", "interfaces",
-           "constraints")
+           "constraints", "solver", "stages")
+
+#: Subrutas de los subárboles cubiertos que son de un paso posterior: las
+#: cargas y los apoyos por nodo de cada etapa (fase v, selectores: paso 5),
+#: con una mutación testigo que hoy termina con traza; si deja de hacerlo, la
+#: entrada es obsoleta y se borra
+#: (:func:`test_cada_subruta_pendiente_tiene_todavia_su_testigo`).
+PENDING_SUBROUTES = {
+    "loads": ("p4_etapas_estatica_perturbacion_modal", "stages.0.loads.point_loads.='abc'"),
+    "boundary_conditions_by_node": ("p4_etapas_estatica_perturbacion_modal",
+                                    "stages.0.boundary_conditions_by_node.0.='abc'"),
+}
+
+
+def _pending(route) -> bool:
+    """¿La ruta es de una subruta pendiente (las cargas y los apoyos de una
+    etapa) o del interior del solver de una etapa? Éste no se muta campo a
+    campo: lo cubren las bases de un solo solver y las mutaciones derivadas
+    (revisión del plan del paso 4, K12)."""
+    if len(route) >= 3 and route[0] == "stages" and route[2] in PENDING_SUBROUTES:
+        return True
+    return len(route) >= 4 and route[0] == "stages" and route[2] == "solver"
 
 #: Funciones de Solidum cuyo error sin la marca se tolera todavía, con la
 #: mutación que hoy llega a ella (su testigo) y el patrón de las etiquetas de
@@ -208,6 +263,10 @@ COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_mat
 #: a su testigo es obsoleta y se borra
 #: (:func:`test_cada_exclusion_del_barrido_tiene_todavia_su_testigo`).
 EXCLUDED = {
+    # Un nodo movido sobre otro colapsa un borde con flujo térmico (las cargas
+    # se resuelven en la fase v: paso 5).
+    "solidum.math.distributed_loads:edge_load":
+        ("p4_theta_termico", "nodes.5.coords.1.=0", r"^nodes\.\d+\.coords\.\d\.="),
     "solidum.utils.yaml_parser:YamlParser._boundary_condition_targets.<locals>.checked":
         ("marco_fibras", "elements.=[]", r"^elements\.(-0|=None|=\{\}|=\[\])$"),
     "solidum.utils.yaml_parser:YamlParser._group_node_ids":
@@ -236,6 +295,25 @@ FIXED_BUG_WITNESSES = [
     # siguiente.
     ("bloques_opciones", "interfaces.dup0"),
 ]
+
+
+#: Datos inválidos que sólo se conocen calculando (la red tardía de la
+#: lectura, ADR 0049, punto 2): con la marca de entrada, al calcular. Todo
+#: otro error de entrada que aparezca al calcular un archivo que la lectura
+#: aceptó es una comprobación de la lectura que no se hizo, o que no coincide
+#: con su red (paridad sobre todo el barrido; revisión del plan del paso 4,
+#: K12). Medido el 2026-12-23 sobre 11 264 mutaciones: sólo estos.
+LATE_NETWORK = (
+    "la carga de referencia no produce desplazamiento",      # ‖K⁻¹·F_ref‖ = 0
+    "se anulan entre sí (Tᵀ·c",                             # control, con T
+    "maestros están todos prescritos",                      # cierre transitivo
+    "fuera de rango. Debe cumplir",                          # n_modes > libres
+    "la condición inicial (u0, u0_dot) lleva a un estado",  # estado no admisible
+    # El solver del módulo de usuario dissipation_control con elementos de
+    # desplazamientos grandes: un solo caso, sigue al calcular, con la marca
+    # (plan del paso 4, «Fuera de este paso»).
+    "no admite elementos de desplazamientos grandes",
+)
 
 
 def _known_bug(model: str, label: str) -> str | None:
@@ -299,9 +377,11 @@ def mutations(data: dict, subtree: str | None = None):
     for route, v in _nodes(data):
         if not route or route[0] not in COVERED or (subtree and route[0] != subtree):
             continue
+        if _pending(route):
+            continue
         label = ".".join(map(str, route))
         if isinstance(v, bool):
-            values = BOOL
+            values = BOOL + [not v]
         elif isinstance(v, (int, float)):
             values = NUM
         elif isinstance(v, str):
@@ -322,6 +402,31 @@ def mutations(data: dict, subtree: str | None = None):
             if m == v and type(m) is type(v):
                 continue
             yield f"{label}.={m!r}", _put(data, route, m)
+    # Mutaciones derivadas (K12): el solver de cada etapa sustituido por el de
+    # cada solver registrado, con sus parámetros mínimos (la misma tabla del
+    # contrato de construcción, ``tests/_solvers_minimos.py``).
+    if subtree in (None, "stages") and isinstance(data.get("stages"), list):
+        from _solvers_minimos import PARAMS, PARAMS_MODULOS
+        tabla = {n: (None, b) for n, b in PARAMS.items()}
+        for modulo, bloques in PARAMS_MODULOS.items():
+            tabla.update({n: (modulo, b) for n, b in bloques.items()})
+        for i, stage in enumerate(data["stages"]):
+            if not isinstance(stage, dict):
+                continue
+            for nombre, (modulo, bloque) in tabla.items():
+                cfg = yaml.safe_load(bloque.replace("TIP", str(_tip(data))))
+                mutated = _put(data, ("stages", i, "solver"), cfg)
+                if modulo is not None:
+                    mutated["user_modules"] = list(mutated.get("user_modules") or []) + [modulo]
+                yield f"stages.{i}.solver:={nombre}", mutated
+
+
+def _tip(data) -> int:
+    """El nodo de los parámetros mínimos que lo nombran (el control del
+    indirecto): el de mayor id de ``nodes``, o 1."""
+    ids = [n.get("id") for n in data.get("nodes") or [] if isinstance(n, dict)]
+    ids = [i for i in ids if isinstance(i, int)]
+    return max(ids) if ids else 1
 
 
 def _run(text: str, folder: Path):
@@ -398,17 +503,39 @@ def test_cada_modelo_base_del_barrido_termina_con_resultado(model, tmp_path):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("model,subtree", _params())
 def test_toda_mutacion_termina_en_resultado_dato_invalido_o_analisis_detenido(
-        model, subtree, tmp_path):
+        model, subtree, tmp_path, monkeypatch):
     """Sólo los códigos 0, 2 y 3: un error sin marca (código 1) fuera de
     :data:`EXCLUDED`, o un cuelgue (``faulthandler`` termina el proceso), es
-    un fallo de Solidum."""
+    un fallo de Solidum. Y un dato inválido que sale al calcular un archivo
+    que la lectura aceptó sólo puede ser de :data:`LATE_NETWORK`."""
     base = _load(BASES[model])
     code, exc = _run(_dump(base), tmp_path)          # calienta Numba, sin límite
     assert exc is None and code == 0, (model, code, exc)
     failures = []
     count = 0
+    # Espía de la paridad: los errores de entrada que salen al calcular.
+    from solidum import entry
+    from solidum.core.errors import ModelInputError
+    from solidum.core.follower_load import UnsupportedFollowerLoadError
+    from solidum.math.solvers.diagnostics import NonlinearAnalysisRequiredError
+    late = []
+    dispatch = entry._dispatch_yaml_model
+
+    def spy(*args, **kwargs):
+        try:
+            return dispatch(*args, **kwargs)
+        except ModelInputError as error:
+            late.append(str(error))
+            raise
+        except (NonlinearAnalysisRequiredError, UnsupportedFollowerLoadError) as error:
+            # D3: se decide al leer; al calcular un archivo aceptado, nunca
+            # (revisión del diff del paso 4b, M1).
+            late.append(f"[D3] {error}")
+            raise
+    monkeypatch.setattr(entry, "_dispatch_yaml_model", spy)
     for label, data in mutations(base, subtree):
         count += 1
+        late.clear()
         faulthandler.dump_traceback_later(LIMIT_S, exit=True, file=sys.__stderr__)
         try:
             code, exc = _run(_dump(data), tmp_path)
@@ -424,6 +551,10 @@ def test_toda_mutacion_termina_en_resultado_dato_invalido_o_analisis_detenido(
                                 f"{str(exc).splitlines()[0][:200] if str(exc) else ''}")
         elif code not in (0, 2, 3):
             failures.append(f"{model}: {label} -> código {code}")
+        for text in late:
+            if text.startswith("[D3]") or not any(mark in text for mark in LATE_NETWORK):
+                failures.append(f"{model}: {label} -> la lectura lo aceptó y el cálculo lo "
+                                f"rechazó como dato: {text.splitlines()[0][:200]}")
     assert count > 0
     assert not failures, f"{len(failures)} de {count} mutaciones:\n" + "\n".join(failures[:30])
 
@@ -456,6 +587,19 @@ def test_cada_exclusion_del_barrido_tiene_todavia_su_testigo(key, tmp_path):
     assert _exclusion_of(_deepest_solidum_function(exc)) == key, (
         f"exclusión obsoleta: el testigo de {key} falla ahora en "
         f"{_deepest_solidum_function(exc)}: {exc}")
+
+
+@pytest.mark.parametrize("subroute", sorted(PENDING_SUBROUTES))
+def test_cada_subruta_pendiente_tiene_todavia_su_testigo(subroute, tmp_path, monkeypatch):
+    """Una subruta pendiente (paso 5) sigue teniendo una mutación que termina
+    con traza; si ya no, la subruta está cubierta y se quita de
+    :data:`PENDING_SUBROUTES` (revisión del plan del paso 4, K12)."""
+    model, label = PENDING_SUBROUTES[subroute]
+    monkeypatch.setattr(sys.modules[__name__], "_pending", lambda route: False)
+    found = {lab: data for lab, data in mutations(_load(BASES[model]), "stages")}
+    code, exc = _run(_dump(found[label]), tmp_path)
+    assert exc is not None, (f"{subroute}: su testigo {label} ya no termina con traza "
+                             f"(código {code}); quite la subruta de PENDING_SUBROUTES.")
 
 
 @pytest.mark.parametrize("where,old,new", [

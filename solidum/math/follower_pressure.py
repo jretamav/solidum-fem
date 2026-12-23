@@ -136,7 +136,7 @@ def face_edges(n_nodes: int) -> tuple:
     """Aristas de una cara de ``n_nodes`` nodos (ver ``_FACE_EDGES``)."""
     try:
         return _FACE_EDGES[n_nodes]
-    except KeyError:
+    except KeyError:  # captura: búsqueda en la tabla de aristas; relanza un error de clase C
         raise ValueError(f"Cara de {n_nodes} nodos sin aristas declaradas para la presión "  # clase C: error de programación de un elemento: declara una cara con un número de nodos sin aristas
                          f"seguidora (se admiten {sorted(_FACE_EDGES)}).") from None
 
@@ -393,7 +393,7 @@ def follower_dof_maps(layout: FollowerLayout, domain) -> tuple:
         try:
             dofs = np.array([[[domain.nodes[int(nid)].dofs[c] for c in names] for nid in row]
                              for row in group.node_ids], dtype=np.int64)
-        except KeyError as exc:
+        except KeyError as exc:  # captura: búsqueda de nodos y grados de libertad; relanza un error de clase C
             raise ValueError(f"Presión seguidora sobre un nodo o grado de libertad que el "  # clase C: mal uso del API: carga construida antes de sustituir elementos o nodos (sólo desde un guion)
                              f"modelo ya no tiene ({exc}): ¿se sustituyeron elementos o nodos "
                              f"después de construir la carga?") from None

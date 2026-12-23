@@ -94,7 +94,16 @@ def _constraint_cycles(masters_of: dict) -> list[list]:
 
 
 def check_kinematic_compatibility(elements) -> None:
-    """``ValueError`` si el modelo combina sólidos de cinemática no lineal
+    """Red al ensamblar de :func:`kinematic_compatibility_problem`: un dato
+    del modelo, con la marca de entrada (lo comprueba también la lectura del
+    YAML, fase iv; ADR 0049, paso 4b)."""
+    problem = kinematic_compatibility_problem(elements)
+    if problem is not None:
+        raise InvalidParameterError(problem)
+
+
+def kinematic_compatibility_problem(elements) -> str | None:
+    """Texto del problema si el modelo combina sólidos de cinemática no lineal
     (los TL) con elementos de salto local de cinemática lineal (interfaces
     cohesivas o de contacto y adherencia barra–sólido).
 
@@ -118,13 +127,14 @@ def check_kinematic_compatibility(elements) -> None:
     if large and joints:
         solids = sorted({type(e).__name__ for e in large})
         kinds = sorted({type(e).__name__ for e in joints})
-        raise ValueError(
+        return (
             f"El modelo combina sólidos de desplazamientos grandes ({', '.join(solids)}) con "
             f"interfaces o adherencia ({', '.join(kinds)}; elementos "
             f"{[e.id for e in joints][:10]}). Las interfaces y la adherencia miden el salto en "
             f"ejes fijos de la configuración inicial: con giros grandes leerían la abertura "
             f"como deslizamiento (y una fricción inexistente). Esta combinación todavía no "
             f"está disponible; use los sólidos de cinemática lineal o quite las interfaces.")
+    return None
 
 
 class Assembler:
@@ -204,8 +214,12 @@ class Assembler:
         self.batch_memory_budget = batch_memory_budget
         self.parallel = BATCH_PARALLEL_DEFAULT if parallel is None else bool(parallel)
 
+        # Cachés con su valor de partida: el mismo que restituye
+        # ``invalidate()`` (revisión del diff del paso 4a del ADR 0049, L12).
+        for nombre, valor in self._RESET_CACHES.items():
+            setattr(self, nombre, valor() if callable(valor) else valor)
+
         # Variables para caché de topología COO
-        self._topology_built = False
         self._coo_rows = None
         self._coo_cols = None
         self._total_entries = 0
@@ -223,17 +237,16 @@ class Assembler:
         self._pseudo_time_increment: float | None = None
         self._pseudo_time_last_increment: float | None = None
         self._step_attempt_open = False
-        self._pt_cache = None
 
         # Elementos cuya clase redefine cada gancho de paso (``prepare_step``,
         # ``revise_step``; ADR 0020 P5 y ADR 0041 P9), por nombre, con la
         # huella de topología con que se calcularon; y si la última evaluación
-        # pasó por la revisión del paso convergido (guarda del commit).
-        self._hook_cache: dict = {}
+        # pasó por la revisión del paso convergido (guarda del commit):
+        # ``_hook_cache``, en ``_RESET_CACHES``.
         self._evaluation_revised = False
 
-        # Caché del ConstraintSet (ADR 0004 fase 1).
-        self._constraint_set: ConstraintSet | None = None
+        # Caché del ConstraintSet (ADR 0004 fase 1): ``_constraint_set``, en
+        # ``_RESET_CACHES``.
 
         # Fuerzas internas del paso confirmado (ADR 0040, punto 4): ``(U, F_int)``
         # de la última evaluación (``assemble_non_linear_system``) y, tras el
@@ -251,7 +264,6 @@ class Assembler:
         # veredicto de simetría de elementos y materiales, por clave de
         # topología, y el de cada presión, por restricciones y g₀.
         self._follower_positions = weakref.WeakKeyDictionary()
-        self._element_symmetry: tuple | None = None
         self._load_symmetry = weakref.WeakKeyDictionary()
         # Mientras ``capture_base`` evalúa en u_b (la pasada que da K_b y
         # registra cada punto): esa pasada es la evaluación real del elemento,
@@ -273,19 +285,10 @@ class Assembler:
         self._rigid_basis = None
         self._rigid_basis_key: tuple | None = None
 
-        # Caché de la matriz de masa global (ADR 0009). M es lineal y no
-        # cambia entre llamadas: se ensambla una vez por análisis y se reusa.
-        self._M_global: sp.csr_matrix | None = None
-        self._M_lumping: str | None = None
-        # Huella de las masas de nudo con que se ensambló M (ADR 0024): una
-        # masa añadida después del primer ensamblaje no debe ignorarse.
-        self._M_nodal_key: tuple | None = None
-
-        # Huellas para detectar cambios en el modelo entre llamadas: sin
-        # ellas un apoyo añadido o un elemento nuevo tras el primer
-        # ensamblaje se ignoraba en silencio (auditoría 2026-09-22).
-        self._topology_key: tuple | None = None
-        self._constraint_fp: int | None = None
+        # Caché de la matriz de masa global (ADR 0009; ``_M_global``,
+        # ``_M_lumping`` y ``_M_nodal_key``, la huella de las masas de nudo,
+        # ADR 0024) y huellas del modelo entre llamadas (``_topology_key``,
+        # ``_constraint_fp``; auditoría 2026-09-22): en ``_RESET_CACHES``.
 
         # Registro heredado (anterior al ADR 0027): cargas nodales equivalentes
         # por elemento del último ``assemble_body_load`` / ``assemble_self_weight``
@@ -1085,59 +1088,10 @@ class Assembler:
                 and self._M_nodal_key == nodal_key):
             return self._M_global
 
-        missing_density: list[str] = []
-        missing_method: list[str] = []
-        for element in self.domain.elements.values():
-            # Todos los materiales del elemento (ADR 0021 §4): un marco con
-            # sección por fibras tiene uno por fibra.
-            mats = element.materials()
-            if not mats:
-                missing_density.append("<sin material>")
-            for mat in mats:
-                if getattr(mat, "density", None) is not None:
-                    continue
-                # Un material que sabe explicar su propio requisito lo hace
-                # él mismo. El mensaje genérico de abajo está escrito para el
-                # dominio mecánico —donde `density = 0.0` es legítimo en un
-                # material sin masa por diseño (penalty, restricción)— y ese
-                # consejo es FÍSICAMENTE INCORRECTO en otras familias: en un
-                # material térmico produciría `ρc = 0`, capacidad calorífica
-                # nula, que hace singular la matriz de capacidad y deja el
-                # transitorio irresoluble. Delegar preserva el diagnóstico
-                # accionable de cada familia sin que el ensamblador tenga que
-                # conocerlas (Reglas.md §1: el coste del componente N+1).
-                explicar = getattr(mat, "volumetric_capacity", None)
-                if callable(explicar):
-                    explicar(consumer="el ensamblaje de la matriz de capacidad")
-                missing_density.append(type(mat).__name__)
-            if type(element).compute_mass_matrix is Element.compute_mass_matrix:
-                missing_method.append(type(element).__name__)
-
-        nodal_dofs, nodal_values, missing_nodal = self._nodal_mass_entries(nodal_masses)
-
-        if missing_density or missing_method or missing_nodal:
-            parts = ["assemble_mass_matrix: el cálculo no puede completarse."]
-            if missing_density:
-                parts.append(
-                    "- Materiales sin `density` declarada (ADR 0008): "
-                    f"{sorted(set(missing_density))}. Añade el atributo "
-                    "`density` (kg/m³ en las unidades del problema) en cada "
-                    "uno; usa 0.0 explícitamente si el material es sin masa "
-                    "por diseño (penalty, restricción)."
-                )
-            if missing_method:
-                parts.append(
-                    "- Elementos sin `compute_mass_matrix` implementado "
-                    f"(ADR 0009): {sorted(set(missing_method))}. La subclase "
-                    "debe sobreescribir el método para participar en análisis "
-                    "modal o dinámico."
-                )
-            if missing_nodal:
-                parts.append(
-                    "- Masas de nudo (ADR 0024) en grados de libertad que el "
-                    "nodo no tiene: " + "; ".join(missing_nodal) + "."
-                )
-            raise InvalidParameterError("\n".join(parts))
+        problem = self.mass_problem()
+        if problem is not None:
+            raise InvalidParameterError(problem)
+        nodal_dofs, nodal_values, _missing = self._nodal_mass_entries(nodal_masses)
 
         data = self._data
         for i, element in enumerate(self.domain.elements.values()):
@@ -1153,6 +1107,74 @@ class Assembler:
         self._M_lumping = lumping
         self._M_nodal_key = nodal_key
         return self._M_global
+
+    def mass_problem(self) -> str | None:
+        """Lo que impide ensamblar la masa (o la capacidad térmica), sin
+        ensamblar nada (revisión del plan del paso 4 del ADR 0049, K3):
+        materiales sin ``density``, elementos sin ``compute_mass_matrix`` y
+        masas de nudo en un grado de libertad que el nodo no tiene, en un
+        solo texto; o el de un material que explica su propio requisito (la
+        capacidad de uno térmico). ``None`` si no hay. Lo comparten
+        :meth:`assemble_mass_matrix` y la lectura del YAML (fase vi)."""
+        missing_density: list[str] = []
+        missing_method: list[str] = []
+        for element in self.domain.elements.values():
+            # Todos los materiales del elemento (ADR 0021 §4): un marco con
+            # sección por fibras tiene uno por fibra.
+            mats = element.materials()
+            if not mats:
+                missing_density.append("<sin material>")
+            for mat in mats:
+                # Un material que sabe explicar su propio requisito lo hace
+                # él mismo, y comprueba todo lo que le hace falta (ρ y c en
+                # uno térmico, también con ρ declarada; ADR 0049, paso 4b).
+                # El mensaje genérico de abajo está escrito para el dominio
+                # mecánico —donde `density = 0.0` es legítimo en un material
+                # sin masa por diseño (penalty, restricción)— y ese consejo es
+                # FÍSICAMENTE INCORRECTO en otras familias: en un material
+                # térmico produciría `ρc = 0`, capacidad calorífica nula, que
+                # hace singular la matriz de capacidad y deja el transitorio
+                # irresoluble. Delegar preserva el diagnóstico accionable de
+                # cada familia sin que el ensamblador tenga que conocerlas
+                # (Reglas.md §1: el coste del componente N+1).
+                explicar = getattr(mat, "capacity_problem", None)
+                if callable(explicar):
+                    problem = explicar(consumer="el ensamblaje de la matriz de capacidad")
+                    if problem is not None:
+                        return problem
+                    continue
+                if getattr(mat, "density", None) is not None:
+                    continue
+                missing_density.append(type(mat).__name__)
+            if type(element).compute_mass_matrix is Element.compute_mass_matrix:
+                missing_method.append(type(element).__name__)
+
+        nodal_masses = getattr(self.domain, "nodal_masses", None) or {}
+        _dofs, _values, missing_nodal = self._nodal_mass_entries(nodal_masses)
+        parts = []
+        if missing_density:
+            parts.append(
+                "- Materiales sin `density` declarada (ADR 0008): "
+                f"{sorted(set(missing_density))}. Añade el atributo "
+                "`density` (kg/m³ en las unidades del problema) en cada "
+                "uno; usa 0.0 explícitamente si el material es sin masa "
+                "por diseño (penalty, restricción)."
+            )
+        if missing_method:
+            parts.append(
+                "- Elementos sin `compute_mass_matrix` implementado "
+                f"(ADR 0009): {sorted(set(missing_method))}. La subclase "
+                "debe sobreescribir el método para participar en análisis "
+                "modal o dinámico."
+            )
+        if missing_nodal:
+            parts.append(
+                "- Masas de nudo (ADR 0024) en grados de libertad que el "
+                "nodo no tiene: " + "; ".join(missing_nodal) + "."
+            )
+        if not parts:
+            return None
+        return "\n".join(["assemble_mass_matrix: el cálculo no puede completarse."] + parts)
 
     def _nodal_mass_entries(self, nodal_masses: dict):
         """Masas de nudo como (números de ecuación, valores) y la lista de
@@ -2023,6 +2045,27 @@ class Assembler:
             lambda element: element.compute_body_load(self._vector_for_element(element, b3)),
             lambda element: element.body_load_samples(self._vector_for_element(element, b3)))
 
+    def self_weight_problem(self) -> str | None:
+        """Lo que impide calcular el peso propio, sin calcularlo (revisión del
+        plan del paso 4 del ADR 0049, K3): materiales de los elementos con
+        carga de cuerpo que no declaran ``density``. Texto o ``None``; lo
+        llaman :meth:`assemble_self_weight` y la lectura del YAML (fase vi)."""
+        missing: list[str] = []
+        for element in self.domain.elements.values():
+            if getattr(element, "compute_body_load", None) is None:
+                continue
+            for mat in element.materials():
+                if getattr(mat, "density", None) is None:
+                    missing.append(type(mat).__name__)
+        if not missing:
+            return None
+        return ("assemble_self_weight: los siguientes materiales no declaran "
+                "density y son requeridos por el cálculo de peso propio: "
+                f"{sorted(set(missing))}. Añade el atributo `density` (kg/m³ en las unidades "
+                "del problema) en cada uno de ellos. Si el material no tiene "
+                "masa física (penalty/restricción), declarar `density=0.0` "
+                "explícitamente para silenciar este error.")
+
     def assemble_self_weight(self, g) -> np.ndarray:
         """Acumula peso propio usando la `density` de los materiales de cada
         elemento (ADR 0008).
@@ -2064,17 +2107,15 @@ class Assembler:
             este cálculo.
         """
         g3 = self._promote_to_3d(g, "assemble_self_weight")
+        problem = self.self_weight_problem()
+        if problem is not None:
+            raise InvalidParameterError(problem)
         warned_materials: set[int] = set()
-
-        missing: list[str] = []
         for element in self.domain.elements.values():
             if getattr(element, "compute_body_load", None) is None:
                 continue
             for mat in element.materials():
-                density = getattr(mat, "density", None)
-                if density is None:
-                    missing.append(type(mat).__name__)
-                elif density == 0.0 and id(mat) not in warned_materials:
+                if getattr(mat, "density", None) == 0.0 and id(mat) not in warned_materials:
                     warned_materials.add(id(mat))
                     _log.warning(
                         f"assemble_self_weight: material '{type(mat).__name__}' "
@@ -2082,16 +2123,6 @@ class Assembler:
                         f"es nulo. Caso legítimo si el material representa restricción/penalty "
                         f"sin masa física; revísalo si esperabas peso propio aquí."
                     )
-        if missing:
-            unique = sorted(set(missing))
-            raise InvalidParameterError(
-                "assemble_self_weight: los siguientes materiales no declaran "
-                "density y son requeridos por el cálculo de peso propio: "
-                f"{unique}. Añade el atributo `density` (kg/m³ en las unidades "
-                "del problema) en cada uno de ellos. Si el material no tiene "
-                "masa física (penalty/restricción), declarar `density=0.0` "
-                "explícitamente para silenciar este error."
-            )
         return self._iterate_body_force(
             lambda element: element.compute_self_weight(self._vector_for_element(element, g3)),
             lambda element: element.self_weight_samples(self._vector_for_element(element, g3)))

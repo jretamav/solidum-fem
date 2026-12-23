@@ -196,3 +196,145 @@ def test_invalidate_descarta_las_caches_declaradas(tmp_path):
     for nombre, valor in asm._RESET_CACHES.items():
         esperado = valor() if callable(valor) else valor
         assert getattr(asm, nombre) == esperado, nombre
+
+
+# --- Revisión del diff del paso 4a (L1) y de la fase (vi) del paso 4b (K3) ---
+
+SUELTOS = """\
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [1.0, 1.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 200.0e9, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEulerCorot, nodes: [1, 2], material: 1, A: 0.01, I: 1.0e-5}
+  - {id: 2, type: Frame2DEulerCorot, nodes: [2, 3], material: 1, A: 0.01, I: 1.0e-5}
+  - {id: 3, type: Truss2D, nodes: [1, 4], material: 1, A: 0.001}
+  - {id: 4, type: Truss2D, nodes: [3, 4], material: 1, A: 0.001}
+linear_constraints:
+  - {slave: {node: 4, dof: ux}, masters: [{node: 2, dof: ux}], coefficients: [1.0]}
+boundary_conditions:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+point_loads: [{node_id: TIP, uy: -1000.0}]
+solver: {type: NonlinearSolver, num_steps: 2}
+"""
+
+
+def _instantanea_profunda(asm) -> dict:
+    """La de :func:`_instantanea`, con el estado de los elementos (su
+    ``ElementState``: variables internas y esfuerzos, confirmados y de prueba)
+    a la profundidad que lo ve por dentro (L1)."""
+    foto = _instantanea(asm)
+    for eid, el in asm.domain.elements.items():
+        foto[f"elemento {eid}"] = _huella(el, 4)
+    return foto
+
+
+def _sueltos(tmp_path, etapa_no_lineal: bool):
+    ruta = tmp_path / "s.yaml"
+    ruta.write_text(SUELTOS.replace("TIP", "2"), encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))
+    if etapa_no_lineal:
+        F = m.parser.get_external_forces()
+        solidum.run(m.domain, assembler=m.assembler, solver=m.parser.get_solver(m.assembler),
+                    F_applied=F)
+    return m, 2
+
+
+@pytest.mark.parametrize("etapa_no_lineal", [False, True], ids=["recien_leido", "tras_no_lineal"])
+def test_construir_un_solver_no_cambia_un_modelo_de_elementos_sueltos(tmp_path, etapa_no_lineal):
+    """Marcos corrotacionales y barras (fuera de las familias por lotes) con
+    una restricción lineal, con el estado de los elementos por dentro (L1)."""
+    m, tip = _sueltos(tmp_path, etapa_no_lineal)
+    asm = m.assembler
+    antes = _instantanea_profunda(asm)
+    cambios = []
+    for nombre in TABLA:
+        cfg = _cfg(nombre, tip)
+        cls = SolverRegistry.get(cfg["type"])
+        kwargs, _notas = solver_kwargs(cls, cfg)
+        cls(assembler=asm, **kwargs)
+        despues = _instantanea_profunda(asm)
+        distintos = sorted(k for k in set(antes) | set(despues) if antes.get(k) != despues.get(k))
+        if distintos:
+            cambios.append(f"{nombre}: {distintos[:8]}")
+            antes = despues
+    assert not cambios, ("construir estos solvers cambia el ensamblador o el dominio (ADR "
+                         "0049, punto 6):\n  " + "\n  ".join(cambios))
+
+
+def test_construir_un_solver_no_lee_los_apoyos_ni_los_grados_de_libertad_libres(
+        tmp_path, monkeypatch):
+    """K1: el constructor de un solver no lee las restricciones ni los grados
+    de libertad libres (un espía en ``constraint_set`` y ``free_dofs``): los
+    apoyos de una etapa se aplican después de construir su solver."""
+    from solidum.bc.constraints import ConstraintSet
+    from solidum.math.assembly import Assembler
+    m, tip = _modelo(tmp_path, etapa_no_lineal=False)
+    lecturas = []
+    propiedad = Assembler.constraint_set
+    monkeypatch.setattr(Assembler, "constraint_set", property(
+        lambda self: lecturas.append("constraint_set") or propiedad.fget(self)))
+    libres = ConstraintSet.free_dofs
+    monkeypatch.setattr(ConstraintSet, "free_dofs",
+                        lambda self, ndof: lecturas.append("free_dofs") or libres(self, ndof))
+    leen = []
+    for nombre in TABLA:
+        cfg = _cfg(nombre, tip)
+        cls = SolverRegistry.get(cfg["type"])
+        kwargs, _notas = solver_kwargs(cls, cfg)
+        lecturas.clear()
+        cls(assembler=m.assembler, **kwargs)
+        if lecturas:
+            leen.append(f"{nombre}: {sorted(set(lecturas))}")
+    assert not leen, "constructores que leen los apoyos o los libres (K1):\n  " + "\n  ".join(leen)
+
+
+def test_el_espia_de_los_apoyos_no_es_ciego(tmp_path, monkeypatch):
+    """La prueba anterior ve una lectura de los libres (Reglas §6)."""
+    from solidum.bc.constraints import ConstraintSet
+    m, _tip = _modelo(tmp_path, etapa_no_lineal=False)
+    lecturas = []
+    libres = ConstraintSet.free_dofs
+    monkeypatch.setattr(ConstraintSet, "free_dofs",
+                        lambda self, ndof: lecturas.append("free_dofs") or libres(self, ndof))
+    m.assembler.constraint_set.free_dofs(m.assembler.ndof)
+    assert lecturas == ["free_dofs"]
+
+
+ETAPAS = """\
+materials:
+  - {id: 1, type: Elastic2D, E: 10000.0, nu: 0.0, hypothesis: plane_stress, density: 1.0}
+mesh_element: Quad4
+mesh_kinematics: total_lagrangian
+mesh:
+  structured: {x: {length: 10, n: 4}, y: {length: 1, n: 2}}
+boundary_conditions_by_group:
+  xmin: {ux: 0.0, uy: 0.0}
+stages:
+  - name: carga
+    loads: {gravity: [0.0, -9.81]}
+    solver: {type: NonlinearSolver, num_steps: 2}
+  - name: vibra
+    solver: {type: NewtonNewmarkSolver, t_end: 0.02, dt: 0.01, rayleigh: {alpha: 0.1, beta: 0.0}}
+  - name: modos
+    solver: {type: ModalSolver, n_modes: 2}
+"""
+
+
+def test_la_fase_vi_no_cambia_el_modelo_ni_construye_la_topologia_ni_la_masa(tmp_path):
+    """K3: la fase (vi) completa (``check_model``) deja el ensamblador y el
+    dominio como estaban, y no construye la topología ni la masa: las
+    comprobaciones de la masa y del peso propio no ensamblan."""
+    ruta = tmp_path / "e.yaml"
+    ruta.write_text(ETAPAS, encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))      # ya corrió la fase (vi) una vez
+    asm = m.assembler
+    assert not asm._topology_built and asm._M_global is None
+    antes = _instantanea_profunda(asm)
+    m.parser.check_model(asm)
+    assert _instantanea_profunda(asm) == antes
+    assert not asm._topology_built and asm._M_global is None

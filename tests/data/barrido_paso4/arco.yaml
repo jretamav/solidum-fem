@@ -1,0 +1,38 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): ArcLengthSolver.
+# Armadura de von Mises: dos barras corrotacionales (flecha 0.1 m, claro 2 m)
+# con carga vertical en el vértice. El trazado se detiene cuando el vértice
+# desciende 0.03 m (antes del punto límite, ~0.042 m): parada por
+# 'control_target'. Sintaxis de tests/test_arclength_control_target.py y del
+# barrido de tests/test_follower_pressure_yaml.py (PARAMS).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.1]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.1e11}
+elements:
+  - {id: 1, type: Truss2DCorot, material: 1, A: 1.0e-4, nodes: [1, 2]}
+  - {id: 2, type: Truss2DCorot, material: 1, A: 1.0e-4, nodes: [2, 3]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 3, ux: 0.0, uy: 0.0}
+point_loads:
+  - {node_id: 2, uy: -1000.0}
+solver:
+  type: ArcLengthSolver
+  control:
+    - {node: 2, dof: uy, coef: -1.0}
+  control_target: 0.03
+  initial_dlambda: 0.5
+  max_lambda: 1.0e3
+  max_steps: 50
+  max_iter: 20
+  dl_grow_factor: 1.5
+  dl_max_factor: 5.0
+  dl_shrink_factor: 0.6
+  dl_grow_iter_threshold: 4
+  dl_shrink_iter_threshold: 8
+  linear_algebra: auto
+  small_strain_limit: 0.01
+  convergence: {rtol_force: 1.0e-8, rtol_disp: 1.0e-8}
+output: {file_name: m, log_level: ERROR}

@@ -608,8 +608,10 @@ def test_un_linearsolver_sobre_una_etapa_de_un_modelo_termico_da_un_error_claro(
         "  - name: b\n    solver: {type: LinearSolver}"))
     path = tmp_path / "t.yaml"
     path.write_text(texto, encoding="utf-8")
-    with pytest.raises(ValueError, match="sólo tiene elementos térmicos"):
-        solidum.run_yaml(path)                       # antes de calcular
+    from solidum.utils.yaml_parser import YamlValidationError
+    with pytest.raises(YamlValidationError,          # al leer (ADR 0049, paso 4b)
+                       match=r"stages\[1\] \('b'\): LinearSolver: .*sólo tiene elementos térmicos"):
+        solidum.run_yaml(path)
     uno = tmp_path / "uno.yaml"
     uno.write_text(_pared_plana(nx=2), encoding="utf-8")
     m = solidum.load_yaml(uno)

@@ -212,6 +212,23 @@ def _converted_spectrum(raw) -> Callable[[float], float]:
         raise exc.locate("spectrum", raw) from None
 
 
+def direction_problem(domain, raw, ndof: int) -> str | None:
+    """Texto del problema de la dirección de excitación ``raw`` (el nombre de
+    un grado de libertad o el vector ya convertido al construir) frente al
+    modelo, o ``None``: lo comparten ``_resolve_direction`` al calcular y la
+    lectura del YAML (ADR 0049, paso 4b; revisión del diff del paso 4a, L6)."""
+    if isinstance(raw, str):
+        try:
+            dof_unit_vector(domain, raw, ndof)
+        except InvalidParameterError as exc:
+            return f"direction: {exc}"
+        return None
+    if np.asarray(raw).size != ndof:
+        return (f"direction tiene {np.asarray(raw).size} componentes y el modelo tiene "
+                f"{ndof} grados de libertad.")
+    return None
+
+
 @SolverRegistry.register
 class ResponseSpectrumSolver(LinearizedStateMixin):
     """Análisis de respuesta espectral por combinación modal (ADR 0009
@@ -299,23 +316,23 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
         check_lumping(lumping)       # al construir (ADR 0049, paso 4)
         self.lumping = str(lumping)
 
+    @property
+    def direction(self):
+        """La dirección de excitación ya convertida al construir: el nombre
+        de un grado de libertad o el vector (lo lee la fase vi del YAML)."""
+        return self._direction
+
     def _resolve_direction(self) -> np.ndarray:
         """El vector de excitación rígida: el del dato (ya convertido al
         construir) o el unitario del grado de libertad ``dof_name``, con lo
         que depende del modelo."""
         ndof = self.assembler.ndof
         raw = self._direction
+        problem = direction_problem(self.assembler.domain, raw, ndof)
+        if problem is not None:
+            raise InvalidParameterError(f"ResponseSpectrumSolver: {problem}")
         if isinstance(raw, str):
-            try:
-                return dof_unit_vector(self.assembler.domain, raw, ndof)
-            except ValueError as exc:
-                raise InvalidParameterError(
-                    f"ResponseSpectrumSolver: direction: {exc}") from None
-        if raw.size != ndof:
-            raise InvalidParameterError(
-                f"ResponseSpectrumSolver: direction tiene {raw.size} componentes y el "
-                f"modelo tiene {ndof} grados de libertad."
-            )
+            return dof_unit_vector(self.assembler.domain, raw, ndof)
         return raw
 
     def _resolve_spectrum(self) -> Callable[[float], float]:

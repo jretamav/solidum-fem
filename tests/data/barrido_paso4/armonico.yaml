@@ -1,0 +1,29 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): HarmonicSolver.
+# Barra axial de dos Truss2D (E = 25, rho = 3, A = 1, L = 1) con excitación
+# armónica unitaria en la punta (point_loads = amplitud real) y Rayleigh
+# directo; barrido de 1 a 10 rad/s en 10 frecuencias. Sintaxis de
+# examples/modelo_harmonic.yaml.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [0.5, 0.0]}
+  - {id: 3, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 25.0, density: 3.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+  - {id: 2, type: Truss2D, material: 1, A: 1.0, nodes: [2, 3]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+point_loads:
+  - {node_id: 3, ux: 1.0}
+solver:
+  type: HarmonicSolver
+  omega_min: 1.0
+  omega_max: 10.0
+  n_omega: 10
+  scale: linear
+  rayleigh: {alpha: 0.5, beta: 0.001}
+  lumping: consistent
+output: {file_name: m, log_level: ERROR}

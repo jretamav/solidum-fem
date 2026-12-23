@@ -78,14 +78,15 @@ def _main(tmp_path, nombre, texto):
 
 def test_python_m_solidum_explica_un_modal_sobre_una_etapa_con_presion_seguidora(
         tmp_path, capsys):
-    """Error E4 del ADR 0047: el comando lo explica, termina con el código 3
-    y conserva los resultados de la etapa con presión."""
-    assert _main(tmp_path, "seg.yaml", SEGUIDORA_Y_MODAL) == 3
+    """Error E4 del ADR 0047. Desde D3 del ADR 0049 (paso 4b) sale al leer,
+    con el mismo texto y el código 2, sin calcular ninguna etapa: no se
+    escriben resultados de la etapa con presión."""
+    assert _main(tmp_path, "seg.yaml", SEGUIDORA_Y_MODAL) == 2
     err = capsys.readouterr().err
-    assert "El análisis se detuvo" in err
+    assert "El modelo tiene errores" in err
     assert "ModalSolver: el análisis anterior tiene presión seguidora" in err
-    assert "Resultados escritos hasta el último paso convergido" in err
-    assert (tmp_path / "seg_final.vtu").is_file()
+    assert "Resultados escritos" not in err
+    assert not (tmp_path / "seg_final.vtu").exists()
 
 
 def test_python_m_solidum_explica_un_modal_sin_masa(tmp_path, capsys):
@@ -202,9 +203,10 @@ output:
 
 def test_python_m_solidum_explica_el_contacto_en_un_analisis_de_rigidez_fija(
         tmp_path, capsys):
-    assert _main(tmp_path, "contacto.yaml", CONTACTO_LINEAL) == 3
+    """Desde D3 del ADR 0049 (paso 4b), al leer: código 2, mismo texto."""
+    assert _main(tmp_path, "contacto.yaml", CONTACTO_LINEAL) == 2
     err = capsys.readouterr().err
-    assert "El análisis se detuvo" in err
+    assert "El modelo tiene errores" in err
     assert "LinearSolver: el contacto requiere un análisis no lineal" in err
 
 

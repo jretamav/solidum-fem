@@ -477,7 +477,7 @@ class IterativeSolver:
         if name == "amg":
             try:
                 apply_M = _amg(K, self._near_nullspace(n))
-            except Exception as exc:  # pyamg señala el fallo con errores propios
+            except Exception as exc:  # captura: pyamg señala el fallo con errores propios; se avisa y se usa Jacobi
                 _warn_once(
                     f"amg-setup-{type(exc).__name__}",
                     f"IterativeSolver: no se pudo construir el precondicionador "

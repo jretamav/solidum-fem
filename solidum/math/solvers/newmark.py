@@ -22,6 +22,7 @@ from solidum.math.damping import (
 )
 from solidum.math.linalg import StiffnessProperties, select_solver
 from solidum.math.solvers._shared import (
+    transient_time_grid,
     TransientTerminationMixin,
     _log,
     base_constant,
@@ -182,14 +183,15 @@ class NewmarkSolver(TransientTerminationMixin):
         problem = step_exceeds_duration(0.0, float(t_end), float(dt))
         if problem is not None:
             raise InvalidParameterError(problem)
-        resolve_rayleigh_config(rayleigh)
+        # (α, β) convertidos una vez, al construir (revisión del diff del paso
+        # 4a del ADR 0049, L11): los usan solve y la lectura del YAML.
+        self.rayleigh_coefficients = resolve_rayleigh_config(rayleigh)
         check_lumping(lumping)
         self.assembler = assembler
         self.t_end = float(t_end)
         self.dt = float(dt)
         self.beta = float(beta)
         self.gamma = float(gamma)
-        self.rayleigh_cfg = rayleigh
         self.u0 = None if u0 is None else float_array(u0, "u0").reshape(-1)
         self.u0_dot = None if u0_dot is None else float_array(u0_dot, "u0_dot").reshape(-1)
         self.F_func = F_func
@@ -215,7 +217,7 @@ class NewmarkSolver(TransientTerminationMixin):
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
         # Amortiguamiento Rayleigh: C = α·M + β·K_b.
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         C = alpha_r * M + beta_r * K
 
         # Reducción por Dirichlet y MPC (ADR 0004): u = T·u_libre + g. T
@@ -292,7 +294,7 @@ class NewmarkSolver(TransientTerminationMixin):
 
         # Historiales en globales. n_steps + 1 columnas (incluye t=0).
         n_steps = self._number_of_steps(dt)
-        t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
+        t_history = transient_time_grid(self.t_start, n_steps, dt)
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         # Estado inicial en globales (con apoyos g).
         u0_total = T @ u_free + g
@@ -661,7 +663,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
             raise initial_state_error(self, exc, self.t_start) from exc
         self._check_initial_equilibrium(T_op, T_op.T @ F_int, K_0, u_total)
 
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         reject_stiffness_damping_with_large_rotations(
             self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0
@@ -697,7 +699,7 @@ class NewtonNewmarkSolver(NewmarkSolver):
         beta = self.beta
         gamma = self.gamma
         n_steps = self._number_of_steps(dt)
-        t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
+        t_history = transient_time_grid(self.t_start, n_steps, dt)
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C)
         trace.converged(0, self.t_start, u_total)
         trace.store(0, u_total, udot_total, uddot_total, F_ext=F0_raw, F_int=F_int)
@@ -860,17 +862,15 @@ class HHTSolver(NewmarkSolver):
             # "estabilidad incondicional + orden 2" sólo se preserva con
             # β=(1-α)²/4, γ=(1-2α)/2. Cualquier otra combinación queda fuera
             # del régimen probado; avisamos en lugar de fallar silenciosamente.
-            import warnings
-            warnings.warn(
+            override_note = (
                 f"HHTSolver: override explícito de beta/gamma "
                 f"(beta={beta}, gamma={gamma}) reemplaza los valores "
                 f"autoderivados desde alpha={alpha} "
                 f"(β={beta_eff}, γ={gamma_eff}). Combinaciones distintas "
                 "de las Hilber 1977 (β=(1-α)²/4, γ=(1-2α)/2) pueden romper "
-                "la estabilidad incondicional o el orden 2.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+                "la estabilidad incondicional o el orden 2.")
+        else:
+            override_note = None
         if beta is not None:
             beta_eff = float(beta)
         if gamma is not None:
@@ -884,6 +884,10 @@ class HHTSolver(NewmarkSolver):
             record_internal_forces=record_internal_forces,
         )
         self.alpha = float(alpha)
+        if override_note is not None:
+            # En el registro, después de las comprobaciones del constructor
+            # (revisión del diff del paso 4a del ADR 0049, L8).
+            _log.warning(override_note)
 
     def solve(self) -> TransientResult:
         self._begin_trace()
@@ -897,7 +901,7 @@ class HHTSolver(NewmarkSolver):
         K = base.K
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         C = alpha_r * M + beta_r * K
 
         cs = self.assembler.constraint_set
@@ -976,7 +980,7 @@ class HHTSolver(NewmarkSolver):
         A_factor = A_solver.factorize(A_eff)
 
         n_steps = self._number_of_steps(dt)
-        t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
+        t_history = transient_time_grid(self.t_start, n_steps, dt)
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C, base=base)
         u0_total = T @ u_free + g
         trace.converged(0, self.t_start, u0_total)
@@ -1111,17 +1115,15 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         beta_eff, gamma_eff = _hht_autoderive_beta_gamma(alpha)
         if beta is not None or gamma is not None:
             # Mismo aviso que HHTSolver (override fuera del régimen Hilber 1977).
-            import warnings
-            warnings.warn(
+            override_note = (
                 f"NewtonHHTSolver: override explícito de beta/gamma "
                 f"(beta={beta}, gamma={gamma}) reemplaza los valores "
                 f"autoderivados desde alpha={alpha} "
                 f"(β={beta_eff}, γ={gamma_eff}). Combinaciones distintas "
                 "de las Hilber 1977 (β=(1-α)²/4, γ=(1-2α)/2) pueden romper "
-                "la estabilidad incondicional o el orden 2.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+                "la estabilidad incondicional o el orden 2.")
+        else:
+            override_note = None
         if beta is not None:
             beta_eff = float(beta)
         if gamma is not None:
@@ -1139,6 +1141,8 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
             max_subdivisions=max_subdivisions,
         )
         self.alpha = float(alpha)
+        if override_note is not None:
+            _log.warning(override_note)        # L8, como HHTSolver
 
     @releases_corrector
     def solve(self) -> TransientResult:
@@ -1175,7 +1179,7 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
             raise initial_state_error(self, exc, self.t_start) from exc
         self._check_initial_equilibrium(T_op, T_op.T @ F_int, K_0, u_total)
 
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         reject_stiffness_damping_with_large_rotations(
             self.assembler.domain, beta_r, type(self).__name__)
         C = alpha_r * M + beta_r * K_0
@@ -1216,7 +1220,7 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
         alpha_hht = self.alpha
         one_plus_alpha = 1.0 + alpha_hht
         n_steps = self._number_of_steps(dt)
-        t_history = self.t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
+        t_history = transient_time_grid(self.t_start, n_steps, dt)
         trace = mechanical_trace(self, t_history, ndof, alpha_r, beta_r, M=M, C=C)
         trace.converged(0, self.t_start, u_total)
         trace.store(0, u_total, udot_total, uddot_total, F_ext=F0_raw, F_int=F_int)

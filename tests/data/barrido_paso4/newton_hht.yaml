@@ -1,0 +1,34 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): NewtonHHTSolver.
+# Voladizo de acero de dos Frame2DEulerCorot (cinemática corrotacional;
+# L = 2 m, A = 0.01, I = 8.33e-6) con escalón de carga transversal en la
+# punta (flecha estática ~0.016 m) y Rayleigh sólo de masa (beta = 0: con
+# elementos corrotacionales la parte beta·K se rechaza, ADR 0046 punto 8;
+# la mutación de 'rayleigh.beta' ejercita ese rechazo). Cinco pasos.
+# Sintaxis de tests/test_newmark_nonlinear.py y del barrido de
+# tests/test_follower_pressure_yaml.py (PARAMS).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEulerCorot, material: 1, nodes: [1, 2], A: 1.0e-2, I: 8.33e-6}
+  - {id: 2, type: Frame2DEulerCorot, material: 1, nodes: [2, 3], A: 1.0e-2, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads:
+  - {node_id: 3, uy: -1.0e4}
+solver:
+  type: NewtonHHTSolver
+  t_end: 0.01
+  dt: 0.002
+  alpha: -0.05
+  rayleigh: {alpha: 0.5, beta: 0.0}
+  max_iter: 20
+  line_search: true
+  max_subdivisions: 4
+  lumping: consistent
+  linear_algebra: auto
+  convergence: {rtol_force: 1.0e-8, rtol_disp: 1.0e-8}
+output: {file_name: m, log_level: ERROR}

@@ -46,8 +46,9 @@ def test_disc_python_m_solidum_explica_un_estatico_lineal_con_estado_propio(tmp_
     proc = subprocess.run([sys.executable, "-m", "solidum", str(ruta)],
                           capture_output=True, encoding="utf-8", errors="replace",
                           cwd=tmp_path, timeout=300)
-    assert proc.returncode == 3, proc.stderr
-    assert "El análisis se detuvo" in proc.stderr
+    # Desde D3 del ADR 0049 (paso 4b), al leer: código 2, mismo texto.
+    assert proc.returncode == 2, proc.stderr
+    assert "El modelo tiene errores" in proc.stderr
     assert "LinearSolver: el modelo tiene elementos con estado propio" in proc.stderr
     assert "Traceback" not in proc.stderr
 

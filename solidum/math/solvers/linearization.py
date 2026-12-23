@@ -247,20 +247,29 @@ def ensure_no_own_state_elements(domain, solver: str, kind: str | None = None) -
     de guarda, que hace error su reevaluación fuera de la base (paso B-i). La vía de una
     linealización propia del elemento (``OWN_STATE_LINEARIZATION`` con su
     método) se declarará en ``Element`` con el primer caso que la necesite."""
+    problem = own_state_elements_problem(domain, solver, kind)
+    if problem is not None:
+        from solidum.math.solvers.diagnostics import NonlinearAnalysisRequiredError
+        raise NonlinearAnalysisRequiredError(problem)
+
+
+def own_state_elements_problem(domain, solver: str, kind: str | None = None) -> str | None:
+    """Texto de :func:`ensure_no_own_state_elements`, o ``None`` si el
+    modelo no tiene elementos con estado propio: lo comparten la red al
+    calcular y la lectura del YAML (ADR 0049, D3)."""
     found: dict[str, list] = {}
     for el in domain.elements.values():
         cls = type(el)
         if getattr(cls, "OWN_STATE", False):
             found.setdefault(cls.__name__, []).append(el.id)
     if not found:
-        return
-    from solidum.math.solvers.diagnostics import NonlinearAnalysisRequiredError
+        return None
     from solidum.math.solvers.model_checks import nonlinear_alternatives
     names = ", ".join(f"{n} (elementos {ids[:5]}{' …' if len(ids) > 5 else ''})"
                       for n, ids in sorted(found.items()))
     alt = nonlinear_alternatives(kind)
     tail = f" Use un análisis no lineal ({alt})." if alt else " Use un análisis no lineal."
-    raise NonlinearAnalysisRequiredError(
+    return (
         f"{solver}: el modelo tiene elementos con estado propio fuera de los puntos de "
         f"integración ({names}). Un análisis de rigidez fija desde el estado virgen es la "
         f"linealización del modelo en u = 0, y la de estos elementos no se puede formar "

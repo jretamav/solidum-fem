@@ -1,0 +1,54 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): etapas con presión
+# seguidora, admitida por el solver de cada etapa (ADR 0047).
+# Voladizo de cuatro Quad4 con cinemática total_lagrangian (L = 10, h = 1,
+# E = 1e4, nu = 0), empotrado a la izquierda; presión en la cara superior.
+#   1. 'lineal': LinearSolver; la presión actúa sobre la geometría inicial
+#      (se linealiza en la base virgen).
+#   2. 'presion': NonlinearSolver; la presión sigue a la cara (aviso A1: la
+#      etapa anterior es lineal).
+#   3. 'arco': ArcLengthSolver con más presión ('follower: true' explícito).
+#   4. 'indirecto': IndirectDisplacementSolver con presión y carga en la
+#      punta; controla la flecha de la punta (nodo 9, en x = 10, y = 0).
+# Sintaxis de tests/test_follower_pressure_yaml.py (VOLADIZO, etapas y PARAMS).
+materials:
+  - {id: 1, type: Elastic2D, E: 10000.0, nu: 0.0, hypothesis: plane_stress, density: 1.0}
+mesh_element: Quad4
+mesh_kinematics: total_lagrangian
+mesh:
+  structured: {x: {length: 10, n: 4}, y: {length: 1, n: 1}}
+boundary_conditions_by_group:
+  xmin: {ux: 0.0, uy: 0.0}
+stages:
+  - name: lineal
+    loads:
+      tractions_by_group:
+        ymax: {pressure: 0.05}
+    solver: {type: LinearSolver}
+  - name: presion
+    loads:
+      tractions_by_group:
+        ymax: {pressure: 0.05}
+    solver: {type: NonlinearSolver, num_steps: 2}
+  - name: arco
+    loads:
+      tractions_by_group:
+        ymax: {pressure: 0.05, follower: true}
+    solver:
+      type: ArcLengthSolver
+      max_lambda: 1.0
+      initial_dlambda: 0.5
+      max_steps: 20
+  - name: indirecto
+    loads:
+      tractions_by_group:
+        ymax: {pressure: 0.05}
+      point_loads:
+        - {node_id: 9, uy: -0.01}
+    solver:
+      type: IndirectDisplacementSolver
+      control:
+        - {node: 9, dof: uy, coef: -1.0}
+      initial_dlambda: 0.5
+      max_lambda: 1.0
+      max_steps: 20
+output: {file_name: m, log_level: ERROR}

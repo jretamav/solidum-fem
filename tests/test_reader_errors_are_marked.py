@@ -65,7 +65,10 @@ FASES_PENDIENTES = {"selectores, cargas, etapas y salida": "pasos 4 y 5"}
 
 
 def _fases_cubiertas() -> list:
-    return [(f, ns) for f, ns in YamlParser.READ_PHASES if f not in FASES_PENDIENTES]
+    """Las fases de ``READ_PHASES`` que la guarda cubre y las de
+    ``MODEL_PHASES`` (la fase vi, con el modelo; paso 4b, K5)."""
+    return ([(f, ns) for f, ns in YamlParser.READ_PHASES if f not in FASES_PENDIENTES]
+            + list(YamlParser.MODEL_PHASES))
 
 
 def _recorrido_del_lector():
@@ -89,7 +92,16 @@ def test_las_fases_del_lector_son_las_que_lee_parse():
     fases = {f for f, _ in YamlParser.READ_PHASES}
     assert set(FASES_PENDIENTES) <= fases, set(FASES_PENDIENTES) - fases
     assert [f for f, _ in _fases_cubiertas()] == [
-        "forma y datos", "familias", "malla", "interfaces y restricciones"]
+        "forma y datos", "familias", "malla", "interfaces y restricciones",
+        "solvers y plan de etapas"]
+    # La fase (vi) la recorre check_model, y load_yaml la llama (K5).
+    nombres = [n for _, ns in YamlParser.MODEL_PHASES for n in ns]
+    for n in nombres:
+        assert callable(getattr(YamlParser, n, None)), n
+    fuente = guarda._arbol(guarda._funcion(YamlParser.check_model))[1]
+    assert "MODEL_PHASES" in "".join(fuente)
+    from solidum.entry import load_yaml
+    assert ".check_model(" in "".join(guarda._arbol(guarda._funcion(load_yaml))[1])
 
 
 def test_la_guarda_del_lector_llega_a_los_cinco_caminos():
@@ -119,7 +131,7 @@ def test_todo_raise_de_las_fases_que_construyen_el_modelo_lleva_la_marca_o_la_et
     problemas = sorted(r.fallos) + sorted(r.sitios.values())
     assert not problemas, (
         f"{len(problemas)} problema(s) de la guarda del lector (ADR 0049, punto 3): cada "
-        "raise que alcanzan las fases (i)–(iv) lanza una clase con la marca de entrada "
+        "raise que alcanzan las fases (i)–(iv) y (vi) lanza una clase con la marca de entrada "
         "(InvalidParameterError…), una función que la declara como tipo de retorno, o lleva "
         "'# clase C: <razón>' en su línea.\n  " + "\n  ".join(problemas))
 
@@ -254,7 +266,10 @@ def _capturas_sin_justificar(ruta: Path, lineas_alcanzadas=None) -> list[str]:
     """Capturas de más del archivo ``ruta``: todas (``lineas_alcanzadas`` es
     ``None``) o sólo las que están dentro de esos intervalos de líneas."""
     nombre_modulo = _modulo_de(ruta)
-    modulo = importlib.import_module(nombre_modulo)
+    # Un módulo de una dependencia opcional ausente (pypardiso, sksparse), en
+    # la copia aislada de la guarda de los solvers (L6 del paso 4a).
+    import test_solver_errors_are_marked as guarda_solvers
+    modulo = guarda_solvers._importar(nombre_modulo)
     espacio = _espacio(modulo)
     fuente = ruta.read_text(encoding="utf-8")
     lineas = fuente.splitlines()
@@ -320,12 +335,17 @@ def _intervalos_de_from_yaml(ruta: Path) -> list:
 
 def _intervalos_alcanzados() -> dict:
     """``{archivo: [(primera, última línea)]}`` de las funciones que alcanzan
-    las dos guardas de los ``raise`` (constructores y lector) y de todo
+    las tres guardas de los ``raise`` (constructores, lector y solvers) y de todo
     ``from_yaml``: el mismo ámbito que esas guardas, no una lista de
     carpetas (revisión del diff del paso 3a, H3)."""
     funciones = set(_recorrido_del_lector().funciones)
     for cls in guarda.RAICES:
         funciones |= guarda._recorrer(cls).funciones
+    # Y el de la guarda de los solvers y del cálculo (revisión del diff del
+    # paso 4a, L6): sus módulos enteros.
+    import test_solver_errors_are_marked as guarda_solvers
+    for mod in guarda_solvers._modulos():
+        funciones |= {func for _cls, func in guarda_solvers._funciones_del_modulo(mod)}
     out: dict = {}
     for f in funciones:
         archivo = Path(f.__code__.co_filename).resolve()
@@ -345,7 +365,8 @@ def _intervalos_alcanzados() -> dict:
 
 def test_la_guarda_de_las_capturas_ve_lo_que_alcanzan_las_guardas_de_los_raise():
     alcanzados = {p.name for p in _intervalos_alcanzados()}
-    for nombre in ("concrete_confinement.py", "_crack_band.py", "embedded.py", "fiber.py"):
+    for nombre in ("concrete_confinement.py", "_crack_band.py", "embedded.py", "fiber.py",
+                   "response_spectrum.py", "newmark.py", "damping.py", "entry.py"):
         assert nombre in alcanzados, nombre
 
 

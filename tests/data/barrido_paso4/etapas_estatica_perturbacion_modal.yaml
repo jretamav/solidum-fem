@@ -1,0 +1,51 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): etapas
+# no lineal estática -> perturbación lineal (LinearSolver) -> modal.
+# Columna de acero de 3 m (tres Frame2DEuler con sección de fibras
+# Elastoplastic1D, 0.2 x 0.3 m), empotrada en la base.
+#   1. 'carga': carga de gravedad en la punta y desplome impuesto de 0.03 m en
+#      la punta (apoyo de la etapa; plastifica la base). NonlinearSolver.
+#   2. 'perturbacion': carga vertical adicional, LinearSolver sobre la etapa
+#      anterior (perturbación estática, ADR 0031; su salida va a su rama).
+#   3. 'modos': dos modos alrededor del estado de 'carga' (la punta queda
+#      con ux impuesto, ADR 0026 §7). ModalSolver.
+# Sintaxis de tests/test_yaml_stages.py, tests/test_linearization_time_branch.py
+# y tests/test_stage_boundary_conditions.py.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [0.0, 1.0]}
+  - {id: 3, coords: [0.0, 2.0]}
+  - {id: 4, coords: [0.0, 3.0]}
+materials:
+  - {id: 1, type: Elastoplastic1D, E: 2.0e11, sigma_y: 2.5e8, H: 2.0e9, density: 7850.0}
+sections:
+  - id: 1
+    type: FiberSection
+    patches:
+      - {shape: rectangle, material: 1, y: [-0.15, 0.15], z: [-0.1, 0.1], ny: 8, nz: 1}
+elements:
+  - {id: 1, type: Frame2DEuler, nodes: [1, 2], section: 1}
+  - {id: 2, type: Frame2DEuler, nodes: [2, 3], section: 1}
+  - {id: 3, type: Frame2DEuler, nodes: [3, 4], section: 1}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+stages:
+  - name: carga
+    loads:
+      point_loads:
+        - {node_id: 4, uy: -1.0e6}
+    boundary_conditions_by_node:
+      - {node_id: 4, ux: 0.03}
+    solver:
+      type: NonlinearSolver
+      num_steps: 2
+      max_iter: 20
+      adaptive: true
+      convergence: {rtol_force: 1.0e-8}
+  - name: perturbacion
+    loads:
+      point_loads:
+        - {node_id: 4, uy: -1.0e4}
+    solver: {type: LinearSolver, linear_algebra: auto}
+  - name: modos
+    solver: {type: ModalSolver, n_modes: 2, sigma: 0.0, tolerance: 1.0e-9}
+output: {file_name: m, log_level: ERROR}

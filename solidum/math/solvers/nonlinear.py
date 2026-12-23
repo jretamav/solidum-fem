@@ -31,6 +31,8 @@ del punto aceptado, así que tampoco hay reensamblaje redundante.
 from __future__ import annotations
 
 import numpy as np
+from typing import Annotated
+from solidum.core.parameters import Positive
 
 from solidum.constants import (
     SMALL_STRAIN_LIMIT_DEFAULT,
@@ -194,7 +196,7 @@ class NonlinearSolver:
         convergence: ConvergenceCriterion | None = None,
         *,
         max_iter: int = 20,
-        num_steps: int = 10,
+        num_steps: Annotated[int, Positive] = 10,
         adaptive: bool = True,
         min_delta_lambda: float = NEWTON_DEFAULT_MIN_DELTA_LAMBDA,
         linear_algebra: str = "auto",

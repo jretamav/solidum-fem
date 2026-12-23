@@ -85,9 +85,11 @@ def dof_unit_vector(domain, dof_name: str, ndof: int | None = None) -> np.ndarra
 
     Raises
     ------
-    ValueError
-        Si ningún nodo tiene ese grado de libertad.
+    InvalidParameterError
+        (un ``ValueError``) Si ningún nodo tiene ese grado de libertad: el
+        nombre es un dato de quien llama (ADR 0049, paso 4b).
     """
+    from solidum.core.errors import InvalidParameterError
     ndof = domain.total_dofs if ndof is None else int(ndof)
     r = np.zeros(ndof)
     for node in domain.nodes.values():
@@ -95,7 +97,7 @@ def dof_unit_vector(domain, dof_name: str, ndof: int | None = None) -> np.ndarra
         if idx is not None and idx >= 0:
             r[idx] = 1.0
     if not r.any():
-        raise ValueError(f"ningún nodo tiene el grado de libertad {dof_name!r}.")
+        raise InvalidParameterError(f"ningún nodo tiene el grado de libertad {dof_name!r}.")
     return r
 
 

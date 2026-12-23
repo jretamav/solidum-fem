@@ -188,5 +188,7 @@ boundary_conditions_by_group:
   arriba.ymax: {ux: 0.0, uy: -0.2}
 solver: {type: LinearSolver}
 """, encoding="utf-8")
-    with pytest.raises(ValueError, match=MENSAJE):
-        solidum.load_yaml(ruta).solve(write_output=True)
+    # Al leer, con el código 2 y el mismo texto (D3 del ADR 0049, paso 4b).
+    from solidum.utils.yaml_parser import YamlValidationError
+    with pytest.raises(YamlValidationError, match=MENSAJE):
+        solidum.load_yaml(ruta)

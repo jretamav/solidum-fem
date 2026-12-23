@@ -156,9 +156,10 @@ class HarmonicSolver(LinearizedStateMixin):
         reject_follower_loads_at_construction(self, F_amplitude)
         self.F_amplitude = F_amplitude
         # Conversiones al construir (ADR 0049, paso 4).
-        resolve_rayleigh_config(rayleigh)
+        # (α, β) convertidos una vez, al construir (revisión del diff del paso
+        # 4a del ADR 0049, L11): los usan solve y la lectura del YAML.
+        self.rayleigh_coefficients = resolve_rayleigh_config(rayleigh)
         check_lumping(lumping)
-        self.rayleigh_cfg = rayleigh
         self.lumping = str(lumping)
 
     def solve(self) -> HarmonicResult:
@@ -169,7 +170,7 @@ class HarmonicSolver(LinearizedStateMixin):
         K = self._state_stiffness()
         M = self.assembler.assemble_mass_matrix(lumping=self.lumping)
 
-        alpha_r, beta_r = resolve_rayleigh_config(self.rayleigh_cfg)
+        alpha_r, beta_r = self.rayleigh_coefficients
         C = alpha_r * M + beta_r * K
 
         # Reducción por Dirichlet. û en DOFs prescritos es cero (el apoyo

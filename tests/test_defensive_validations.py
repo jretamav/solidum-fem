@@ -90,51 +90,39 @@ def _build_1dof_for_hht():
 
 
 class TestHHTBetaGammaOverrideWarns(unittest.TestCase):
+    """El aviso va al registro de Solidum, una vez y después de las
+    comprobaciones del constructor (revisión del diff del paso 4a del ADR
+    0049, L8): con un γ que se rechaza, sale el rechazo y no el aviso."""
 
     def test_hht_with_explicit_beta_warns(self):
         dom = _build_1dof_for_hht()
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            HHTSolver(Assembler(dom), t_end=0.1, dt=0.01,
-                       alpha=-0.05, beta=0.25)
-            self.assertTrue(
-                any(issubclass(item.category, RuntimeWarning) for item in w),
-                "esperaba RuntimeWarning por override de beta",
-            )
+        with self.assertLogs("solidum", level="WARNING") as cm:
+            HHTSolver(Assembler(dom), t_end=0.1, dt=0.01, alpha=-0.05, beta=0.25)
+        self.assertTrue(any("override explícito de beta/gamma" in m for m in cm.output))
 
     def test_hht_with_explicit_gamma_warns(self):
         dom = _build_1dof_for_hht()
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            HHTSolver(Assembler(dom), t_end=0.1, dt=0.01,
-                       alpha=-0.05, gamma=0.5)
-            self.assertTrue(
-                any(issubclass(item.category, RuntimeWarning) for item in w),
-                "esperaba RuntimeWarning por override de gamma",
-            )
+        with self.assertLogs("solidum", level="WARNING") as cm:
+            HHTSolver(Assembler(dom), t_end=0.1, dt=0.01, alpha=-0.05, gamma=0.5)
+        self.assertEqual(sum("override explícito" in m for m in cm.output), 1)
 
     def test_hht_without_overrides_does_not_warn(self):
         dom = _build_1dof_for_hht()
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
+        with self.assertNoLogs("solidum", level="WARNING"):
             HHTSolver(Assembler(dom), t_end=0.1, dt=0.01, alpha=-0.05)
-            self.assertFalse(
-                any(issubclass(item.category, RuntimeWarning)
-                    and "beta/gamma" in str(item.message)
-                    for item in w),
-                "no debería avisar cuando no hay override explícito",
-            )
 
     def test_newton_hht_with_override_warns(self):
         dom = _build_1dof_for_hht()
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            NewtonHHTSolver(Assembler(dom), t_end=0.1, dt=0.01,
-                             alpha=-0.05, beta=0.3)
-            self.assertTrue(
-                any(issubclass(item.category, RuntimeWarning) for item in w),
-                "esperaba RuntimeWarning por override en NewtonHHT",
-            )
+        with self.assertLogs("solidum", level="WARNING") as cm:
+            NewtonHHTSolver(Assembler(dom), t_end=0.1, dt=0.01, alpha=-0.05, beta=0.3)
+        self.assertTrue(any("NewtonHHTSolver: override explícito" in m for m in cm.output))
+
+    def test_un_gamma_rechazado_no_avisa_antes(self):
+        from solidum.core.errors import InvalidParameterError
+        dom = _build_1dof_for_hht()
+        with self.assertNoLogs("solidum", level="WARNING"):
+            with self.assertRaises(InvalidParameterError):
+                NewtonHHTSolver(Assembler(dom), t_end=0.1, dt=0.01, alpha=-0.05, gamma=0.4)
 
 
 # ---------------------------------------------------------------------------

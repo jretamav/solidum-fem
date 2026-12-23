@@ -1,0 +1,36 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): ResponseSpectrumSolver.
+# Barra axial de tres Truss2D (E = 25, rho = 3, A = 1, L = 3), tres grados de
+# libertad libres en ux; dos modos, excitación en ux, espectro tabulado de
+# aceleración (Sa) y combinación CQC con 5 % de amortiguamiento. Sintaxis de
+# examples/modelo_response_spectrum.yaml.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [3.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 25.0, density: 3.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+  - {id: 2, type: Truss2D, material: 1, A: 1.0, nodes: [2, 3]}
+  - {id: 3, type: Truss2D, material: 1, A: 1.0, nodes: [3, 4]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+  - {node_id: 4, uy: 0.0}
+solver:
+  type: ResponseSpectrumSolver
+  n_modes: 2
+  direction:
+    dof_name: ux
+  spectrum:
+    type: tabulated
+    kind: Sa
+    periods: [0.1, 0.5, 1.0, 2.0, 5.0]
+    values: [10.0, 10.0, 5.0, 1.0, 0.25]
+  combination: CQC
+  damping: 0.05
+  sigma: 0.0
+  lumping: consistent
+output: {file_name: m, log_level: ERROR}

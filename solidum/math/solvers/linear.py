@@ -185,7 +185,7 @@ class LinearSolver:
         try:
             self.condition_estimate = condition_estimate(
                 K_red, factor, self._backward_scaling, symmetric=is_sym)
-        except (RuntimeError, ArithmeticError, ValueError) as exc:
+        except (RuntimeError, ArithmeticError, ValueError) as exc:  # captura: diagnóstico opcional; el análisis sigue sin la estimación
             _log.debug(f"LinearSolver: no se pudo estimar el condicionamiento ({exc}).")
             self.condition_estimate = None
         warn_if_ill_conditioned(self.condition_estimate, type(self).__name__)

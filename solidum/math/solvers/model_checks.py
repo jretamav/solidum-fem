@@ -780,6 +780,15 @@ def ensure_no_unilateral_interfaces(domain, solver: str, kind: str | None = None
     NonlinearAnalysisRequiredError
         (``ValueError``) Con las leyes y los primeros elementos que las usan.
     """
+    problem = unilateral_interfaces_problem(domain, solver, kind)
+    if problem is not None:
+        raise NonlinearAnalysisRequiredError(problem)
+
+
+def unilateral_interfaces_problem(domain, solver: str, kind: str | None = None) -> str | None:
+    """Texto de :func:`ensure_no_unilateral_interfaces`, o ``None`` si el
+    modelo no tiene interfaces unilaterales: lo comparten la red al calcular y
+    la lectura del YAML (ADR 0049, D3)."""
     from solidum.core.interface_material import InterfaceMaterial
     laws: set[str] = set()
     ids: list[int] = []
@@ -790,10 +799,10 @@ def ensure_no_unilateral_interfaces(domain, solver: str, kind: str | None = None
             laws.update(found)
             ids.append(el.id)
     if not ids:
-        return
+        return None
     shown = ", ".join(str(i) for i in ids[:5]) + (", …" if len(ids) > 5 else "")
     alternatives = nonlinear_alternatives(kind)
-    raise NonlinearAnalysisRequiredError(
+    return (
         f"{solver}: el contacto requiere un análisis no lineal. La ley de interfaz "
         f"{', '.join(sorted(laws))} de {len(ids)} elemento(s) (ids {shown}) es unilateral: "
         f"su rigidez depende de si la interfaz está abierta o cerrada, y este análisis usa "

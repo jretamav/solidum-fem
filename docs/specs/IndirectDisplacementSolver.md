@@ -100,8 +100,8 @@ parameters:
       desc: "Fracción de la carga de referencia del primer paso; Δl₁ = Δλ₁·cᵀK₀⁻¹F_ref. Excluyente con initial_dl" }
   - { name: initial_dl,               type: float, required: false, default: null,
       desc: "Incremento explícito de la magnitud controlada en el primer paso, en sus unidades. Excluyente con initial_dlambda" }
-  - { name: dl_grow_factor,           type: float, required: false, default: 1.5 }
-  - { name: dl_max_factor,            type: float, required: false, default: 1.0,
+  - { name: dl_grow_factor,           type: float, domain: positive, required: false, default: 1.5 }
+  - { name: dl_max_factor,            type: float, domain: positive, required: false, default: 1.0,
       desc: "Sin crecimiento por omisión (ver §5)" }
   - { name: dl_shrink_factor,         type: float, required: false, default: 0.6 }
   - { name: dl_grow_iter_threshold,   type: int,   required: false, default: 4 }

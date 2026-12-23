@@ -203,7 +203,7 @@ class _MklPardiso:
         lib = _mkl_library()
         try:
             fn = lib.pardiso
-        except AttributeError as exc:  # pragma: no cover - depende de la MKL instalada
+        except AttributeError as exc:  # captura: símbolo ausente de la MKL instalada; relanza un error de clase C  # pragma: no cover
             raise RuntimeError(  # clase C: instalación rota de pypardiso o de la MKL, no un dato del modelo ni un resultado del análisis; el texto dice cómo resolverlo
                 "PardisoSolver: la biblioteca MKL que localizó pypardiso no exporta "
                 "'pardiso'. Use linear_algebra: lu o reinstale pypardiso/mkl."
@@ -229,7 +229,7 @@ class _MklPardiso:
         try:
             init = self.libmkl.pardisoinit
             getdiag = self.libmkl.pardiso_getdiag
-        except AttributeError:
+        except AttributeError:  # captura: símbolo opcional de la MKL; sin él no hay diagonal
             return None
         init.restype = None
         getdiag.restype = None

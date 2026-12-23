@@ -238,6 +238,11 @@ def _non_finite_numbers(obj, path: str, out: list, seen: set | None = None) -> N
             out.append(f"{where}: {_yaml_number(value)} no es un número finito.")
 
 
+#: ``PIPELINE_KIND`` de los análisis que ensamblan la masa (o la capacidad
+#: térmica): la fase (vi) comprueba sus datos al leer (K3 del paso 4).
+_MASS_KINDS = frozenset({'transient', 'thermal_transient', 'modal', 'harmonic', 'spectrum'})
+
+
 class StagePlan(NamedTuple):
     """Lo que ``YamlParser.stage_plan`` sabe de una etapa sin construir su
     solver (ADR 0048 punto 8): la clase del solver, su ``PIPELINE_KIND``, si
@@ -414,6 +419,7 @@ class YamlParser:
         # [(elemento, q, local, projected)].
         self.line_loads = []
         self._stage_parsers = None
+        self._stage_prescribed = {}     # apoyos resueltos de cada etapa (fase v)
         self.thermal_source_loads = []
         self.thermal_flux_loads = []
         self.output_config = {}
@@ -455,7 +461,8 @@ class YamlParser:
         ("forma y datos", ("_read_form",)),
         ("familias", ("_parse_families",)),
         ("malla", ("_parse_nodes", "_parse_mesh_or_elements", "_check_reference_geometry")),
-        ("interfaces y restricciones", ("_parse_interfaces", "_parse_constraints")),
+        ("interfaces y restricciones", ("_parse_interfaces", "_parse_constraints",
+                                        "_check_kinematic_compatibility")),
         ("selectores, cargas, etapas y salida", (
             "_parse_boundary_conditions", "_parse_linear_constraints", "_parse_nodal_masses",
             "_parse_point_loads_config", "_parse_thermal_loads_config", "_parse_body_force",
@@ -478,10 +485,288 @@ class YamlParser:
         if errors:
             raise YamlValidationError(errors)
 
+    #: Fase (vi) de la lectura (ADR 0049, puntos 3, 6 y 7): lo que necesita el
+    #: modelo numerado y su ensamblador, que ``load_yaml`` crea después de
+    #: :meth:`parse`. Mismo formato que ``READ_PHASES``, pero cada método
+    #: recibe el ensamblador; lo recorre :meth:`check_model`, con la misma
+    #: barrera por método. No cambia el ensamblador ni el dominio (contrato de
+    #: construcción de los solvers, punto 6).
+    MODEL_PHASES = (
+        ("solvers y plan de etapas", ("_check_solvers", "_check_stage_sequence",
+                                      "_check_model_data")),
+    )
+
+    def check_model(self, assembler) -> None:
+        """Fase (vi): comprueba, sin calcular nada, lo que se decide con el
+        modelo y el plan de etapas (:attr:`MODEL_PHASES`). La llama
+        :func:`solidum.load_yaml` tras crear el ensamblador; :meth:`parse`
+        sola no la hace. Cada problema lleva su lugar en el archivo y todos
+        juntos salen en un :class:`YamlValidationError` (código 2)."""
+        if assembler.domain.total_dofs == 0 and assembler.domain.nodes:
+            raise RuntimeError(  # clase C: precondición de la API (load_yaml numera antes de llamarla)
+                "check_model necesita el dominio numerado (generate_equation_numbers) y su "
+                "ensamblador: las comprobaciones con el modelo cuentan sus grados de libertad.")
+        # Los solvers que construye _check_solvers, para las comprobaciones
+        # siguientes de la misma fase (revisión del diff del paso 4b, M6).
+        self._phase_solvers = {}
+        try:
+            for _phase, methods in self.MODEL_PHASES:
+                for name in methods:
+                    getattr(self, name)(assembler)
+        finally:
+            self._phase_solvers = {}
+
+    def _analyses(self) -> list:
+        """``(lugar, configuración, lector, plan)`` de cada análisis del
+        archivo, en orden: el del nivel raíz (``solver``) o el de cada etapa
+        (``stages[i] ('nombre')``); los problemas empiezan por el nombre del
+        solver, como al calcular."""
+        if self.stages is None:
+            cfg = self.solver_config or {}
+            cls = SolverRegistry.get(cfg.get('type', 'LinearSolver'))
+            plan = StagePlan(cls, getattr(cls, 'PIPELINE_KIND', 'static'), False, None)
+            return [("solver", cfg, self, plan)]
+        # Los lectores de las etapas los construyó la fase (v); la (vi) no
+        # vuelve a leer cargas ni selectores.
+        out = []
+        for i, (stage, plan, sp) in enumerate(zip(self.stages, self.stage_plan(),
+                                                  self._stage_parsers)):
+            out.append((f"stages[{i}] ({stage['name']!r})", stage['solver'], sp, plan))
+        return out
+
+    def _check_solvers(self, assembler) -> None:
+        """Construye el solver de cada análisis con sus datos, sólo para
+        validarlo, y lo descarta (ADR 0049, punto 6): un parámetro inválido
+        del solver de la etapa 3 sale al leer, no después de calcular las
+        dos primeras. Las cargas del solver (``F_func``, ``F_amplitude``) no
+        se derivan aquí: ensamblarlas cambia el ensamblador (H1). Los avisos
+        del constructor salen al construirlo para calcular, una sola vez."""
+        from solidum.logging import log_level
+        from solidum.math.solvers._shared import fixed_stiffness, solver_fixed_stiffness
+        errors = []
+        with log_level('ERROR'):
+            for i, (short, cfg, _sp, plan) in enumerate(self._analyses()):
+                built, problems = try_build(short, solver_kwargs, plan.cls, cfg)
+                errors.extend(problems)
+                if built is None:
+                    continue
+                kwargs, _notes = built
+                solver, problems = try_build(short, plan.cls, assembler=assembler, **kwargs)
+                errors.extend(problems)
+                if solver is not None:
+                    self.__dict__.setdefault('_phase_solvers', {})[i] = solver
+                # Clase = instancia (revisión del plan del paso 4, K6): el plan de
+                # etapas decide la rigidez fija sin construir; si la instancia
+                # dijera otra cosa, el plan estaría mal.
+                if solver is not None and fixed_stiffness(solver) != solver_fixed_stiffness(
+                        plan.cls, cfg):
+                    raise RuntimeError(  # clase C: contrato del solver (FIXED_STIFFNESS de la clase y de la instancia, ADR 0048 punto 8)
+                        f"{plan.cls.__name__}: la rigidez fija de la instancia no es la que "
+                        f"decide su clase con las opciones del bloque {short}.")
+        if errors:
+            raise YamlValidationError(errors)
+
+    def _check_stage_sequence(self, assembler) -> None:
+        """Lo que se decide con el modelo y el plan de etapas, sin calcular
+        (ADR 0049, punto 7, y D3), con las mismas funciones que la red al
+        calcular y en su mismo orden: la etapa que su solver no admite
+        (:func:`stage_continuation_problem`, :func:`stage_support_problem`),
+        la condición inicial junto con una etapa que continúa, la
+        perturbación de un modelo sólo térmico, el contacto y los elementos
+        con estado propio en un análisis de rigidez fija, y la presión
+        seguidora que un análisis no admite (textos E3–E5 del ADR 0047).
+
+        El plan se amplía aquí, una vez, con lo que depende del modelo: la
+        base de cada análisis de rigidez fija (virgen o capturada) y si el
+        resultado de cada etapa lleva presión seguidora (en su carga aplicada
+        o en la constante que arrastra)."""
+        from solidum.math.solvers._shared import (
+            follower_base_error, follower_new_load_error, follower_unsupported_error,
+            initial_condition_conflict, solver_fixed_stiffness, solver_follower_mode,
+            stage_continuation_problem, stage_support_problem,
+        )
+        from solidum.math.solvers.linearization import (
+            _has_mechanical_elements, own_state_elements_problem,
+        )
+        from solidum.math.solvers.model_checks import unilateral_interfaces_problem
+        from solidum.math.solvers.perturbation import thermal_perturbation_error
+        domain = self.domain
+        mechanical = _has_mechanical_elements(domain)
+        errors = []
+        fixed, base, follower = {}, {}, {}
+        analyses = self._analyses()
+        for i, (short, cfg, sp, plan) in enumerate(analyses):
+            cls, kind, perturbation, prev = plan
+            name = cls.__name__
+            fixed[i] = solver_fixed_stiffness(cls, cfg)
+            mode = solver_follower_mode(cls, cfg)
+            # Presión seguidora en las cargas del análisis (ADR 0047): la
+            # declarada en sus tracciones, sin ensamblarlas.
+            own = any(load.follower for load in sp.surface_loads)
+            carried = follower.get(prev, False)
+            # Lo que la etapa deja a la siguiente: la carga aplicada de un
+            # estático (que incluye la constante) o la constante de un
+            # transitorio (ADR 0029).
+            follower[i] = (own if kind == 'static' else False) or carried
+            # Base de un análisis de rigidez fija (ADR 0048 punto 1): la
+            # virgen sin etapa anterior, la de la anterior si también era de
+            # rigidez fija, y la capturada sobre una no lineal.
+            if not fixed[i] or not mechanical:
+                base[i] = None
+            elif prev is None:
+                base[i] = 'virgin'
+            elif fixed.get(prev):
+                base[i] = base.get(prev)
+            else:
+                base[i] = 'captured'
+            prev_kind = None if prev is None else analyses[prev][3].kind
+
+            problem = stage_continuation_problem(kind, prev_kind)
+            if problem is not None:
+                errors.append(f"{short}: {name}: {problem}")
+                continue
+            found = []
+            if kind == 'static':
+                if perturbation and not mechanical:
+                    found.append(str(thermal_perturbation_error(name)))
+                if mode is None and (own or carried):
+                    found.append(str(follower_unsupported_error(name)))
+                if perturbation:
+                    found.append(unilateral_interfaces_problem(domain, name, 'static'))
+                    if own and not fixed.get(prev):
+                        found.append(str(follower_new_load_error(name)))
+                elif prev is not None:
+                    found.append(stage_support_problem(cls))
+                elif fixed[i]:
+                    found.append(unilateral_interfaces_problem(domain, name, 'static'))
+            elif kind in ('transient', 'thermal_transient'):
+                thermal = kind == 'thermal_transient'
+                declared = (cfg.get('T_initial') is not None if thermal
+                            else cfg.get('u0') is not None or cfg.get('u0_dot') is not None)
+                if prev is not None and declared:
+                    found.append(f"{name}: {initial_condition_conflict(thermal)}")
+                # La constante que arrastra (``continue_from``) y la carga del
+                # instante (``external_load``): un solo texto E3.
+                if mode is None and (carried or own):
+                    found.append(str(follower_unsupported_error(name)))
+                if fixed[i] and not thermal:
+                    found.append(unilateral_interfaces_problem(domain, name, 'transient'))
+            elif kind in ('modal', 'harmonic', 'spectrum'):
+                # La amplitud del armónico son las cargas del archivo
+                # (``_solver_loads``): con presión, el texto E3 de su
+                # constructor (R3 del ADR 0049).
+                if kind == 'harmonic' and mode is None and own:
+                    found.append(str(follower_unsupported_error(name)))
+                found.append(unilateral_interfaces_problem(domain, name))
+            if base[i] == 'virgin' and kind in ('static', 'transient', 'modal', 'harmonic',
+                                                'spectrum'):
+                found.append(own_state_elements_problem(
+                    domain, name, kind if kind in ('static', 'transient') else None))
+            elif base[i] == 'captured' and carried:
+                found.append(str(follower_base_error(name)))
+            errors.extend(f"{short}: {p}" for p in found if p is not None)
+        if errors:
+            raise YamlValidationError(errors)
+        # Lo que la lectura dedujo de cada etapa, para que la red lo compare
+        # con lo que hace al calcular (revisión del diff del paso 4b, M1).
+        self.stage_expectations = {i: (base[i], follower[i]) for i in base}
+
+    def _check_kinematic_compatibility(self, data: dict) -> None:
+        """Fase (iv): sólidos de desplazamientos grandes con interfaces o
+        adherencia (decisión del usuario del 2026-11-30), al leer y con la
+        misma función que la red del ensamblador (ADR 0049, paso 4b)."""
+        from solidum.math.assembly import kinematic_compatibility_problem
+        problem = kinematic_compatibility_problem(list(self.domain.elements.values()))
+        if problem is not None:
+            raise YamlValidationError([problem])
+
+    def _check_model_data(self, assembler) -> None:
+        """Lo que se decide con el modelo numerado y los datos de cada solver,
+        sin calcular (ADR 0049, punto 7), con las funciones de la red: la masa
+        (o la capacidad) de los análisis que la usan y el peso propio (K3); el
+        tamaño de las condiciones iniciales (L14); la ventana de un
+        transitorio que continúa otro, desde el instante en que termina éste
+        (K2); Rayleigh con β en un análisis dinámico no lineal con elementos
+        de desplazamientos grandes; los nodos y grados de libertad de
+        ``control``, con los apoyos acumulados hasta la etapa (K1). Construye
+        otra vez cada solver para leer sus datos ya convertidos (los validó
+        :meth:`_check_solvers`) y lo descarta."""
+        from solidum.logging import log_level
+        from solidum.math.damping import stiffness_damping_large_rotations_problem
+        from solidum.math.solvers._shared import (initial_vector_problem, solver_fixed_stiffness,
+                                                  time_window_problem, transient_final_time)
+        from solidum.math.solvers.arclength import ArcLengthSolver, control_problems
+        from solidum.math.solvers.response_spectrum import (ResponseSpectrumSolver,
+                                                            direction_problem)
+        from solidum.math.solvers.theta_method import initial_temperature_problem
+        domain = self.domain
+        ndof = domain.total_dofs
+        errors = []
+        mass_done = weight_done = False
+        prescribed = {(nid, dof) for nid, node in domain.nodes.items()
+                      for dof in node.boundary_conditions}
+        end_time = {}
+        analyses = self._analyses()
+        for i, (short, cfg, sp, plan) in enumerate(analyses):
+            cls, kind, _perturbation, prev = plan
+            name = cls.__name__
+            prescribed |= self._stage_prescribed.get(i, set())
+            solver = self.__dict__.get('_phase_solvers', {}).get(i)
+            if solver is None:
+                kwargs, _notes = solver_kwargs(cls, cfg)
+                with log_level('ERROR'):
+                    solver = cls(assembler=assembler, **kwargs)
+            found = []
+            if kind in _MASS_KINDS and not mass_done:
+                mass_done = True
+                found.append(assembler.mass_problem())
+            if (kind in ('static', 'transient') and getattr(sp, 'gravity', None) is not None
+                    and not weight_done):
+                weight_done = True
+                found.append(assembler.self_weight_problem())
+            if kind == 'transient':
+                if prev is None:
+                    for attr in ('u0', 'u0_dot'):
+                        problem = initial_vector_problem(getattr(solver, attr, None), ndof, attr)
+                        if problem is not None:
+                            found.append(f"{name}: {problem}")
+                # Instante en que empieza: 0 sin etapa o tras un estático; el
+                # final del transitorio que continúa (la misma función que su
+                # t_history, K2). Si aquél ya tiene un problema de ventana, no
+                # se encadena otro.
+                chained = prev is not None and analyses[prev][3].kind == 'transient'
+                t_end, dt = getattr(solver, 't_end', None), getattr(solver, 'dt', None)
+                if t_end is not None and dt is not None and (not chained or prev in end_time):
+                    t_start = end_time[prev] if chained else 0.0
+                    problem = time_window_problem(t_start, t_end, dt)
+                    if problem is not None:
+                        found.append(f"{name}: {problem}")
+                    else:
+                        end_time[i] = transient_final_time(t_start, t_end, dt)
+                if not solver_fixed_stiffness(cls, cfg):
+                    _alpha, beta = getattr(solver, 'rayleigh_coefficients', (0.0, 0.0))
+                    found.append(stiffness_damping_large_rotations_problem(domain, beta, name))
+            elif kind == 'thermal_transient' and prev is None:
+                problem = initial_temperature_problem(getattr(solver, 'T_initial', None), ndof)
+                if problem is not None:
+                    found.append(f"{name}: {problem}")
+            elif isinstance(solver, ResponseSpectrumSolver):
+                problem = direction_problem(domain, solver.direction, ndof)
+                if problem is not None:
+                    found.append(f"{name}: {problem}")
+            # El control de la familia del arco (no cualquier atributo con ese
+            # nombre: revisión del diff del paso 4b, M2).
+            if isinstance(solver, ArcLengthSolver) and solver.control is not None:
+                found.extend(control_problems(solver.control, domain, name, prescribed))
+            errors.extend(f"{short}: {p}" for p in found if p is not None)
+        if errors:
+            raise YamlValidationError(errors)
+
     def _parse_stages_and_output(self, data: dict) -> None:
         """Salida, solver, etapas y figuras (fase v)."""
         self.output_config = data.get('output', {})
-        self.solver_config = data.get('solver', {})
+        # ``solver: null`` vale como no declarado (el LinearSolver por omisión).
+        self.solver_config = data.get('solver') or {}
         self.stages = None
         if data.get('stages'):
             self.stages = [
@@ -658,6 +943,7 @@ class YamlParser:
         modal, armónica, espectral o perturbación lineal: decisión física
         pendiente); un grado de libertad esclavo de una restricción lineal."""
         errors = []
+        self._stage_prescribed = {}
         slaves = {(s['slave'][0], s['slave'][1])
                   for s in getattr(self.domain, 'linear_constraints', [])}
         for i, (stage, (cls, kind, perturbation, _)) in enumerate(zip(self.stages, self.stage_plan())):
@@ -683,6 +969,9 @@ class YamlParser:
             except (ValueError, YamlValidationError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
                 errors.append(str(exc))
                 continue
+            # Destinos resueltos de la etapa: la fase (vi) acumula los apoyos
+            # sin tocar el dominio (revisión del plan del paso 4, K1).
+            self._stage_prescribed[i] = {(n.id, d) for n, d, _ in targets}
             tied = sorted({(n.id, d) for n, d, _ in targets if (n.id, d) in slaves})
             if tied:
                 errors.append(
@@ -1063,6 +1352,10 @@ class YamlParser:
                 errors.append(f"{ctx}: claves desconocidas {unknown}; se admiten "
                               f"{sorted(self._STAGE_KEYS)}.")
             name = st.get('name', f"etapa {i + 1}")
+            if isinstance(name, bool) or not isinstance(name, (str, int)):
+                errors.append(f"{ctx}.name: debe ser un texto (se recibió {name!r}).")
+                name = f"etapa {i + 1}"
+            name = str(name)
             if name in names:
                 errors.append(f"{ctx}: nombre de etapa repetido ({name!r}).")
             names.add(name)
@@ -1092,7 +1385,7 @@ class YamlParser:
         Sus parámetros se comprueban con el plan del gancho, sin construir
         (ADR 0049, paso 3b)."""
         errors = []
-        if solver_cfg and not isinstance(solver_cfg, dict):
+        if solver_cfg is not None and not isinstance(solver_cfg, dict):
             return [f"{ctx}: debe ser un diccionario con 'type'."]
         if solver_cfg:
             s_type = solver_cfg.get('type')

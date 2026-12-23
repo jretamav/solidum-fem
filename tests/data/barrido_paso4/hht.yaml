@@ -1,0 +1,31 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): HHTSolver.
+# Voladizo de acero de dos Frame2DEuler (L = 2 m, A = 0.01, I = 8.33e-6,
+# T1 ~ 0.05 s) con velocidad inicial transversal en la punta, escalón de carga
+# en la punta y Rayleigh directo. u0_dot sigue la numeración global
+# [n1.ux, n1.uy, n1.rz, n2.ux, ..., n3.rz]. Cinco pasos. Sintaxis de
+# tests/test_linear_time_integrators_output.py (SOLVERS['hht']) y
+# tests/test_stage_boundary_conditions.py (marco).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEuler, material: 1, nodes: [1, 2], A: 1.0e-2, I: 8.33e-6}
+  - {id: 2, type: Frame2DEuler, material: 1, nodes: [2, 3], A: 1.0e-2, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads:
+  - {node_id: 3, uy: -1000.0}
+solver:
+  type: HHTSolver
+  t_end: 0.01
+  dt: 0.002
+  alpha: -0.1
+  rayleigh: {alpha: 1.0, beta: 1.0e-4}
+  u0_dot: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0]
+  lumping: consistent
+  linear_algebra: auto
+  record_internal_forces: true
+output: {file_name: m, log_level: ERROR}

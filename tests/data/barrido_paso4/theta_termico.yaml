@@ -1,0 +1,36 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): ThetaMethodSolver
+# (conducción transitoria). Pared de dos Quad4Thermal (2 m x 0.5 m, espesor
+# 0.3, acero: k = 45, c = 460, rho = 7850) a 100 grados al inicio, con la cara
+# izquierda fija a 100 grados, fuente volumétrica y flujo saliente en la cara
+# derecha (borde 1, nodos 3-6, del elemento 2). Crank-Nicolson, cuatro pasos. Sintaxis
+# de tests/test_thermal_yaml.py (_pared_plana, cargas térmicas).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [0.0, 0.5]}
+  - {id: 5, coords: [1.0, 0.5]}
+  - {id: 6, coords: [2.0, 0.5]}
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0, c: 460.0, density: 7850.0}
+elements:
+  - {id: 1, type: Quad4Thermal, nodes: [1, 2, 5, 4], material: 1, thickness: 0.3}
+  - {id: 2, type: Quad4Thermal, nodes: [2, 3, 6, 5], material: 1, thickness: 0.3}
+boundary_conditions:
+  - {node_id: 1, T: 100.0}
+  - {node_id: 4, T: 100.0}
+thermal_loads:
+  body_source:
+    - {Q: 1000.0}
+  boundary_flux:
+    - {element: 2, edge: 1, q: 50.0}
+solver:
+  type: ThetaMethodSolver
+  dt: 2000.0
+  n_steps: 4
+  T_initial: 100.0
+  theta: 0.5
+  lumping: lumped
+  output_every: 1
+  linear_algebra: auto
+output: {file_name: m, log_level: ERROR}

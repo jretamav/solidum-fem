@@ -3,6 +3,8 @@
 (ADR 0009 fase 1).
 """
 import numpy as np
+from typing import Annotated
+from solidum.core.parameters import Positive
 
 from solidum.core.element import check_lumping
 from solidum.constants import MODAL_ARPACK_TOLERANCE, MODAL_EIGENVALUE_ZERO_RTOL
@@ -92,7 +94,7 @@ class ModalSolver(LinearizedStateMixin):
     def __init__(
         self,
         assembler,
-        n_modes: int,
+        n_modes: Annotated[int, Positive],
         *,
         sigma: float = 0.0,
         which: str = "LM",

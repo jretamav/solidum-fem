@@ -239,6 +239,10 @@ def response_spectrum_srss(
     return u_combined, u_per_mode, gamma
 
 
+#: ξ por encima del cual ``ξ²`` puede desbordar en ``_cqc_correlation_matrix``.
+_CQC_LARGE_DAMPING = 1.0e100
+
+
 def _cqc_correlation_matrix(
     frequencies_rad: np.ndarray,
     damping: float,
@@ -258,14 +262,22 @@ def _cqc_correlation_matrix(
     omega = np.asarray(frequencies_rad, dtype=float).ravel()
     n = omega.size
     rho = np.zeros((n, n))
+    # Con ξ enorme, ξ² desborda (OverflowError de Python): la misma fórmula
+    # dividida por ξ², que con ξ ≤ _CQC_LARGE_DAMPING no se usa (el mismo
+    # resultado bit a bit en todo caso con sentido físico).
+    large = damping > _CQC_LARGE_DAMPING
     for i in range(n):
         for j in range(n):
             if omega[i] == 0.0 or omega[j] == 0.0:
                 rho[i, j] = 1.0 if i == j else 0.0
                 continue
             r = omega[i] / omega[j]
-            num = 8.0 * damping**2 * (1.0 + r) * r**1.5
-            den = (1.0 - r**2) ** 2 + 4.0 * damping**2 * r * (1.0 + r) ** 2
+            if large:
+                num = 8.0 * (1.0 + r) * r**1.5
+                den = (1.0 - r**2) ** 2 / damping / damping + 4.0 * r * (1.0 + r) ** 2
+            else:
+                num = 8.0 * damping**2 * (1.0 + r) * r**1.5
+                den = (1.0 - r**2) ** 2 + 4.0 * damping**2 * r * (1.0 + r) ** 2
             rho[i, j] = num / den
     return rho
 

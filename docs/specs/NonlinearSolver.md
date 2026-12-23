@@ -133,7 +133,7 @@ parameters:
       desc: "Política dual fuerza+desplazamiento (ADR 0007)" }
   - { name: max_iter,                    type: int,   required: false, default: 20,
       desc: "Iteraciones Newton máximas por paso antes de bisectar (keyword-only)" }
-  - { name: num_steps,                   type: int,   required: false, default: 10,
+  - { name: num_steps,                   type: int,   domain: positive, required: false, default: 10,
       desc: "Número base de incrementos para alcanzar λ=1 (keyword-only)" }
   - { name: adaptive,                    type: bool,  required: false, default: true,
       desc: "Habilita acelerado + bisección de Δλ (keyword-only)" }

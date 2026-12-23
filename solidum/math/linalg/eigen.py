@@ -37,6 +37,14 @@ class EigenNotConvergedError(AnalysisStoppedError, RuntimeError):
     solver devuelve los convergidos con ``converged=False`` y un aviso."""
 
 
+class NonFiniteMatrixError(AnalysisStoppedError, ValueError):
+    """``K`` o ``M`` del problema ``K·φ = λ·M·φ`` tienen valores no finitos
+    (un desbordamiento al ensamblarlas, o un estado no finito de una etapa):
+    no hay problema de autovalores que resolver. Detiene el análisis con el
+    mensaje (marca del análisis detenido, ADR 0049 punto 11); sigue siendo
+    ``ValueError``, la clase con que SciPy lo rechazaba sin explicar."""
+
+
 class SemidefiniteMassError(ValueError):
     """El problema ``K·φ = λ·M·φ`` con grados de libertad sin masa no tiene
     solución por condensación estática (ADR 0024).
@@ -167,6 +175,13 @@ class EigenSolver:
                 f"EigenSolver: n_modes={n_modes} fuera de rango. Debe cumplir "
                 f"1 ≤ n_modes ≤ {n} (= número de DOFs libres)."
             )
+
+        for name, A in (("K", K), ("M", M)):
+            values = A.data if sp.issparse(A) else np.asarray(A)
+            if not np.all(np.isfinite(values)):
+                raise NonFiniteMatrixError(
+                    f"EigenSolver: la matriz {name} del problema de autovalores tiene valores "
+                    f"no finitos; el problema K·φ = λ·M·φ no está definido.")
 
         self.last_converged = True
         massless = massless_dofs(M)

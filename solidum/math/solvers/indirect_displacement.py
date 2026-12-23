@@ -31,6 +31,8 @@ empuje lateral, que terminan en un desplazamiento y no en un factor de carga
 from __future__ import annotations
 
 import numpy as np
+from typing import Annotated
+from solidum.core.parameters import Positive
 
 from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
 from solidum.math.convergence import ConvergenceCriterion
@@ -101,8 +103,8 @@ class IndirectDisplacementSolver(ArcLengthSolver):
     def __init__(self, assembler, convergence: ConvergenceCriterion | None = None,
                  max_iter: int = 20, max_lambda: float = 1.0,
                  initial_dl: float | None = None,
-                 max_steps: int = 100, dl_grow_factor: float = 1.5,
-                 dl_max_factor: float = 1.0,
+                 max_steps: int = 100, dl_grow_factor: Annotated[float, Positive] = 1.5,
+                 dl_max_factor: Annotated[float, Positive] = 1.0,
                  dl_shrink_factor: float = 0.6, dl_grow_iter_threshold: int = 4,
                  dl_shrink_iter_threshold: int = 8, linear_algebra: str = "auto", *,
                  control: dict, initial_dlambda: float | None = None,

@@ -1,0 +1,38 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): NewtonNewmarkSolver.
+# Oscilador elastoplástico (versión de dos elementos de
+# examples/modelo_dinamico_plastico.yaml): barra Elastoplastic1D (E = 25,
+# sigma_y = 5, H = 5, rho = 3) que arranca con u0 = 0.5 en la punta (más allá
+# de la fluencia) y plastifica en el primer cuarto de ciclo; Rayleigh
+# calibrado por dos modos (xi1, omega1, xi2, omega2: la otra forma del bloque).
+# u0 sigue la numeración global [n1.ux, n1.uy, n2.ux, n2.uy, n3.ux, n3.uy].
+# Seis pasos.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [0.5, 0.0]}
+  - {id: 3, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastoplastic1D, E: 25.0, sigma_y: 5.0, H: 5.0, density: 3.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+  - {id: 2, type: Truss2D, material: 1, A: 1.0, nodes: [2, 3]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, uy: 0.0}
+solver:
+  type: NewtonNewmarkSolver
+  t_end: 0.15
+  dt: 0.025
+  beta: 0.25
+  gamma: 0.5
+  rayleigh: {xi1: 0.02, omega1: 3.0, xi2: 0.02, omega2: 30.0}
+  u0: [0.0, 0.0, 0.25, 0.0, 0.5, 0.0]
+  max_iter: 15
+  freeze_tangent_after_iter: 10
+  line_search: false
+  max_subdivisions: 4
+  lumping: consistent
+  linear_algebra: auto
+  record_internal_forces: true
+  convergence: {rtol_force: 1.0e-7, rtol_disp: 1.0e-7}
+output: {file_name: m, log_level: ERROR}

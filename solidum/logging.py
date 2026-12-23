@@ -187,7 +187,7 @@ def _numeric_level(level: Union[int, str]) -> int:
     if isinstance(level, str):
         numeric = logging.getLevelName(level.upper())
         if not isinstance(numeric, int):
-            raise ValueError(f"Nivel de log desconocido: {level!r}")
+            raise ValueError(f"Nivel de log desconocido: {level!r}")  # clase C: mal uso del API; el nivel del YAML (output.log_level) lo valida la fase (i) del lector
         return numeric
     return int(level)
 

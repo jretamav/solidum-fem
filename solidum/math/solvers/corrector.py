@@ -1022,7 +1022,7 @@ def releases_corrector(solve):
             # del resumen no oculta la excepción del análisis.
             try:
                 finish_stability_monitor(self)
-            except Exception:
+            except Exception:  # captura: limpieza; relanza si el análisis no falló y no oculta su excepción
                 if not failed:
                     raise
                 _log.exception("No se pudo cerrar el monitor de estabilidad.")

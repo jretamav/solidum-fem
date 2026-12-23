@@ -170,8 +170,8 @@ parameters:
       desc: "Longitud de arco del primer paso en unidades de desplazamiento; sólo si se conoce la escala del problema. Excluyente con initial_dlambda" }
   - { name: max_steps,                type: int,   required: false, default: 100,
       desc: "Cota dura sobre el número de pasos. Agotarla no lanza excepción: deja termination = 'max_steps' y completed = False (ADR 0025)" }
-  - { name: dl_grow_factor,           type: float, required: false, default: 1.5 }
-  - { name: dl_max_factor,            type: float, required: false, default: 5.0,
+  - { name: dl_grow_factor,           type: float, domain: positive, required: false, default: 1.5 }
+  - { name: dl_max_factor,            type: float, domain: positive, required: false, default: 5.0,
       desc: "dl máximo = Δl₁ · dl_max_factor" }
   - { name: dl_shrink_factor,         type: float, required: false, default: 0.6 }
   - { name: dl_grow_iter_threshold,   type: int,   required: false, default: 4 }

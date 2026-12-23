@@ -205,12 +205,14 @@ class TestTransitorioPorYaml:
         assert len(r.t_history) < 21         # columnas almacenadas
 
     def test_el_transitorio_si_exige_capacidad_calorifica(self, escribir):
-        """Sin `ρc` debe fallar con el mensaje térmico, no con el mecánico."""
+        """Sin `ρc` debe fallar con el mensaje térmico, no con el mecánico; al
+        leer, sin calcular (ADR 0049, paso 4b)."""
+        from solidum.utils.yaml_parser import YamlValidationError
         ruta = escribir(_pared_plana(
             con_capacidad=False,
             solver_block=self._bloque_solver(1000.0, 5),
         ))
-        with pytest.raises(ValueError, match="LinearSolver"):
+        with pytest.raises(YamlValidationError, match="LinearSolver"):
             solidum.run_yaml(ruta)
 
 

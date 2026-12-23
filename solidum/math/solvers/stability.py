@@ -223,7 +223,7 @@ def _confirm(factor, K_red):
     se queda en «indeterminado», sin ``μ``."""
     try:
         mu, rho = nearest_zero_scaled_eigenvalue(K_red, factor.solve, residual=True)
-    except (RuntimeError, ValueError):
+    except (RuntimeError, ValueError):  # captura: ARPACK sin converger; el recuento queda indeterminado
         return None, True, None
     if abs(mu) <= STABILITY_RESIDUAL_FACTOR * rho:
         return None, True, mu
@@ -415,7 +415,7 @@ class StabilityMonitor:
                 return None
             try:
                 return problem.path_direction(x, state, lambda A, b: factor.solve(b))
-            except (RuntimeError, ValueError):
+            except (RuntimeError, ValueError):  # captura: diagnóstico opcional; sin dirección del camino
                 return None
 
         inertia = tangent_inertia(K_red, self.engine, use_factor=direction_of)

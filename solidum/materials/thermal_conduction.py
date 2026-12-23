@@ -8,7 +8,7 @@ from typing import Annotated
 
 import numpy as np
 
-from solidum.core.parameters import Positive
+from solidum.core.parameters import Positive, float_array
 from solidum.core.thermal_material import ThermalMaterial
 from solidum.materials._batch import linear_material_kernel
 from solidum.registry import ThermalMaterialRegistry
@@ -71,7 +71,7 @@ class ThermalConduction(ThermalMaterial):
     ):
         # Tipo, finitud y signo de c y density: el gancho de la firma (ADR
         # 0049, punto 4). k no es escalar: se comprueba aquí.
-        k_arr = np.atleast_1d(np.asarray(k, dtype=float))
+        k_arr = np.atleast_1d(float_array(k, "k"))
 
         if k_arr.ndim == 1 and k_arr.size == 1:
             # Escalar ⇒ isótropo. Se expande a k·I con la dimensión pedida.

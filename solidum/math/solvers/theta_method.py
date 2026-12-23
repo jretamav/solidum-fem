@@ -61,6 +61,24 @@ _DIRICHLET_MISMATCH_RTOL = 1e-9
 _DIVERGENCE_FACTOR = 1e6
 
 
+def initial_temperature_problem(T0, ndof: int) -> str | None:
+    """Texto del problema de la temperatura inicial de un transitorio térmico
+    que no continúa otro análisis (falta, o es un vector de otro tamaño), o
+    ``None``: lo comparten ``_expand_initial`` y la lectura del YAML
+    (revisión del diff del paso 4a del ADR 0049, L14)."""
+    if T0 is None:
+        return ("falta la temperatura inicial: dé T_initial, o continúe un análisis "
+                "anterior (previous / continue_from, ADR 0029).")
+    if np.isscalar(T0) or (isinstance(T0, np.ndarray) and T0.ndim == 0):
+        return None
+    size = np.asarray(T0, dtype=float).ravel().size
+    if size != ndof:
+        return (f"T_initial es un vector de tamaño {size}, pero el modelo tiene {ndof} DOFs. "
+                "Pasa un escalar para un campo inicial uniforme, o un vector con un valor "
+                "por DOF de temperatura.")
+    return None
+
+
 @SolverRegistry.register
 class ThetaMethodSolver(TransientTerminationMixin):
     """Integración temporal θ para ``C·Ṫ + K·T = F(t)`` (Etapa 8).
@@ -289,7 +307,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
             mat = elem.material
             try:
                 alpha = mat.thermal_diffusivity
-            except (AttributeError, ValueError):
+            except (AttributeError, ValueError):  # captura: diagnóstico del Δt característico; sin él, no se informa
                 # Anisótropo (difusividad no escalar) o sin ρc declarada.
                 return None
             if not np.isfinite(alpha) or alpha <= 0.0:
@@ -319,7 +337,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
         ndim = q.dim
         try:
             coords = elem.get_coordinate_matrix(ndim=ndim)
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError):  # captura: diagnóstico del Δt característico; sin él, no se informa
             return None
         extent = np.max(coords, axis=0) - np.min(coords, axis=0)
         h = float(np.linalg.norm(extent))
@@ -332,22 +350,12 @@ class ThetaMethodSolver(TransientTerminationMixin):
     def _expand_initial(self, ndof: int) -> np.ndarray:
         """Normaliza ``T_initial`` a un vector global de tamaño ``ndof``."""
         T0 = self.T_initial
-        if T0 is None:
-            raise InvalidParameterError(
-                f"{type(self).__name__}: falta la temperatura inicial: dé T_initial, o "
-                f"continúe un análisis anterior (previous / continue_from, ADR 0029).")
+        problem = initial_temperature_problem(T0, ndof)
+        if problem is not None:
+            raise InvalidParameterError(f"{type(self).__name__}: {problem}")
         if np.isscalar(T0) or (isinstance(T0, np.ndarray) and T0.ndim == 0):
             return np.full(ndof, float(T0))
-
-        arr = np.asarray(T0, dtype=float).ravel()
-        if arr.size != ndof:
-            raise InvalidParameterError(
-                f"{type(self).__name__}: T_initial es un vector de tamaño "
-                f"{arr.size}, pero el modelo tiene {ndof} DOFs. Pasa un "
-                "escalar para un campo inicial uniforme, o un vector con un "
-                "valor por DOF de temperatura."
-            )
-        return arr
+        return np.asarray(T0, dtype=float).ravel()
 
     def _warn_initial_dirichlet_mismatch(
         self, T0: np.ndarray, g: np.ndarray, prescribed: np.ndarray,

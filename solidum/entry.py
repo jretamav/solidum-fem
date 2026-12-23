@@ -27,12 +27,14 @@ from typing import Any, Callable
 import numpy as np
 
 from solidum.core.domain import Domain
+from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.load_vector import LoadVector, as_load_vector, is_load
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
                                            reject_follower_loads, reject_perturbation,
-                                           static_perturbation, warn_follower_after_linear,
-                                           UnsupportedStageError)
+                                           result_kind, stage_continuation_problem,
+                                           stage_support_problem, static_perturbation,
+                                           warn_follower_after_linear, UnsupportedStageError)
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
     HarmonicSolver,
     LinearSolver,
@@ -91,13 +93,9 @@ def _invoke_solve(solver: Any, F_applied: np.ndarray,
     solver que los admite; si no, es un error.
     """
     if stage_kwargs:
-        params = inspect.signature(solver.solve).parameters
-        if not all(k in params for k in stage_kwargs):
-            raise UnsupportedStageError(
-                f"{type(solver).__name__} no admite etapas de carga (u0, "
-                f"constant_load): continuar un análisis exige un solver incremental "
-                f"(NonlinearSolver, ArcLengthSolver, IndirectDisplacementSolver)."
-            )
+        problem = stage_support_problem(type(solver))
+        if problem is not None:
+            raise UnsupportedStageError(problem)
         if step_callback is None:
             return solver.solve(F_applied, **stage_kwargs)
         return solver.solve(F_applied, step_callback=step_callback, **stage_kwargs)
@@ -655,26 +653,69 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
     if not _has_mechanical_elements(domain):
         # Antes de calcular ninguna etapa (revisión del diff del paso C-ii,
         # hallazgo 10): la perturbación estática es del estado mecánico.
-        for stage, p in zip(parser.stages, plan):
+        for i, (stage, p) in enumerate(zip(parser.stages, plan)):
             if p.perturbation and p.kind == "static":
-                raise thermal_perturbation_error(f"stages ({stage['name']!r})")
+                raise thermal_perturbation_error(
+                    f"stages[{i}] ({stage['name']!r}): {p.cls.__name__}")
     names, results = [], []
     names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1), (f))
     by_stage: dict = {}              # resultado de cada etapa, por su índice
     parser.restore_root_boundary_conditions()
-    for i, (stage, (cls, kind, perturbation, continues)) in enumerate(
-            zip(parser.stages, plan)):
-        previous = None if continues is None else by_stage[continues]
+    expected = getattr(parser, "stage_expectations", None)
+    for i, (stage, p) in enumerate(zip(parser.stages, plan)):
+        previous = None if p.continues is None else by_stage[p.continues]
+        where = f"stages[{i}] ({stage['name']!r})"
         with stage_naming(stage['name'], names_by_result):
-            by_stage[i] = _run_yaml_stage(parser, domain, assembler, step_callback, on_stage,
-                                          open_branch, i, stage, cls, kind, perturbation,
-                                          previous, record_state)
+            try:
+                by_stage[i] = _run_yaml_stage(parser, domain, assembler, step_callback,
+                                              on_stage, open_branch, i, stage, p.cls, p.kind,
+                                              p.perturbation, previous, record_state)
+            except InvalidParameterError as exc:
+                # Un dato inválido que sólo se descubre calculando (la red de
+                # la lectura) lleva la etapa delante, como los problemas que
+                # da la lectura (revisión del plan del paso 4 del ADR 0049, K14).
+                raise exc.locate(where, stage)
+            except ModelInputError as error:
+                # Cualquier otro error de entrada, también con la etapa
+                # (revisión del diff del paso 4b, M12).
+                raise InvalidParameterError.from_problems(
+                    [f"{where}: {q}" for q in error.problems]) from error
+        if expected is not None:
+            _check_stage_expectation(expected.get(i), assembler, by_stage[i], p.kind, where)
         names.append(stage['name'])
         results.append(by_stage[i])
         names_by_result[id(by_stage[i])] = stage['name']
     staged = StagedResult(names=tuple(names), results=tuple(results))
     domain.last_result = staged.final
     return staged
+
+
+def _check_stage_expectation(expected, assembler, result, kind: str, where: str) -> None:
+    """Lo que la lectura dedujo de la etapa (``YamlParser.stage_expectations``:
+    su base de linealización y si su resultado lleva presión seguidora)
+    frente a lo que hizo al calcular. La lectura decide D3 con esa
+    deducción sin calcular; si dejara de coincidir con el cálculo, aceptaría
+    archivos que el cálculo rechaza (revisión del diff del paso 4b del ADR
+    0049, M1). Así toda corrida con etapas es también una prueba de esa
+    paridad."""
+    if expected is None:
+        return
+    from solidum.core.load_vector import is_follower_load
+    base_kind, follower = expected
+    if base_kind is not None:
+        base = assembler.linearization_base
+        actual = None if base is None else ('virgin' if base.virgin else 'captured')
+        if actual != base_kind:
+            raise RuntimeError(  # clase C: la deducción de la lectura (fase vi) no coincide con el cálculo
+                f"{where}: la lectura dedujo una base {base_kind!r} y el cálculo usó "
+                f"{actual!r} (YamlParser._check_stage_sequence frente a "
+                f"resolve_linearization_base).")
+    if kind in ("static", "transient", "thermal_transient"):
+        carried = getattr(result, "F_applied" if kind == "static" else "F_constant", None)
+        if bool(is_follower_load(carried)) != bool(follower):
+            raise RuntimeError(  # clase C: la deducción de la lectura (fase vi) no coincide con el cálculo
+                f"{where}: la lectura dedujo que la etapa {'deja' if follower else 'no deja'} "
+                f"presión seguidora a la siguiente y el cálculo no coincide.")
 
 
 def _start_of(previous):
@@ -691,11 +732,12 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
     """Una etapa de :func:`_run_yaml_stages` que continúa ``previous``;
     devuelve su resultado."""
     where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
-    if kind == "static" and previous is not None and not isinstance(previous, SolveResult):
-        raise UnsupportedStageError(
-            f"{where}: una etapa estática no puede continuar un análisis en el "
-            f"tiempo (qué carga se mantiene y qué pasa con la velocidad son "
-            f"decisiones físicas pendientes); sólo continúa otra estática.")
+    # La misma regla que la lectura del archivo (fase vi, ADR 0049 punto 7):
+    # aquí es la red de lo que el lector ya rechazó. La etapa la antepone
+    # _run_yaml_stages (K14), como a todo error de entrada de la etapa.
+    problem = stage_continuation_problem(kind, result_kind(previous))
+    if problem is not None:
+        raise UnsupportedStageError(f"{cls.__name__}: {problem}")
     if stage.get("boundary_conditions"):
         # Antes de construir el solver: lo que valide sobre los grados de
         # libertad libres (p. ej. el control indirecto) ve los de la etapa.
@@ -779,12 +821,9 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
                                      previous=previous, step_callback=step_callback)
     if kind in ("modal", "harmonic", "spectrum"):
         # Perturbación lineal alrededor del estado de la etapa que continúa
-        # (ADR 0031): no lo cambia.
-        if previous is not None and not isinstance(previous, (SolveResult, TransientResult)):
-            raise UnsupportedStageError(
-                f"{where}: un análisis {kind!r} linealiza alrededor de un estado "
-                f"mecánico; la etapa anterior es {type(previous).__name__}.")
-        run_fn = {"modal": run_modal, "harmonic": run_harmonic,
+        # (ADR 0031): no lo cambia. Que la etapa anterior sea mecánica lo
+        # comprobó stage_continuation_problem arriba.
+        run_fn ={"modal": run_modal, "harmonic": run_harmonic,
                   "spectrum": run_response_spectrum}[kind]
         return run_fn(domain, assembler=assembler, solver=solver, previous=previous)
     raise ValueError(  # clase C: PIPELINE_KIND fuera de _KNOWN_PIPELINE_KINDS (contrato del solver); todos los conocidos se despachan arriba
@@ -833,6 +872,14 @@ class YamlModel:
 def load_yaml(path: str | Path) -> YamlModel:
     """Lee un archivo YAML y arma el modelo sin resolverlo.
 
+    Comprueba todo lo que se decide con los datos antes de calcular (ADR
+    0049): las fases de ``YamlParser.parse`` (forma, familias, malla,
+    interfaces, selectores, cargas, etapas y salida) y, con el modelo y su
+    ensamblador, la fase (vi) (``YamlParser.check_model``: el solver de cada
+    análisis y la secuencia de etapas). Un error sale como
+    ``YamlValidationError`` con todos los problemas de la primera fase que
+    falla. ``YamlParser.parse`` sola no hace la fase (vi).
+
     ``load_yaml(path).solve()`` equivale a ``run_yaml(path)``; el
     :class:`YamlModel` conserva el dominio y el ensamblador para consultarlos
     después.
@@ -844,7 +891,11 @@ def load_yaml(path: str | Path) -> YamlModel:
     domain = parser.parse()
     # Debe numerarse antes de get_external_forces, que indexa por DOF.
     domain.generate_equation_numbers()
-    return YamlModel(domain=domain, assembler=Assembler(domain), parser=parser)
+    assembler = Assembler(domain)
+    # Fase (vi) de la lectura (ADR 0049, punto 3): los solvers y el plan de
+    # etapas, con el modelo, sin calcular nada.
+    parser.check_model(assembler)
+    return YamlModel(domain=domain, assembler=assembler, parser=parser)
 
 
 def run_yaml(

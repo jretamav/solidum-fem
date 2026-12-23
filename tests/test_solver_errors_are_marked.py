@@ -52,9 +52,23 @@ MODULOS = ("solidum.math.damping", "solidum.math.convergence", "solidum.entry",
 #: Funciones sueltas de módulos que no se recorren enteros: la comprobación
 #: de la masa y de la densidad del ensamblador (K8).
 FUNCIONES = ("solidum.math.assembly.Assembler.assemble_mass_matrix",
-             "solidum.math.assembly.Assembler.assemble_self_weight")
+             "solidum.math.assembly.Assembler.assemble_self_weight",
+             "solidum.math.assembly.Assembler.mass_problem",
+             "solidum.math.assembly.Assembler.self_weight_problem",
+             "solidum.math.assembly.check_kinematic_compatibility")
 
 MARCAS = (ModelInputError, AnalysisStoppedError)
+
+
+def _senales() -> tuple:
+    """Señales del protocolo entre el paso y el corrector, no errores: el
+    corrector las captura y abandona el paso o lo repite más corto
+    (``CorrectionAborted``; ``InadmissibleIterateError``, ADR 0049, punto 11).
+    Se admiten en todo el alcance, también en los solvers de los módulos de
+    usuario (revisión del diff del paso 4a, L7)."""
+    from solidum.core.errors import InadmissibleIterateError
+    from solidum.math.solvers.corrector import CorrectionAborted
+    return (CorrectionAborted, InadmissibleIterateError)
 
 
 class _Ausente(types.ModuleType):
@@ -112,6 +126,15 @@ def _modulos() -> list:
         nombres.add(p)
         for info in pkgutil.walk_packages(paquete.__path__, prefix=f"{p}."):
             nombres.add(info.name)
+    # Los módulos de los solvers registrados, con los módulos de usuario
+    # cargados (revisión del diff del paso 4a, L7): un solver N+1 de un
+    # módulo de usuario queda bajo la guarda sin darlo de alta aquí.
+    from solidum.registry import SolverRegistry
+    from solidum.user import available_user_modules, load_user_module
+    for nombre in available_user_modules():
+        load_user_module(nombre)
+    for n in SolverRegistry.names():
+        nombres.add(SolverRegistry.get(n).__module__)
     return [_importar(n) for n in sorted(nombres)]
 
 
@@ -170,7 +193,7 @@ def _marcada(clase) -> bool:
     if argumentos is not None and not isinstance(clase, type):
         clases = [a for a in argumentos if a is not type(None)]
         return bool(clases) and all(_marcada(a) for a in clases)
-    return isinstance(clase, type) and issubclass(clase, MARCAS)
+    return isinstance(clase, type) and issubclass(clase, (*MARCAS, *_senales()))
 
 
 def _variable_marcada(cls, func, nombre: str) -> bool:

@@ -1,0 +1,26 @@
+# Base del barrido de mutaciones (ADR 0049, paso 4): ModalSolver.
+# Voladizo de acero de tres Frame2DEuler (L = 3 m, A = 0.01, I = 8.33e-6),
+# nueve grados de libertad libres; tres modos por shift-invert en 0.
+# Sintaxis de examples/modelo_modal.yaml.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [3.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEuler, material: 1, nodes: [1, 2], A: 1.0e-2, I: 8.33e-6}
+  - {id: 2, type: Frame2DEuler, material: 1, nodes: [2, 3], A: 1.0e-2, I: 8.33e-6}
+  - {id: 3, type: Frame2DEuler, material: 1, nodes: [3, 4], A: 1.0e-2, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+solver:
+  type: ModalSolver
+  n_modes: 3
+  sigma: 0.0
+  which: LM
+  tolerance: 1.0e-9
+  lumping: consistent
+  linear_algebra: auto
+output: {file_name: m, log_level: ERROR}

@@ -543,7 +543,10 @@ def test_barra_embebida_que_cruza_la_grieta_se_ata_a_los_nodos_de_su_lado(tmp_pa
     constraints:
       - {type: EmbeddedReinforcement, points: [[0.3, 0.55], [3.7, 0.55]], area: 0.01,
          material: 2}
+    solver: {type: NonlinearSolver}
     """)
+    # El contacto exige un análisis no lineal, y load_yaml lo comprueba al
+    # leer (ADR 0049, paso 4b): la prueba sólo lee el modelo.
     model = solidum.load_yaml(ruta)
     dom = model.domain
     assert dom.split_nodes

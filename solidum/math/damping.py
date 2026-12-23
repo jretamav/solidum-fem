@@ -212,13 +212,22 @@ def reject_stiffness_damping_with_large_rotations(domain, beta: float, source: s
     8): es error hasta que exista la forma objetiva ``β·K_M(u)·v``. ``α·M`` se
     admite. Los integradores lineales no la llaman: son la linealización en
     ``u = 0``, con la que ``β·K₀`` es coherente."""
+    problem = stiffness_damping_large_rotations_problem(domain, beta, source)
+    if problem is not None:
+        raise InvalidParameterError(problem)
+
+
+def stiffness_damping_large_rotations_problem(domain, beta: float, source: str) -> str | None:
+    """Texto de :func:`reject_stiffness_damping_with_large_rotations`, o
+    ``None``: lo comparten la red al calcular y la lectura del YAML (ADR
+    0049, paso 4b)."""
     if beta == 0.0:
-        return
+        return None
     kinds = sorted({type(el).__name__ for el in domain.elements.values()
                     if getattr(el, "GEOMETRICALLY_NONLINEAR", False)})
     if not kinds:
-        return
-    raise InvalidParameterError(
+        return None
+    return (
         f"{source}: amortiguamiento de Rayleigh con β = {beta:.4g} y elementos de "
         f"desplazamientos grandes ({', '.join(kinds)}). La parte β·K usa la rigidez de la "
         f"configuración inicial, que no sigue los giros: frena los giros de cuerpo rígido "

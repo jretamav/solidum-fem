@@ -171,15 +171,11 @@ class TransientTerminationMixin:
                 f"{type(previous).__name__}.")
         if self._is_thermal:
             if getattr(self, "T_initial", None) is not None and not self._continuing:
-                raise InvalidParameterError(
-                    f"{name}: T_initial y el análisis anterior (previous) se excluyen: "
-                    f"la temperatura inicial es la final de aquél.")
+                raise InvalidParameterError(f"{name}: {initial_condition_conflict(True)}")
             self.T_initial = np.array(state, dtype=float)
         else:
             if (self.u0 is not None or self.u0_dot is not None) and not self._continuing:
-                raise InvalidParameterError(
-                    f"{name}: u0/u0_dot y el análisis anterior (previous) se excluyen: "
-                    f"el estado inicial es el final de aquél.")
+                raise InvalidParameterError(f"{name}: {initial_condition_conflict(False)}")
             self.u0 = np.array(state, dtype=float)
             self.u0_dot = None if rate is None else np.array(rate, dtype=float)
         self.t_start = t0
@@ -263,12 +259,7 @@ class TransientTerminationMixin:
         instante que llega a ``t_end`` o lo pasa (:func:`transient_final_time`)
         y lo avisa en una línea (D7)."""
         name = type(self).__name__
-        if not self.t_end > self.t_start:
-            raise InvalidParameterError(
-                f"{name}: t_end = {self.t_end:.6g} no es posterior al "
-                f"instante en que empieza el análisis, t_start = {self.t_start:.6g}. "
-                f"Al continuar un transitorio, t_end es el instante final absoluto.")
-        problem = step_exceeds_duration(self.t_start, self.t_end, dt)
+        problem = time_window_problem(self.t_start, self.t_end, dt)
         if problem is not None:
             raise InvalidParameterError(f"{name}: {problem}")
         n = number_of_steps(self.t_end - self.t_start, dt)
@@ -308,6 +299,17 @@ class TransientTerminationMixin:
                 f"{rel:.2e}): la diferencia actúa como una fuerza súbita en t = "
                 f"{self.t_start:.6g}. ¿El análisis estático no convergió, o cambió "
                 f"el modelo entre los dos?")
+
+
+def initial_condition_conflict(thermal: bool) -> str:
+    """Texto de un análisis en el tiempo que continúa otro y declara además
+    su condición inicial (``T_initial``, o ``u0``/``u0_dot``): lo comparten
+    ``continue_from`` y la lectura de las etapas del YAML (ADR 0049, paso 4b)."""
+    if thermal:
+        return ("T_initial y el análisis anterior (previous) se excluyen: la temperatura "
+                "inicial es la final de aquél.")
+    return ("u0/u0_dot y el análisis anterior (previous) se excluyen: el estado inicial es "
+            "el final de aquél.")
 
 
 def linear_equation(base, alpha, beta, lumping) -> tuple | None:
@@ -526,6 +528,83 @@ def follower_mode(solver) -> str | None:
     if declares_follower_loads(type(solver)) is not True:
         return None
     return LINEARIZES if fixed_stiffness(solver) else FOLLOWS
+
+
+def solver_follower_mode(cls, options: dict) -> str | None:
+    """:func:`follower_mode` del solver ``cls`` con las ``options`` de su
+    bloque YAML, sin construirlo (la misma regla, con
+    :func:`solver_fixed_stiffness`): lo usa la lectura de las etapas (ADR
+    0049, paso 4b)."""
+    if declares_follower_loads(cls) is not True:
+        return None
+    return LINEARIZES if solver_fixed_stiffness(cls, options) else FOLLOWS
+
+
+#: Clase del resultado de cada ``PIPELINE_KIND`` que otro análisis puede
+#: continuar (los textos de las etapas la nombran).
+_RESULT_NAMES = {"static": "SolveResult", "transient": "TransientResult",
+                 "thermal_transient": "ThermalTransientResult"}
+
+
+def result_kind(previous) -> str | None:
+    """``PIPELINE_KIND`` del análisis que dio el resultado ``previous`` (el
+    que continúa una etapa), o ``None`` sin él: la misma clave con que la
+    lectura de las etapas decide sin calcular (:func:`stage_continuation_problem`)."""
+    if previous is None:
+        return None
+    from solidum.results import SolveResult, ThermalTransientResult, TransientResult
+    for kind, cls in (("static", SolveResult), ("transient", TransientResult),
+                      ("thermal_transient", ThermalTransientResult)):
+        if isinstance(previous, cls):
+            return kind
+    return type(previous).__name__
+
+
+def stage_continuation_problem(kind: str, previous_kind: str | None) -> str | None:
+    """Texto del problema de una etapa de tipo ``kind`` (``PIPELINE_KIND``)
+    que continúa una de tipo ``previous_kind`` (:func:`result_kind`), o
+    ``None`` si la admite. Una sola regla para la lectura del YAML y para la
+    red al calcular cada etapa (ADR 0049, punto 7): una estática sólo
+    continúa otra estática; el modal, el armónico y el espectral linealizan
+    alrededor de un estado mecánico; un análisis en el tiempo continúa un
+    estático o un transitorio de su mismo tipo (mecánico o térmico)."""
+    if previous_kind is None:
+        return None
+    previous = _RESULT_NAMES.get(previous_kind, previous_kind)
+    if kind == "static" and previous_kind != "static":
+        return ("una etapa estática no puede continuar un análisis en el tiempo (qué carga se "
+                "mantiene y qué pasa con la velocidad son decisiones físicas pendientes); "
+                "sólo continúa otra estática.")
+    if kind in ("modal", "harmonic", "spectrum") and previous_kind not in ("static", "transient"):
+        return (f"un análisis {kind!r} linealiza alrededor de un estado mecánico; la etapa "
+                f"anterior es {previous}.")
+    if kind in ("transient", "thermal_transient") and previous_kind not in ("static", kind):
+        what = "térmico" if kind == "thermal_transient" else "mecánico"
+        return (f"un análisis {what} en el tiempo continúa un estático (SolveResult) o un "
+                f"transitorio del mismo tipo; la etapa anterior es {previous}.")
+    return None
+
+
+def solve_accepts_stages(cls) -> bool:
+    """¿Admite ``cls.solve`` los datos de una etapa estática (``u0`` y
+    ``constant_load``, ADR 0026)? Se infiere de la firma (Reglas §1)."""
+    params = inspect.signature(cls.solve).parameters
+    return all(k in params for k in ("u0", "constant_load"))
+
+
+def stage_support_problem(cls) -> str | None:
+    """Texto del problema de un solver estático ``cls`` que continúa una
+    etapa sin admitir etapas de carga (:func:`solve_accepts_stages`), o
+    ``None``. Los solvers que sí las admiten salen del registro (revisión del
+    diff del paso 4a del ADR 0049, L13)."""
+    if solve_accepts_stages(cls):
+        return None
+    from solidum.registry import SolverRegistry
+    names = [n for n in SolverRegistry.names()
+             if getattr(SolverRegistry.get(n), "PIPELINE_KIND", "static") == "static"
+             and solve_accepts_stages(SolverRegistry.get(n))]
+    return (f"{cls.__name__} no admite etapas de carga (u0, constant_load): continuar un "
+            f"análisis exige un solver incremental ({', '.join(names)}).")
 
 
 def follower_capable_solvers() -> tuple[list[str], list[str]]:
@@ -922,6 +1001,20 @@ def step_exceeds_duration(t_start: float, t_end: float, dt: float) -> str | None
             f"t_end.")
 
 
+def time_window_problem(t_start: float, t_end: float, dt: float) -> str | None:
+    """Texto del problema de la ventana de un transitorio que integra de
+    ``t_start`` a ``t_end`` con paso ``dt``, o ``None``: ``t_end`` no
+    posterior al instante en que empieza, o ``dt`` mayor que la duración
+    (:func:`step_exceeds_duration`, D7). Lo comparten ``_number_of_steps``
+    al calcular y la lectura de las etapas del YAML, con el instante en que
+    empieza cada una (ADR 0049, paso 4b)."""
+    if not t_end > t_start:
+        return (f"t_end = {t_end:.6g} no es posterior al instante en que empieza el "
+                f"análisis, t_start = {t_start:.6g}. Al continuar un transitorio, t_end es "
+                f"el instante final absoluto.")
+    return step_exceeds_duration(t_start, t_end, dt)
+
+
 def transient_final_time(t_start: float, t_end: float, dt: float) -> float:
     """Instante en que termina un transitorio de ``t_start`` a ``t_end`` con
     paso ``dt``: ``t_start + n·dt`` con ``n`` de :func:`number_of_steps`, la
@@ -930,7 +1023,15 @@ def transient_final_time(t_start: float, t_end: float, dt: float) -> float:
     lo pasa. Una sola función para los solvers y el plan de etapas
     (revisión del plan del paso 4 del ADR 0049, K2)."""
     n = number_of_steps(float(t_end) - float(t_start), dt)
-    return float(t_start + np.linspace(0.0, n * dt, n + 1)[-1])
+    return float(transient_time_grid(t_start, n, dt)[-1])
+
+
+def transient_time_grid(t_start: float, n_steps: int, dt: float) -> np.ndarray:
+    """Instantes ``t_start + k·dt`` (``k = 0 … n_steps``) de un transitorio:
+    la única malla de tiempos, la de ``t_history`` de los cinco integradores
+    y la de :func:`transient_final_time` (revisión del diff del paso 4a del
+    ADR 0049, L5)."""
+    return t_start + np.linspace(0.0, n_steps * dt, n_steps + 1)
 
 
 def _whole_steps(duration: float, dt: float) -> bool:
@@ -950,12 +1051,23 @@ def initial_vector(value, ndof: int, name: str, solver: str) -> np.ndarray:
     es un dato inválido (ADR 0049, paso 4)."""
     if value is None:
         return np.zeros(ndof)
-    array = np.asarray(value, dtype=float).reshape(-1)
-    if array.size != ndof:
-        raise InvalidParameterError(
-            f"{solver}: {name} tiene {array.size} componentes y el modelo tiene {ndof} "
-            f"grados de libertad.")
-    return array.copy()
+    problem = initial_vector_problem(value, ndof, name)
+    if problem is not None:
+        raise InvalidParameterError(f"{solver}: {problem}")
+    return np.asarray(value, dtype=float).reshape(-1).copy()
+
+
+def initial_vector_problem(value, ndof: int, name: str) -> str | None:
+    """Texto del problema de tamaño de la condición inicial ``name`` frente a
+    los ``ndof`` grados de libertad del modelo, o ``None``: lo comparten
+    :func:`initial_vector` y la lectura del YAML (revisión del diff del paso
+    4a del ADR 0049, L14)."""
+    if value is None:
+        return None
+    size = np.asarray(value, dtype=float).reshape(-1).size
+    if size != ndof:
+        return f"{name} tiene {size} componentes y el modelo tiene {ndof} grados de libertad."
+    return None
 
 
 def initial_state_error(solver, exc, t: float

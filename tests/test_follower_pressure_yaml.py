@@ -471,8 +471,10 @@ def test_the_output_of_a_perturbation_over_a_linear_stage_writes_the_dead_pressu
 
 @pytest.mark.parametrize("frequency", ["all_steps", "last_step"])
 @pytest.mark.parametrize("second,load", [
-    # Rechaza la presión seguidora de la etapa anterior antes de su primer paso.
-    ("{type: NewtonNewmarkSolver, t_end: 0.02, dt: 0.01}", "{}"),
+    # (Un NewtonNewmarkSolver que rechazaba la presión seguidora de la etapa
+    # anterior antes de su primer paso se rechaza ahora al leer, sin calcular
+    # ninguna etapa: D3 del ADR 0049, paso 4b; lo cubre
+    # test_no_solver_silences_a_yaml_follower_pressure.)
     # Diverge en su primer paso, con una carga propia grande.
     ("{type: NonlinearSolver, num_steps: 1, max_iter: 1, adaptive: false}",
      "{point_loads: [{node_id: TIP, uy: -50.0}]}"),
@@ -612,11 +614,19 @@ def test_no_solver_silences_a_yaml_follower_pressure(tmp_path, name, where):
                 f"    loads: {{point_loads: [{{node_id: {tip}, uy: -0.1}}]}}\n"
                 f"    solver: {solver}\n")
     path = _write(tmp_path, body + SWEEP_OUTPUT, nx=4)
+    # Con D3 del ADR 0049, la presión que un análisis no admite se rechaza
+    # al leer, con el mismo texto y sin calcular ninguna etapa; la red al
+    # calcular no debe dispararse en un archivo que la lectura aceptó.
     try:
-        result = solidum.load_yaml(path).solve(write_output=True)
-    except FollowerLoadError as exc:
+        model = solidum.load_yaml(path)
+    except YamlValidationError as exc:
         assert any(t in str(exc) for t in REFUSALS), str(exc)
         return
+    try:
+        result = model.solve(write_output=True)
+    except FollowerLoadError as exc:
+        pytest.fail(f"{name} ({where}): la lectura aceptó el archivo y la red lo rechazó al "
+                    f"calcular: {exc}")
     final = getattr(result, "final", result)
     kind = type(final).__name__
     if kind == "SolveResult":
