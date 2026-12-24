@@ -29,6 +29,7 @@ from solidum.elements._line import _LINE_W, _LINE_XI, LineElementMixin
 from solidum.math.distributed_loads import field_values
 from solidum.registry import ElementRegistry
 from solidum.results import ElementForces
+from solidum.core.element_forces import COMPONENTS_OF_KIND
 from solidum.core.errors import InvalidParameterError
 
 # Gauss-Legendre de 2 puntos en [0, 1].
@@ -74,6 +75,7 @@ class _QuadraticTruss(LineElementMixin, Element):
     # intermedio aplica una fuerza dentro del tramo (pendiente).
     LINE_LOAD_BY_COMPONENT = True
     INTERNAL_FORCES_ALONG = False
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["truss"]
 
     def _load_axes(self):
         """Ejes locales de la carga en 2D (``y'`` = ``x'`` girado 90°

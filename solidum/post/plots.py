@@ -49,13 +49,15 @@ from pathlib import Path
 
 import numpy as np
 
+from solidum.core.element_forces import COMPONENTS_OF_KIND
 from solidum.logging import get_logger
 
 _log = get_logger("post")
 
 PLOT_TYPES = ("mesh", "deformed", "curve", "diagram")
-#: Fuerzas internas que dibuja la figura 'diagram' (ADR 0044 §5).
-_DIAGRAM_VARS = ("N", "V", "M")
+#: Fuerzas internas que dibuja la figura 'diagram' (ADR 0044 §5): las de los
+#: marcos 2D, de la tabla única de las familias.
+_DIAGRAM_VARS = COMPONENTS_OF_KIND["frame2d"]
 _KEYS = {
     "diagram": {"type", "file", "title", "zoom", "at", "var", "scale", "reference", "stage"},
     "mesh": {"type", "file", "title", "zoom", "markers"},
@@ -128,7 +130,8 @@ def validate_plots_block(plots) -> list[str]:
                 errors.append(f"{ctx}.file: formato {Path(f).suffix!r} no admitido; {list(_FORMATS)}.")
             elif f in files:
                 errors.append(f"{ctx}.file: {f!r} repetido.")
-            files.add(f)
+            if isinstance(f, str):
+                files.add(f)
         if "zoom" in p and not _numbers(p["zoom"], 4):
             errors.append(f"{ctx}.zoom: se esperaba [xmin, xmax, ymin, ymax].")
         if "stage" in p and not (isinstance(p["stage"], str) and p["stage"].strip()):
@@ -329,6 +332,271 @@ def _validate_diagram_references(refs, ctx: str) -> list[str]:
     return errors
 
 
+#: Curvas de una figura 'curve': una por color de la paleta categórica.
+MAX_CURVES = len(_SERIES)
+
+
+def plot_problems(output_config: dict, folder: Path, staged: bool) -> list[str]:
+    """Problemas de ``output.plots`` que se deciden con el YAML y sin el
+    modelo (ADR 0049, paso 5b; decisión D2: una figura mal declarada es un
+    error del archivo, no un ``[ERROR]`` después de calcular). Los comparten
+    la lectura y ``solidum-post``. Con la forma ya válida
+    (:func:`validate_plots_block`):
+
+    - las columnas de ``curve`` (``x``, ``y``) y ``label_column``, entre las
+      de la historia declarada (``step``, ``stage`` con etapas, ``factor`` y
+      las de ``history.columns``);
+    - ``labels``, uno por curva, y como mucho :data:`MAX_CURVES` curvas;
+    - los archivos de ``reference``: existen (relativos a ``folder``, la
+      carpeta del YAML), son un CSV numérico y tienen las columnas pedidas;
+    - ``deformed``: instantes numéricos en la línea principal con
+      ``frequency: last_step`` (sólo se escribe el final) y los
+      desplazamientos en ``nodal_results`` si se filtran.
+
+    ``compare`` (los resultados de otras corridas) se comprueba al dibujar
+    (D2)."""
+    from solidum.utils.output_writer import history_column_names
+    plots = output_config.get("plots") or []
+    columns = history_column_names(output_config, staged)
+    res = output_config.get("results") or {}
+    n_vars = res.get("nodal_results")
+    freq = res.get("frequency", "last_step")
+    problems = []
+    for i, p in enumerate(plots):
+        ctx = f"output.plots[{i}]"
+        kind = p["type"]
+        if kind == "curve":
+            ys = [p["y"]] if isinstance(p["y"], str) else list(p["y"])
+            problems += _column_problems(ctx, {"x": [p["x"]], "y": ys}, columns, "curve")
+            n = (1 + len(p.get("compare") or [])) * len(ys)
+            problems += _curve_count_problems(ctx, p.get("labels"), n)
+            for k, ref in enumerate(p.get("reference") or []):
+                if "file" in ref:
+                    problems += _reference_file_problems(folder, ref["file"],
+                                                         _curve_reference_columns(ref),
+                                                         f"{ctx}.reference[{k}]")
+        elif kind == "deformed":
+            if p.get("label_column"):
+                problems += _column_problems(ctx, {"label_column": [p["label_column"]]},
+                                             columns, "deformed")
+            numeric = [v for v in p.get("at", ["final"]) if v != "final"]
+            if numeric and figure_stage(p) is None and freq == "last_step":
+                problems.append(f"{ctx}.at: {numeric}: con results.frequency: last_step sólo se "
+                                f"escribe el instante final; declare output.results.frequency "
+                                f"({{at: [...]}}, {{every: N}} o all_steps) o pida 'final'.")
+            if n_vars is not None and "Displacements" not in n_vars:
+                problems.append(f"{ctx}: la deformada necesita los desplazamientos, y "
+                                f"output.results.nodal_results no tiene 'Displacements'.")
+        elif kind == "diagram":
+            for k, ref in enumerate(p.get("reference") or []):
+                if "file" in ref:
+                    problems += _diagram_reference_problems(folder, ref, p["var"],
+                                                            f"{ctx}.reference[{k}]")
+    return problems
+
+
+def _diagram_reference_problems(folder: Path, ref: dict, var: str, ctx: str) -> list[str]:
+    """El CSV de una referencia de diagrama: existe, tiene ``element``, la
+    posición y el valor, alguna fila completa y elementos enteros (las reglas
+    de :func:`_diagram_reference_rows`, las del dibujo)."""
+    wanted = _diagram_reference_columns(ref, var)
+    _, position, col = wanted
+    problems = _reference_file_problems(folder, ref["file"], wanted, ctx,
+                                        _DIAGRAM_REFERENCE_HINT.format(position=position, col=col))
+    if problems:
+        return problems
+    table, _ = csv_table(_reference_path(folder, ref["file"]))
+    _, problem = _diagram_reference_rows(table["element"], table[position], table[col],
+                                         ref.get("label", Path(ref["file"]).stem))
+    return [] if problem is None else [f"{ctx}.file: {problem}"]
+
+
+def _reference_path(folder: Path, file: str) -> Path:
+    """Ruta de un archivo de referencia: relativa a la carpeta del YAML."""
+    path = Path(file)
+    return path if path.is_absolute() else folder / path
+
+
+def _diagram_reference_rows(el, pos, val, label) -> tuple[tuple | None, str | None]:
+    """``((elementos, posiciones, valores), problema)`` de una referencia de
+    diagrama: las filas completas (finitas), con números de elemento
+    enteros."""
+    ok = np.isfinite(el) & np.isfinite(pos) & np.isfinite(val)
+    if not np.any(ok):
+        return None, f"Referencia {label!r}: ninguna fila con elemento, posición y valor."
+    el, pos, val = el[ok], pos[ok], val[ok]
+    if np.any(el != np.round(el)):
+        return None, (f"Referencia {label!r}: la columna 'element' debe tener números de "
+                      f"elemento enteros.")
+    return (el, pos, val), None
+
+
+def _column_problems(ctx: str, keys: dict, columns, kind: str) -> list[str]:
+    """Columnas pedidas por una figura que no están en la historia."""
+    if columns is None:
+        return [f"{ctx}: la figura '{kind}' lee columnas de la historia; declare "
+                f"output.history."]
+    problems = []
+    for key, names in keys.items():
+        for c in names:
+            if c not in columns:
+                problems.append(f"{ctx}.{key}: {c!r} no es una columna de la historia "
+                                f"({columns}).")
+    return problems
+
+
+def _reference_file_problems(folder: Path, file: str, wanted: list, ctx: str,
+                             hint: str = "") -> list[str]:
+    """El CSV de una referencia existe, es numérico y tiene las columnas
+    ``wanted``: las mismas reglas que al dibujar (:func:`csv_table`,
+    :func:`_missing_columns_problem`)."""
+    path = _reference_path(folder, file)
+    table, problem = csv_table(path)
+    if problem is None:
+        problem = _missing_columns_problem(path, table, wanted, hint)
+    return [] if problem is None else [f"{ctx}.file: {problem}"]
+
+
+def _missing_columns_problem(path: Path, table: dict, wanted: list, hint: str = "") -> str | None:
+    """Las columnas ``wanted`` que el CSV de una referencia no tiene."""
+    missing = [c for c in wanted if c not in table]
+    if not missing:
+        return None
+    return f"{path.name} no tiene las columnas {missing} ({sorted(table)}).{hint}"
+
+
+def _curve_reference_columns(ref: dict) -> list:
+    """Columnas del CSV de una referencia de ``curve``: ``x`` y la ``y`` de la
+    curva (o las dos de la banda)."""
+    return [ref["x"], *([ref["y"]] if isinstance(ref["y"], str) else ref["y"])]
+
+
+def _diagram_reference_columns(ref: dict, var: str) -> list:
+    """Columnas del CSV de una referencia de ``diagram``: ``element``, la
+    posición y el valor."""
+    return ["element", ref.get("position", "s"), ref.get("value", var)]
+
+
+_DIAGRAM_REFERENCE_HINT = (" Una referencia de diagrama lleva 'element', la posición "
+                           "('{position}') y el valor ('{col}').")
+
+
+def _curve_count_problems(ctx: str, labels, n: int) -> list[str]:
+    """Un nombre de ``labels`` por curva y como mucho :data:`MAX_CURVES`
+    curvas (una por color de la paleta). La regla de la lectura y del
+    dibujo."""
+    problems = []
+    if labels is not None and len(labels) != n:
+        problems.append(f"{ctx}.labels: {len(labels)} nombres para {n} curvas.")
+    if n > MAX_CURVES:
+        problems.append(f"{ctx}: {n} curvas en una figura; como mucho {MAX_CURVES} "
+                        "(divida la figura).")
+    return problems
+
+
+def model_plot_problems(domain, output_config: dict, folder: Path) -> list[str]:
+    """Problemas de ``output.plots`` que se deciden con el modelo construido,
+    sin calcular (ADR 0049, paso 5b): las mallas 3D (las figuras son 2D), el
+    ``field`` de una deformada frente a los campos que escribe el VTK de este
+    modelo con los filtros de ``results`` (``written_field_names``, la regla
+    del exportador) y la figura ``diagram``: estructura en el plano, la fuerza
+    interna ``var`` en los elementos que dan sus fuerzas a lo largo y, en sus
+    referencias, los elementos y las posiciones."""
+    from solidum.utils.vtk_exporter import cell_type_for, written_field_names
+    plots = output_config.get("plots") or []
+    if not plots:
+        return []
+    res = output_config.get("results") or {}
+    exported = [e for e in domain.elements.values()
+                if getattr(e, "VTK_EXPORT", True) is not False and cell_type_for(e) is not None]
+    solid_3d = any(cell_type_for(e) in _CELLS_3D for e in exported)
+    nodal, cell = written_field_names(domain, res.get("nodal_results"), res.get("element_results"))
+    fields = {"displacement", *nodal, *cell}
+    along = [e for e in domain.elements.values()
+             if type(e).INTERNAL_FORCE_NAMES and getattr(e, "INTERNAL_FORCES_ALONG", False)]
+    problems = []
+    for i, p in enumerate(plots):
+        ctx = f"output.plots[{i}]"
+        kind = p["type"]
+        if kind in ("mesh", "deformed") and solid_3d:
+            problems.append(f"{ctx}: las figuras de mallas 3D todavía no están disponibles (use "
+                            f"los VTK).")
+            continue
+        if kind == "deformed" and p.get("field") and p["field"] not in fields:
+            problems.append(f"{ctx}.field: {p['field']!r} no es un campo del VTK de este "
+                            f"modelo; hay {sorted(fields)}.")
+        if kind == "diagram":
+            if any(len(n.coordinates) > 2 and float(n.coordinates[2]) != 0.0
+                   for e in along for n in e.nodes[:2]):
+                problems.append(f"{ctx}: la figura 'diagram' es 2D; en 3D use el archivo de "
+                                f"diagramas.")
+                continue
+            present = sorted({c for e in along for c in type(e).INTERNAL_FORCE_NAMES})
+            if p["var"] not in present:
+                problems.append(
+                    f"{ctx}.var: los elementos de este modelo no dan {p['var']!r} a lo largo del "
+                    f"elemento; dan {present}." if present else
+                    f"{ctx}.var: este modelo no tiene barras ni marcos que den sus fuerzas "
+                    f"internas a lo largo del elemento.")
+            by_id = {e.id: e for e in along}
+            for k, ref in enumerate(p.get("reference") or []):
+                rows = _diagram_reference_points(folder, ref, p["var"])
+                if rows is None:
+                    continue
+                key = "points" if "points" in ref else "file"
+                missing = sorted({int(e) for e in rows[0]} - set(by_id))
+                if missing:
+                    problems.append(f"{ctx}.reference[{k}].{key}: los elementos {missing[:10]} "
+                                    f"no están en el archivo de diagramas.")
+                    continue
+                problems += _reference_position_problems(ref, rows, by_id,
+                                                         f"{ctx}.reference[{k}].{key}")
+    return problems
+
+
+def _diagram_reference_points(folder: Path, ref: dict, var: str):
+    """``(elementos, posiciones, valores)`` de una referencia de diagrama, con
+    las posiciones escaladas (``scale``), o ``None`` si su archivo ya tiene
+    otro problema (lo dice :func:`plot_problems`)."""
+    sp = ref.get("scale", [1.0, 1.0])[0]
+    if "points" in ref:
+        data = np.asarray(ref["points"], dtype=float)
+        rows, _ = _diagram_reference_rows(data[:, 0], data[:, 1], data[:, 2], "")
+    else:
+        table, problem = csv_table(_reference_path(folder, ref["file"]))
+        position, col = ref.get("position", "s"), ref.get("value", var)
+        if problem is not None or any(c not in table for c in ("element", position, col)):
+            return None
+        rows, _ = _diagram_reference_rows(table["element"], table[position], table[col], "")
+    return None if rows is None else (rows[0], sp * rows[1], rows[2])
+
+
+def _reference_position_problems(ref: dict, rows, by_id: dict, ctx: str) -> list[str]:
+    """Las posiciones de una referencia de diagrama dentro de su elemento, con
+    la tolerancia del dibujo: la fracción ``xi`` entre 0 y 1; la distancia
+    ``s`` entre 0 y la longitud del elemento. En un elemento de cinemática no
+    lineal las estaciones miden la cuerda deformada (``s = ξ·l``): su ``s`` se
+    comprueba al dibujar."""
+    from solidum.utils.element_selection import pad3
+    position = ref.get("position", "s")
+    problems = []
+    for eid in sorted({int(e) for e in rows[0]}):
+        el = by_id[eid]
+        if position == "s" and getattr(el, "GEOMETRICALLY_NONLINEAR", False):
+            continue
+        if position == "xi":
+            span = 1.0
+        else:
+            a, b = (np.asarray(pad3(n.coordinates), dtype=float) for n in el.nodes[:2])
+            span = float(np.linalg.norm(b - a))
+        pos = rows[1][rows[0] == eid]
+        tol = 1e-9 * max(abs(span), 1.0)
+        if np.any(pos < -tol) or np.any(pos > span + tol):
+            problems.append(f"{ctx}: elemento {eid}, posiciones fuera del elemento ({position} "
+                            f"entre 0 y {span:.6g}).")
+    return problems
+
+
 def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -371,13 +639,18 @@ class ResultFiles:
 
     @classmethod
     def of_yaml(cls, yaml_path) -> "ResultFiles":
-        import yaml
+        """Los archivos de resultados de un modelo YAML, con el mismo lector
+        que ``solidum`` (``read_yaml_file``; ADR 0049, punto 10): un archivo
+        que no existe o que no es un YAML válido es un dato inválido."""
+        from solidum.utils.yaml_parser import read_yaml_file
         yaml_path = Path(yaml_path)
-        with open(yaml_path, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        out = data.get("output") or {}
-        hist = out.get("history") or {}
-        return cls(yaml_path.parent, out.get("file_name") or yaml_path.stem, hist.get("file"))
+        data = read_yaml_file(yaml_path)
+        out = data.get("output") if isinstance(data, dict) else None
+        out = out if isinstance(out, dict) else {}
+        hist = out.get("history") if isinstance(out.get("history"), dict) else {}
+        name = out.get("file_name") if isinstance(out.get("file_name"), str) else None
+        file = hist.get("file") if isinstance(hist.get("file"), str) else None
+        return cls(yaml_path.parent, name or yaml_path.stem, file)
 
     def instants(self) -> list[tuple[float, Path]]:
         """``[(factor, archivo)]`` de los VTK por instante, según el ``.pvd``."""
@@ -774,7 +1047,7 @@ def deformed_scale(meshes, sc) -> float:
     return 0.05 * size / umax if umax > 0 else 1.0
 
 
-def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
+def plot_deformed(files: ResultFiles, spec: dict, out: Path, ctx: str = "deformed") -> Path:
     plt = _pyplot()
     from matplotlib.collections import LineCollection, PolyCollection
     from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
@@ -803,9 +1076,9 @@ def plot_deformed(files: ResultFiles, spec: dict, out: Path) -> Path:
     col = spec.get("label_column")
     if col:
         hist = files.history()
-        if col not in hist:
-            raise ValueError(f"label_column {col!r} no es una columna de la historia "
-                             f"({sorted(hist)}).")
+        problems = _column_problems(ctx, {"label_column": [col]}, list(hist), "deformed")
+        if problems:
+            raise ValueError(problems[0])
     zoom = spec.get("zoom")
     w, h = _panel_size(ref, zoom, n_panels=len(chosen))
     fig, axes = plt.subplots(len(chosen), 1, figsize=(w, h), squeeze=False)
@@ -892,7 +1165,7 @@ def _step_of(path: Path):
     return int(tail) if tail.isdigit() else None
 
 
-def plot_curve(files: ResultFiles, spec: dict, out: Path) -> Path:
+def plot_curve(files: ResultFiles, spec: dict, out: Path, ctx: str = "curve") -> Path:
     plt = _pyplot()
     x = spec["x"]
     ys = [spec["y"]] if isinstance(spec["y"], str) else list(spec["y"])
@@ -905,11 +1178,9 @@ def plot_curve(files: ResultFiles, spec: dict, out: Path) -> Path:
         runs.append((path.stem, run if files.stage is None else run.branch(files.stage)))
     series = [(name, run, y) for name, run in runs for y in ys]
     labels = spec.get("labels")
-    if labels is not None and len(labels) != len(series):
-        raise ValueError(f"labels: {len(labels)} nombres para {len(series)} curvas.")
-    if len(series) > len(_SERIES):
-        raise ValueError(f"{len(series)} curvas en una figura; como mucho {len(_SERIES)} "
-                         "(divida la figura).")
+    problems = _curve_count_problems(ctx, labels, len(series))
+    if problems:
+        raise ValueError(problems[0])
     refs = [_reference_data(files, r, i) for i, r in enumerate(spec.get("reference") or [])]
     fig, ax = plt.subplots(figsize=(6.0, 3.8))
     # Referencias externas debajo y en tinta neutra: la paleta queda para las
@@ -966,14 +1237,12 @@ def _reference_data(files: ResultFiles, ref: dict, index: int) -> dict:
         x, cols = data[:, 0], [data[:, k] for k in range(1, data.shape[1])]
         default = f"referencia {index + 1}"
     else:
-        path = Path(ref["file"])
-        if not path.is_absolute():
-            path = files.base_dir / path
+        path = _reference_path(files.base_dir, ref["file"])
         table = _read_csv_columns(path)
-        wanted = [ref["x"], *([ref["y"]] if isinstance(ref["y"], str) else ref["y"])]
-        missing = [c for c in wanted if c not in table]
-        if missing:
-            raise ValueError(f"{path.name}: no tiene las columnas {missing} ({sorted(table)}).")
+        wanted = _curve_reference_columns(ref)
+        problem = _missing_columns_problem(path, table, wanted)
+        if problem is not None:
+            raise ValueError(problem)
         x, cols = table[wanted[0]], [table[c] for c in wanted[1:]]
         default = path.stem
     band = len(cols) == 2
@@ -983,19 +1252,36 @@ def _reference_data(files: ResultFiles, ref: dict, index: int) -> dict:
 
 
 def _read_csv_columns(path: Path) -> dict[str, np.ndarray]:
-    """Columnas numéricas de un CSV con encabezado (separador ``,``, ``;`` o
-    tabulador). Una celda vacía es ``NaN`` (hueco en la curva)."""
+    """Columnas numéricas de un CSV con encabezado (:func:`csv_table`); un
+    archivo que no existe o que no es un CSV numérico, la excepción de
+    siempre del dibujo."""
+    table, problem = csv_table(path)
+    if problem is not None:
+        if not path.is_file():
+            raise FileNotFoundError(problem)
+        raise ValueError(problem)
+    return table
+
+
+def csv_table(path: Path) -> tuple[dict[str, np.ndarray] | None, str | None]:
+    """``(columnas, problema)`` de un CSV con encabezado (separador ``,``,
+    ``;`` o tabulador): las columnas numéricas, con una celda vacía como
+    ``NaN`` (hueco en la curva). La regla única de la lectura (las referencias
+    de las figuras, al leer el modelo) y del dibujo."""
     if not path.is_file():
-        raise FileNotFoundError(f"No existe el archivo de referencia {path}.")
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        text = f.read()
+        return None, f"No existe el archivo de referencia {path}."
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            text = f.read()
+    except UnicodeDecodeError:
+        return None, f"{path.name}: no está en UTF-8."
     try:
         dialect = csv.Sniffer().sniff(text.splitlines()[0] if text else "", delimiters=",;\t")
     except csv.Error:
         dialect = csv.excel
     rows = [r for r in csv.reader(text.splitlines(), dialect) if any(c.strip() for c in r)]
     if len(rows) < 3:
-        raise ValueError(f"{path.name}: se esperaba un encabezado y al menos dos filas de datos.")
+        return None, f"{path.name}: se esperaba un encabezado y al menos dos filas de datos."
     header = [h.strip() for h in rows[0]]
     values = np.full((len(rows) - 1, len(header)), np.nan)
     for i, row in enumerate(rows[1:]):
@@ -1005,10 +1291,10 @@ def _read_csv_columns(path: Path) -> dict[str, np.ndarray]:
                 continue
             try:
                 values[i, j] = float(cell)
-            except ValueError:
-                raise ValueError(f"{path.name}, línea {i + 2}, columna {header[j]!r}: "
-                                 f"{cell!r} no es un número.") from None
-    return {name: values[:, j] for j, name in enumerate(header)}
+            except ValueError:  # captura: conversión de una celda del CSV de referencia
+                return None, (f"{path.name}, línea {i + 2}, columna {header[j]!r}: "
+                              f"{cell!r} no es un número.")
+    return {name: values[:, j] for j, name in enumerate(header)}, None
 
 
 def _diagram_file(files: ResultFiles, at) -> tuple[str, Path]:
@@ -1078,27 +1364,20 @@ def _diagram_reference_data(files: ResultFiles, ref: dict, index: int, var: str)
         el, pos, val = data[:, 0], data[:, 1], data[:, 2]
         default = f"referencia {index + 1}"
     else:
-        path = Path(ref["file"])
-        if not path.is_absolute():
-            path = files.base_dir / path
+        path = _reference_path(files.base_dir, ref["file"])
         table = _read_csv_columns(path)
-        col = ref.get("value", var)
-        wanted = ["element", position, col]
-        missing = [c for c in wanted if c not in table]
-        if missing:
-            raise ValueError(f"{path.name}: no tiene las columnas {missing} ({sorted(table)}); "
-                             f"una referencia de diagrama lleva 'element', la posición "
-                             f"('{position}') y el valor ('{col}').")
+        wanted = _diagram_reference_columns(ref, var)
+        col = wanted[2]
+        problem = _missing_columns_problem(path, table, wanted, _DIAGRAM_REFERENCE_HINT.format(
+            position=position, col=col))
+        if problem is not None:
+            raise ValueError(problem)
         el, pos, val = table["element"], table[position], table[col]
         default = path.stem
-    ok = np.isfinite(el) & np.isfinite(pos) & np.isfinite(val)
-    if not np.any(ok):
-        raise ValueError(f"Referencia {ref.get('label', default)!r}: ninguna fila con elemento, "
-                         "posición y valor.")
-    el, pos, val = el[ok], pos[ok], val[ok]
-    if np.any(el != np.round(el)):
-        raise ValueError(f"Referencia {ref.get('label', default)!r}: la columna 'element' debe "
-                         "tener números de elemento enteros.")
+    rows, problem = _diagram_reference_rows(el, pos, val, ref.get("label", default))
+    if problem is not None:
+        raise ValueError(problem)
+    el, pos, val = rows
     items = {}
     for e in np.unique(el):
         sel = el == e
@@ -1273,6 +1552,8 @@ def make_plots(files: ResultFiles, plots: list) -> list[Path]:
         # archivo de la figura sigue el nombre del modelo.
         stage = figure_stage(spec)
         source = files if stage is None else files.branch(stage)
-        written.append(_DRAW[spec["type"]](source, spec, out))
+        draw = _DRAW[spec["type"]]
+        written.append(draw(source, spec, out, f"output.plots[{i}]")
+                       if spec["type"] in ("curve", "deformed") else draw(source, spec, out))
         _log.info(f"Figura escrita: {out}")
     return written

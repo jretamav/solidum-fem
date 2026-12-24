@@ -34,17 +34,29 @@ def main(argv=None) -> int:
     if not isinstance(data, dict):
         print(f"[!] {ruta.name} no tiene formato de mapa clave-valor.", file=sys.stderr)
         return 2
-    plots = (data.get("output") or {}).get("plots")
+    output = data.get("output") or {}
+    if not isinstance(output, dict):
+        print(f"[!] {ruta.name}: output debe ser un diccionario.", file=sys.stderr)
+        return 2
+    plots = output.get("plots")
     if not plots:
         print(f"[!] {ruta.name} no declara output.plots.", file=sys.stderr)
         return 2
     errores = validate_plots_block(plots) or _stage_errors(data, plots)
+    if not errores:
+        # Las comprobaciones de las figuras que no necesitan el modelo, las
+        # mismas que al leerlo (ADR 0049, paso 5b): columnas de la historia,
+        # referencias, etiquetas e instantes.
+        from solidum.post.plots import plot_problems
+        from solidum.utils.output_writer import validate_output_block
+        errores = validate_output_block(output) or plot_problems(
+            output, ruta.resolve().parent, bool(data.get("stages")))
     if errores:
         print("[!] output.plots tiene errores:\n  " + "\n  ".join(errores), file=sys.stderr)
         return 2
     try:
         escritas = make_plots(ResultFiles.of_yaml(ruta), plots)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, ModelInputError) as exc:
         print(f"[!] {exc}", file=sys.stderr)
         return 3
     for p in escritas:

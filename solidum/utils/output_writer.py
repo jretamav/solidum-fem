@@ -69,8 +69,8 @@ from pathlib import Path
 
 import numpy as np
 
-from solidum.core.element_forces import ElementForces
-from solidum.core.errors import InvalidParameterError
+from solidum.core.element_forces import COMPONENTS_OF_KIND, ElementForces
+from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.interface_material import all_component_names
 from solidum.core.load_vector import is_follower_load
 from solidum.core.point_quantity import (
@@ -95,8 +95,10 @@ _SELECTORS = ("node", "nodes", "group", "at")
 ENERGIES = ("external_work", "elastic", "dissipated")
 _ELEMENT_SELECTORS = ("id", "ids", "group", "where", "interface")
 _ELEMENT_KEYS = {"var", "component", "end", "at", "reduce", *_ELEMENT_SELECTORS}
-#: Fuerzas internas de los elementos estructurales 1D (ElementForces).
-FORCE_COMPONENTS = ("N", "V", "M", "Vy", "Vz", "T", "My", "Mz")
+#: Fuerzas internas de los elementos estructurales 1D (ElementForces), de la
+#: tabla única de las familias (``COMPONENTS_OF_KIND``).
+FORCE_COMPONENTS = tuple(dict.fromkeys(c for names in COMPONENTS_OF_KIND.values()
+                                       for c in names))
 _VOIGT = {1: ("xx",), 3: ("xx", "yy", "xy"), 6: ("xx", "yy", "zz", "xy", "yz", "xz")}
 _DERIVED = {"stress": ("mises", "max_principal"), "strain": ("max_principal",),
             "pk2_stress": ("mises", "max_principal"), "green_lagrange_strain": ("max_principal",)}
@@ -129,7 +131,7 @@ LOAD_STATIONS = 11
 #: carga: ``(a + b) − b`` deja hasta unos ε·|b| por término.
 _LOAD_CANCEL_RTOL = 1e-10
 #: Orden de las columnas de fuerzas internas en el archivo de diagramas.
-_DIAGRAM_COMPONENTS = ("N", "V", "M", "Vy", "Vz", "T", "My", "Mz")
+_DIAGRAM_COMPONENTS = FORCE_COMPONENTS
 #: Sufijos con que la salida nombra sus archivos tras ``<modelo>_`` (VTK y
 #: ``.pvd`` de la nube de puntos, final, cargas, pre-proceso, historia,
 #: diagramas, salida de texto): el nombre de una rama no puede empezar por
@@ -242,7 +244,7 @@ def branch_name_clash(name: str, others) -> str | None:
     return None
 
 
-def branch_output_errors(domain, output_config: dict) -> list[str]:
+def branch_output_errors(domain) -> list[str]:
     """Errores, antes de calcular ninguna etapa, de la salida de una
     perturbación (un integrador lineal sobre una etapa no lineal o un
     ``LinearSolver`` sobre una etapa; ADR 0048 puntos 8 y 10) que no puede
@@ -250,9 +252,10 @@ def branch_output_errors(domain, output_config: dict) -> list[str]:
     linealización sobre la etapa no se puede formar y cuya reevaluación fuera
     de la base es error. Desde el paso C, la salida por punto de los demás
     (sólidos de Lagrangiano total, barras y cables corrotacionales, sondas y
-    nube de puntos) es la del modelo linealizado en cada instante.
-    ``output_config`` se conserva en la firma para las comprobaciones de la
-    salida que lo necesiten."""
+    nube de puntos) es la del modelo linealizado en cada instante. No depende
+    del bloque ``output``: es un límite de la escritura, que el despacho
+    comprueba al crear el escritor (con ``write_output=False`` el análisis
+    corre; ADR 0049, paso 5b)."""
     from solidum.core.element import missing_output_linearization
     errors = []
     elements = list(domain.elements.values())
@@ -324,14 +327,69 @@ def _validate_text_export(spec: dict) -> list[str]:
         if unknown:
             errors.append(f"output.text_export.{key}: campos no admitidos {unknown}; la salida "
                           f"de texto escribe {list(known)}.{hints[key]}")
+    for key in ("nodes", "elements"):
+        ids = spec.get(key)
+        if ids is None or (isinstance(ids, str) and ids.lower() == "all"):
+            continue
+        if not (isinstance(ids, list) and all(_is_id(v) for v in ids)):
+            errors.append(f"output.text_export.{key}: se esperaba 'all' o una lista de ids.")
+    return errors
+
+
+def _is_id(v) -> bool:
+    """Un id del archivo: entero, o un número de valor entero (``1.0``)."""
+    if isinstance(v, bool):
+        return False
+    return isinstance(v, int) or (isinstance(v, float) and v.is_integer())
+
+
+#: Claves de cada bloque de ``output`` (ADR 0049, paso 5b): una clave que no
+#: está es un error, como en el resto del archivo (antes se ignoraba: una
+#: ``histroy`` o una ``frecuency`` mal escritas no daban la salida pedida).
+OUTPUT_KEYS = ("file_name", "log_level", "pre_process", "results", "history", "text_export",
+               "plots")
+_BLOCK_KEYS = {
+    "results": ("frequency", "nodal_results", "element_results", "integration_points",
+                "diagrams"),
+    "pre_process": ("export",),
+    "text_export": ("export", "nodes", "elements", "nodal_results", "element_results"),
+}
+
+
+def _form_problems(output: dict) -> list[str]:
+    """Claves admitidas de ``output`` y de sus bloques, y el tipo de cada
+    bloque y de los nombres de archivo."""
+    errors = []
+    extra = [k for k in output if k not in OUTPUT_KEYS]
+    if extra:
+        errors.append(f"output: claves no admitidas {extra}; se admiten {list(OUTPUT_KEYS)}.")
+    for block, keys in _BLOCK_KEYS.items():
+        spec = output.get(block)
+        if spec is None:
+            continue
+        if not isinstance(spec, dict):
+            errors.append(f"output.{block}: se esperaba un diccionario con {list(keys)}.")
+            continue
+        extra = [k for k in spec if k not in keys]
+        if extra:
+            errors.append(f"output.{block}: claves no admitidas {extra}; se admiten {list(keys)}.")
+    name = output.get("file_name")
+    if name is not None and not (isinstance(name, str) and name.strip()):
+        errors.append("output.file_name: se esperaba el nombre base de los archivos (un texto).")
+    for block in ("pre_process", "text_export"):
+        spec = output.get(block)
+        if isinstance(spec, dict) and not isinstance(spec.get("export", False), bool):
+            errors.append(f"output.{block}.export: se esperaba true o false.")
     return errors
 
 
 def validate_output_block(output) -> list[str]:
-    """Errores de forma de ``output.results.frequency`` y ``output.history``."""
+    """Errores de forma de ``output``: sus claves y las de sus bloques,
+    ``results``, ``text_export``, ``history`` y ``plots``."""
     errors = []
     if not isinstance(output, dict):
         return errors
+    errors.extend(_form_problems(output))
     res = output.get("results") or {}
     if isinstance(res, dict) and not isinstance(res.get("integration_points", False), bool):
         errors.append("output.results.integration_points: se esperaba true o false.")
@@ -375,6 +433,8 @@ def validate_output_block(output) -> list[str]:
     unknown = set(hist) - {"columns", "file"}
     if unknown:
         errors.append(f"output.history: claves no admitidas {sorted(unknown)}; se admiten 'columns' y 'file'.")
+    if "file" in hist and not (isinstance(hist["file"], str) and hist["file"].strip()):
+        errors.append("output.history.file: se esperaba el nombre del archivo CSV (un texto).")
     names = set()
     for i, col in enumerate(hist["columns"]):
         ctx = f"output.history.columns[{i}]"
@@ -382,9 +442,10 @@ def validate_output_block(output) -> list[str]:
             errors.append(f"{ctx}: se esperaba un diccionario.")
             continue
         name = col.get("name")
-        if not isinstance(name, str) or not name or name in ("step", "stage", "factor") or name in names:
+        if not isinstance(name, str) or not name or name in HISTORY_FIXED_COLUMNS or name in names:
             errors.append(f"{ctx}.name: se esperaba un nombre único (no 'step', 'stage' ni 'factor').")
-        names.add(name)
+        if isinstance(name, str):
+            names.add(name)
         kinds = [k for k in _COLUMN_KINDS if k in col]
         if len(kinds) != 1:
             errors.append(f"{ctx}: declare exactamente una magnitud: {list(_COLUMN_KINDS)}.")
@@ -418,6 +479,29 @@ def validate_output_block(output) -> list[str]:
             errors.append(f"{ctx}.{kinds[0]}: claves no admitidas {sorted(set(sel) - allowed)}.")
         if "reduce" in sel and sel["reduce"] not in ("mean", "min", "max"):
             errors.append(f"{ctx}.{kinds[0]}.reduce: se admite 'mean', 'min' o 'max'.")
+        errors.extend(_node_selector_form(sel, f"{ctx}.{kinds[0]}"))
+    return errors
+
+
+def _node_selector_form(sel: dict, ctx: str) -> list[str]:
+    """Forma del selector de nodos de una columna: ``node`` es un id;
+    ``nodes``, una lista no vacía de ids; ``group``, un nombre; ``at``, un
+    punto de 2 o 3 números; ``tol``, un número no negativo (0: sólo los nodos
+    en el punto exacto)."""
+    errors = []
+    if "node" in sel and not _is_id(sel["node"]):
+        errors.append(f"{ctx}.node: se esperaba el id de un nodo.")
+    if "nodes" in sel and not (isinstance(sel["nodes"], list) and sel["nodes"]
+                               and all(_is_id(v) for v in sel["nodes"])):
+        errors.append(f"{ctx}.nodes: se esperaba una lista de ids de nodos.")
+    if "group" in sel and not (isinstance(sel["group"], str) and sel["group"]):
+        errors.append(f"{ctx}.group: se esperaba el nombre de un grupo.")
+    if "at" in sel and not (isinstance(sel["at"], list) and len(sel["at"]) in (2, 3) and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in sel["at"])):
+        errors.append(f"{ctx}.at: se esperaba un punto [x, y] o [x, y, z].")
+    if "tol" in sel and not (isinstance(sel["tol"], (int, float))
+                             and not isinstance(sel["tol"], bool) and sel["tol"] >= 0):
+        errors.append(f"{ctx}.tol: se esperaba un número no negativo.")
     return errors
 
 
@@ -494,6 +578,399 @@ def _validate_element_column(sel, ctx: str) -> list[str]:
         except ExpressionError as exc:
             errors.append(f"{ctx}.where: {exc}")
     return errors
+
+
+# ---------------------------------------------------------------------------
+# Comprobaciones de la salida con el modelo (ADR 0049, paso 5b)
+# ---------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class WriterContext:
+    """Lo que la salida necesita saber del análisis, además del modelo y del
+    bloque ``output`` (ADR 0049, paso 5b). Lo arma, con el plan de etapas y sin
+    construir el solver, ``YamlParser.writer_context``; lo usan, con el mismo
+    valor, la lectura (:func:`output_problems`, fase vi) y el despacho, que
+    crea con él el escritor.
+
+    Attributes
+    ----------
+    static : bool
+        El análisis es estático (con etapas, si ninguna es en el tiempo):
+        reacciones, energías y diagramas sólo se definen ahí.
+    staged : bool
+        Análisis por etapas: la historia lleva la columna ``stage``.
+    stage_prescribed : frozenset
+        Pares ``(nodo, dof)`` que prescribe alguna etapa (ADR 0026 §7): su
+        reacción se admite aunque estén libres en el nivel raíz.
+    distributed_loads : bool
+        Un análisis que no es estático declara carga distribuida mecánica (en
+        el nivel raíz o en alguna etapa): su escritor no la recibe, y las
+        fuerzas internas de marco se rechazan (ADR 0036, 0044 §5).
+    linearized : bool
+        Integrador lineal en el tiempo sin etapas (``FIXED_STIFFNESS``): la
+        salida evalúa los elementos con su linealización en cada instante.
+    """
+    static: bool
+    staged: bool = False
+    stage_prescribed: frozenset = frozenset()
+    distributed_loads: bool = False
+    linearized: bool = False
+
+    def writer_kwargs(self) -> dict:
+        """Los argumentos de :class:`OutputWriter` que da el contexto."""
+        return {"static": self.static, "staged": self.staged,
+                "stage_prescribed": set(self.stage_prescribed),
+                "distributed_loads": self.distributed_loads, "linearized": self.linearized}
+
+
+#: Columnas fijas de la historia, antes de las declaradas: ``step``, ``stage``
+#: (con etapas) y ``factor``. Una sola lista para el encabezado del CSV, los
+#: nombres reservados y las columnas que admiten las figuras.
+HISTORY_FIXED_COLUMNS = ("step", "stage", "factor")
+
+
+def history_column_names(output_config, staged: bool) -> list[str] | None:
+    """Columnas del CSV de la historia que declara ``output`` (``None`` sin
+    ``history``): ``step``, ``stage`` con etapas, ``factor`` y las declaradas,
+    en el orden del encabezado."""
+    hist = (output_config or {}).get("history") if isinstance(output_config, dict) else None
+    if not isinstance(hist, dict) or not isinstance(hist.get("columns"), list):
+        return None
+    fixed = [c for c in HISTORY_FIXED_COLUMNS if c != "stage" or staged]
+    return fixed + [c["name"] for c in hist["columns"] if isinstance(c, dict)]
+
+
+def output_problems(domain, output_config, folder, context: WriterContext) -> list[str]:
+    """Problemas del bloque ``output`` con el modelo construido, sin calcular
+    nada (ADR 0049, paso 5b; decisión D2): la forma
+    (:func:`validate_output_block`) y, si es válida, los campos de
+    ``nodal_results`` y ``element_results``, los diagramas en un análisis que
+    no es estático, cada columna de la historia (sus nodos o elementos, el
+    grado de libertad, la reacción, las energías), los ids de
+    ``text_export`` y las figuras (:func:`solidum.post.plots.plot_problems`).
+    La llaman la lectura (fase vi) y :class:`OutputWriter` al crearse: los dos
+    dicen lo mismo. ``folder`` es la carpeta del YAML (los archivos de
+    ``reference`` de las figuras son relativos a ella). Lo que sólo se sabe
+    ensamblando (las fuerzas internas en U = 0 de las energías) se comprueba
+    al crear el escritor, antes de calcular."""
+    cfg = output_config if isinstance(output_config, dict) else {}
+    problems = validate_output_block(cfg)
+    if problems:
+        return problems
+    from solidum.post.plots import model_plot_problems, plot_problems
+    problems += _field_problems(domain, cfg.get("results") or {})
+    problems += _diagram_problems(cfg, context)
+    problems += _history_problems(domain, cfg.get("history"), context)
+    problems += _text_export_problems(domain, cfg.get("text_export") or {})
+    problems += plot_problems(cfg, Path(folder), context.staged)
+    problems += model_plot_problems(domain, cfg, Path(folder))
+    return problems
+
+
+def _field_problems(domain, res: dict) -> list[str]:
+    """Un nombre de ``nodal_results`` o ``element_results`` que no es un campo
+    del VTK de este modelo (antes, los nodales se comparaban con todos los
+    que sabe escribir el exportador, y uno que el modelo no tiene se omitía en
+    silencio)."""
+    from solidum.utils.vtk_exporter import (
+        cell_field_names, nodal_field_names, state_variable_names,
+    )
+    problems = []
+    n_vars = res.get("nodal_results")
+    if n_vars is not None:
+        known = nodal_field_names(domain)
+        unknown = [v for v in n_vars if v not in known]
+        if unknown:
+            problems.append(f"output.results.nodal_results: campos inexistentes en este modelo "
+                            f"{unknown}; se admiten {known}.")
+    e_vars = res.get("element_results")
+    if e_vars is not None:
+        # La lista única de lo que el VTK escribe en este modelo (revisión
+        # del arquitecto de H3, hallazgo 1).
+        known = cell_field_names(domain)
+        _, angles = state_variable_names(list(domain.elements.values()))
+        unknown = [v for v in e_vars if v not in known]
+        if unknown:
+            hint = (f" {sorted(angles & set(unknown))} son ángulos o códigos: no se promedian "
+                    f"por celda; se leen en el archivo por puntos de integración "
+                    f"(results.integration_points: true)." if angles & set(unknown) else "")
+            problems.append(f"output.results.element_results: campos inexistentes en este "
+                            f"modelo {unknown}; se admiten {known}.{hint}")
+    return problems
+
+
+def _diagram_problems(cfg: dict, context: WriterContext) -> list[str]:
+    """Los diagramas de fuerzas internas (``results.diagrams`` o una figura
+    ``diagram`` de la línea principal) sólo se escriben en análisis
+    estáticos."""
+    if context.static:
+        return []
+    from solidum.post.plots import figure_stage
+    why = ("los diagramas de fuerzas internas sólo se escriben en análisis estáticos (con "
+           "etapas, si ninguna es en el tiempo): en el tiempo faltarían la inercia y el "
+           "amortiguamiento repartidos sobre el elemento.")
+    problems = []
+    if (cfg.get("results") or {}).get("diagrams", False):
+        problems.append(f"output.results.diagrams: {why}")
+    for i, p in enumerate(cfg.get("plots") or []):
+        if isinstance(p, dict) and p.get("type") == "diagram" and figure_stage(p) is None:
+            problems.append(f"output.plots[{i}]: la figura 'diagram' lee el archivo de "
+                            f"diagramas; {why}")
+    return problems
+
+
+def _text_export_problems(domain, spec: dict) -> list[str]:
+    """Los ids de ``text_export.nodes`` y ``text_export.elements`` existen
+    (antes, uno inexistente se omitía en silencio)."""
+    problems = []
+    for key, pool, word in (("nodes", domain.nodes, "nodos"),
+                            ("elements", domain.elements, "elementos")):
+        ids = spec.get(key)
+        if not isinstance(ids, list):
+            continue
+        missing = [i for i in ids if i not in pool]
+        if missing:
+            problems.append(f"output.text_export.{key}: {word} inexistentes {missing[:10]}.")
+    return problems
+
+
+def _history_problems(domain, hist, context: WriterContext) -> list[str]:
+    """Problemas de cada columna de la historia con el modelo."""
+    if not hist:
+        return []
+    problems = []
+    for i, col in enumerate(hist["columns"]):
+        kind = next(k for k in _COLUMN_KINDS if k in col)
+        ctx = f"output.history.columns[{i}] ({col['name']})"
+        if kind == "energy":
+            problems += _energy_column_problems(domain, col, ctx, context)
+        elif kind == "element":
+            problems += probe_elements(domain, col["element"], ctx, context)[1]
+        else:
+            problems += column_nodes(domain, col[kind], ctx, kind, context)[1]
+    return problems
+
+
+def column_nodes(domain, sel: dict, ctx: str, kind: str,
+                 context: WriterContext) -> tuple[list, list[str]]:
+    """``(nodos, problemas)`` de una columna ``displacement`` o ``reaction``:
+    los nodos del selector, por el resolutor de los selectores de nodos
+    (:mod:`solidum.utils.node_selection`; por id, por grupo o por un punto),
+    con el grado de libertad ``dof``; la reacción, en un análisis estático y
+    con el grado de libertad prescrito en todos ellos (en el nivel raíz o en
+    alguna etapa)."""
+    from solidum.utils.node_selection import (
+        dof_targets, nodes_by_group, nodes_by_id, nodes_by_point, split_problem,
+    )
+    if kind == "reaction" and not context.static:
+        return [], [f"{ctx}: la reacción sólo se registra en análisis estáticos (con etapas, si "
+                    f"ninguna es en el tiempo)."]
+    where = f"{ctx}.{kind}"
+    if "node" in sel or "nodes" in sel:
+        nodes, problems = [], []
+        for nid in ([sel["node"]] if "node" in sel else list(sel["nodes"])):
+            found, p = nodes_by_id(domain, nid, where)
+            nodes += found
+            problems += p
+        if problems:
+            return [], problems
+        # Un nodo duplicado por ``split`` (ADR 0043 §6): el id no dice de qué lado.
+        split = split_problem(domain, nodes, where, by_id=True, additive=False,
+                              what="la lectura")
+        if split is not None:
+            return [], [split]
+    elif "group" in sel:
+        nodes, problems = nodes_by_group(domain, sel["group"], where)
+    else:
+        nodes, problems = nodes_by_point(domain, sel["at"], float(sel.get("tol", 1e-6)), where)
+    if problems:
+        return [], problems
+    dof = sel["dof"]
+    _, problems = dof_targets(nodes, {dof: 0.0}, where)
+    if problems:
+        return [], problems
+    if kind == "reaction":
+        # Con etapas basta que alguna lo prescriba (ADR 0026 §7): donde
+        # está libre, F_int − F es el residuo de equilibrio (≈ 0).
+        free = [n.id for n in nodes if dof not in n.boundary_conditions
+                and (n.id, dof) not in context.stage_prescribed]
+        if free:
+            where_bc = " (en el nivel raíz o en alguna etapa)" if context.staged else ""
+            return [], [f"{ctx}: la reacción necesita '{dof}' prescrito en todos los nodos del "
+                        f"selector{where_bc}; libres: {free[:10]}."]
+    return nodes, []
+
+
+def _energy_column_problems(domain, col: dict, ctx: str, context: WriterContext) -> list[str]:
+    """Problemas de una columna ``energy``: en un análisis estático; con
+    ``elements``, una zona de sólidos isoparamétricos o interfaces; la
+    elástica y la disipada, con la energía almacenada conocida de cada
+    elemento. Las fuerzas internas en U = 0 (esfuerzos iniciales) necesitan
+    ensamblar: las comprueba el escritor al crearse, antes de calcular."""
+    which = col["energy"]
+    if not context.static:
+        return [f"{ctx}: las energías sólo se registran en análisis estáticos (con etapas, si "
+                f"ninguna es en el tiempo: la energía cinética y la amortiguada no entran en la "
+                f"cuenta)."]
+    if "elements" in col:
+        return zone_elements(domain, col["elements"], ctx, which)[2]
+    if which == "external_work":
+        return []
+    _, unknown = _stored_energy_split(domain.elements.values())
+    if unknown:
+        return [f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento. "
+                f"Los de interfaz la toman de su ley; los demás usan ½·u_e·f_e (½·q·v en sus "
+                f"ejes los de desplazamientos grandes), que sólo es la energía elástica "
+                f"recuperable si sus materiales descargan por la secante hasta el origen "
+                f"(elásticos y de daño). No se conoce para {unknown[:6]}. El trabajo externo "
+                f"('external_work') sí está disponible."]
+    return []
+
+
+def zone_elements(domain, sel: dict, ctx: str, which: str) -> tuple[list, list, list[str]]:
+    """``(elementos, los que entregan su energía, problemas)`` de una energía
+    por zona: el selector; sólidos isoparamétricos (cinemática compilada) o
+    interfaces; y, para la elástica y la disipada, la energía almacenada
+    conocida de cada uno."""
+    from solidum.math.batch.family import _has_own_state
+    elements, problems = select_elements(domain, sel, ctx)
+    if problems:
+        return [], [], problems
+    bad = [el.id for el in elements if not _is_interface(el) and (
+           getattr(type(el), "BATCH_KINEMATICS", None) is None
+           or getattr(el, "points", None) is None or _has_own_state(type(el))
+           or {"rx", "ry", "rz", "T"} & set(getattr(el, "DOF_NAMES", ())))]
+    if bad:
+        return [], [], [f"{ctx}: la energía por zona necesita sólidos isoparamétricos (fuerza "
+                        f"interna ∫Bᵀσ) o elementos de interfaz; no lo son los elementos "
+                        f"{bad[:10]}."]
+    known = []
+    if which != "external_work":
+        known, unknown = _stored_energy_split(elements)
+        if unknown:
+            return [], [], [
+                f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento "
+                f"de la zona. Los de interfaz la toman de su ley; los sólidos usan ½·u·f_int "
+                f"(Σ½·S:E·dV₀ los de desplazamientos grandes), que sólo es la energía "
+                f"elástica recuperable si sus materiales descargan por la secante. No se "
+                f"conoce para {unknown[:6]}. El trabajo ('external_work') sí está "
+                f"disponible."]
+    return elements, known, []
+
+
+def probe_elements(domain, sel: dict, ctx: str, context: WriterContext) -> tuple[list, list[str]]:
+    """``(elementos, problemas)`` de una columna ``element``: los del selector
+    (todos sin selector) que tienen la magnitud ``var``; con un selector
+    explícito, todos deben tenerla. Una fuerza interna, por lo que declara la
+    clase (``INTERNAL_FORCE_NAMES``), sin evaluar el elemento; con carga
+    distribuida, sólo en análisis estáticos; a lo largo del elemento
+    (``at``), sólo en los que la dan y en análisis estáticos. Un esfuerzo o
+    una deformación por punto, con un solo número de componentes y la
+    componente que existe."""
+    var, component = sel["var"], sel.get("component")
+    elements, problems = select_elements(domain, sel, ctx)
+    if problems:
+        return [], problems
+    explicit = any(k in sel for k in _ELEMENT_SELECTORS)
+    ok, bad = [], []
+    for el in elements:
+        supported, reason = _supports(el, var, component)
+        if reason is not None:
+            return [], [f"{ctx}: {reason}"]
+        (ok if supported else bad).append(el)
+    what = _probe_what(var, component)
+    if explicit and bad:
+        return [], [f"{ctx}: los elementos {[el.id for el in bad][:10]} no tienen {what}."]
+    if not ok:
+        return [], [f"{ctx}: ningún elemento del selector tiene {what}."]
+    if var in FORCE_COMPONENTS:
+        if not context.static and context.distributed_loads:
+            # El escritor de un análisis en el tiempo recibe sólo las cargas
+            # nodales; basta que el archivo declare carga distribuida (ADR
+            # 0044 §5), también en una etapa estática anterior, cuya constante
+            # sigue en la etapa en el tiempo.
+            return [], [f"{ctx}: las fuerzas internas con carga distribuida sólo se registran "
+                        "en análisis estáticos (con etapas, si ninguna es en el tiempo)."]
+        if sel.get("at") is not None:
+            lacking = [el.id for el in ok if not getattr(el, "INTERNAL_FORCES_ALONG", False)]
+            if lacking:
+                return [], [f"{ctx}: los elementos {lacking[:10]} no dan fuerzas internas a lo "
+                            "largo del elemento ('at')."]
+            if not context.static:
+                return [], [f"{ctx}: las fuerzas internas a lo largo del elemento ('at') sólo "
+                            "se registran en análisis estáticos: en el tiempo faltarían la "
+                            "inercia y el amortiguamiento repartidos."]
+    elif var in _POINT_VARS:
+        dims = {point_quantity(el).dim for el in ok}
+        if len(dims) != 1:
+            return [], [f"{ctx}: elementos con distinto número de componentes {sorted(dims)}."]
+        n_sigma = next(iter(dims))
+        allowed = set(_VOIGT[n_sigma]) | set(_DERIVED[var]) | (
+            {"zz"} if var in STRESS_VARS and n_sigma == 3 else set())
+        if component not in allowed:
+            return [], [f"{ctx}: component {component!r} no existe con {n_sigma} componentes; "
+                        f"se admiten {sorted(allowed)}."]
+    return ok, []
+
+
+def _probe_what(var: str, component) -> str:
+    """La magnitud de una columna ``element``, para los mensajes."""
+    if var in FORCE_COMPONENTS:
+        return f"la fuerza interna {var!r}"
+    if var in _POINT_VARS:
+        return (f"{'esfuerzos' if var in STRESS_VARS else 'deformaciones'} por punto "
+                f"de integración")
+    if var in INTERFACE_VARS:
+        word = "el salto" if var == "jump" else "la tracción"
+        return (f"{word} de interfaz con la componente {component!r} (las interfaces de "
+                f"superficie tienen n, s en 2D y n, s1, s2 en 3D; la adherencia de una "
+                f"barra, n, s en 2D y n1, n2, s en 3D)")
+    return f"la variable interna escalar {var!r}"
+
+
+def _supports(el, var: str, component) -> tuple[bool, str | None]:
+    """``(el elemento tiene la magnitud, problema)``: el problema, si la
+    historia no sabe leer el esfuerzo por punto de un elemento que lo tiene
+    (dice qué le falta)."""
+    if var in FORCE_COMPONENTS:
+        return var in type(el).INTERNAL_FORCE_NAMES, None
+    if point_quantity(el).kind == JUMP:
+        # Interfaces (ADR 0043 §7): salto y tracción locales por punto y las
+        # variables escalares de su ley. JUMP implica LocalJumpElement (lo
+        # exige el barrido de elementos).
+        if var in INTERFACE_VARS:
+            return component in el.jump_components(), None
+        schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
+        return tuple(schema.get(var, (None,))) == (), None
+    if var in INTERFACE_VARS:
+        return False, None
+    # Sólo elementos de desplazamientos con esfuerzos por punto de integración
+    # (sólidos y barras): no los térmicos (flujo), ni las interfaces (salto y
+    # tracción en ejes locales), ni los marcos (resultantes de sección).
+    # Predicado único de los lectores del esfuerzo por punto
+    # (solidum.core.point_quantity; ADR 0048, paso C).
+    mechanical = has_point_stress_output(el) and point_quantity(el).kind == STRAIN
+    state = getattr(el, "state", None)
+    if not mechanical or state is None or not int(getattr(state, "num_ip", 0) or 0):
+        return False, None
+    if var in STRESS_VARS:
+        # Los sólidos, por el acceso único de sus dos medidas; las barras y los
+        # cables (una componente axial que no convierten su estado), por el
+        # del esfuerzo por punto. Lo demás no tiene regla con que leerse:
+        # error que dice qué falta, nunca otra medida en silencio (revisiones
+        # del arquitecto del plan del gemelo del esfuerzo, hallazgo 5, y de su
+        # diff, hallazgos 1 y 7).
+        if has_solid_point_output(el):
+            return True, None
+        dim = point_quantity(el).dim
+        if dim == 1 and not converts_own_state(el):
+            return True, None
+        return False, _unread_stress_reason(el, dim)
+    if var in STRAIN_VARS:
+        # Predicado único de las medidas de sólido por punto (serie H3).
+        return has_solid_point_output(el), None
+    schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
+    return tuple(schema.get(var, (None,))) == (), None
 
 
 class OutputWriter:
@@ -580,6 +1057,26 @@ class OutputWriter:
         cfg = output_config or {}
         self._cfg, self._yaml_path = cfg, yaml_path
         yaml_path = Path(yaml_path)
+        # Lo que el escritor sabe del análisis (el contexto de la lectura) y,
+        # en la línea principal, las mismas comprobaciones que la lectura
+        # (ADR 0049, paso 5b): un guion que crea el escritor sin leer el
+        # archivo recibe los mismos problemas, con la marca. Es la foto de la
+        # creación, para esas comprobaciones: lo que cambia por etapas
+        # (``linearized``, la carga) lo da ``begin_stage``. Una carga con
+        # cargas equivalentes por elemento (``LoadVector`` de una carga
+        # distribuida) cuenta como carga distribuida aunque no lo diga la
+        # bandera: así la ve también un guion (revisión del diff, X2).
+        from solidum.core.load_vector import equivalent_loads_of
+        self.context = WriterContext(
+            static=bool(static), staged=bool(staged),
+            stage_prescribed=frozenset(stage_prescribed or ()),
+            distributed_loads=bool(stage_distributed_loads or distributed_loads or (
+                not static and equivalent_loads_of(F_ext) is not None)),
+            linearized=bool(linearized))
+        if parent is None:
+            problems = output_problems(domain, cfg, yaml_path.parent, self.context)
+            if problems:
+                raise InvalidParameterError.from_problems(problems)
         self.base_dir = yaml_path.parent
         self.base_name = cfg.get("file_name") or yaml_path.stem
         self.branch = None if branch is None else branch_file_name(branch)
@@ -660,7 +1157,6 @@ class OutputWriter:
         self.freq = res.get("frequency", "last_step")
         self.n_vars = res.get("nodal_results")
         self.e_vars = res.get("element_results")
-        self._check_field_names()
         self.integration_points = bool(res.get("integration_points", False))
         # Archivo de diagramas (ADR 0044 §5): instantes propios, por omisión
         # sólo el final; también los que pidan las figuras 'diagram' de la
@@ -679,11 +1175,6 @@ class OutputWriter:
                 at.extend(p.get("at", ["final"]))
             self.diagram_at = at
             self.diagram_stations = int(spec.get("stations", DIAGRAM_STATIONS))
-            if not static:
-                raise ValueError("output.results.diagrams: los diagramas de fuerzas internas "
-                                 "sólo se escriben en análisis estáticos (con etapas, si ninguna "
-                                 "es en el tiempo): en el tiempo faltarían la inercia y el "
-                                 "amortiguamiento repartidos sobre el elemento.")
         self._diagram_pending = sorted({float(v) for v in self.diagram_at if v != "final"})
         self.diagram_files: list = []
         self.pvd_points: list = []
@@ -707,7 +1198,7 @@ class OutputWriter:
         self.text_data: list = []
         self._at_pending = sorted(float(v) for v in self.freq["at"]) if isinstance(self.freq, dict) and "at" in self.freq else []
         if parent is None:
-            self.columns = self._resolve_columns(cfg.get("history"), static)
+            self.columns = self._resolve_columns(cfg.get("history"))
         else:
             self._adopt_parent(parent)
         self.history_path = None
@@ -725,7 +1216,8 @@ class OutputWriter:
 
     def _write_history_header(self) -> None:
         with open(self.history_path, "w", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerow(["step", *(["stage"] if self.staged else []), "factor",
+            csv.writer(f).writerow([*(c for c in HISTORY_FIXED_COLUMNS
+                                      if c != "stage" or self.staged),
                                     *[c["name"] for c in self.columns]])
         self._history_header_pending = False
 
@@ -1087,68 +1579,11 @@ class OutputWriter:
         return sum(parts) if parts else None
 
     # ------------------------------------------------------------------
-    def _check_field_names(self) -> None:
-        """Un nombre de ``nodal_results`` o ``element_results`` que no es un
-        campo del VTK de este modelo es un error con la lista de los que hay
-        (antes se ignoraba en silencio)."""
-        from solidum.utils.vtk_exporter import (
-            NODAL_FIELD_NAMES,
-            cell_field_names,
-            state_variable_names,
-        )
-        if self.n_vars is not None:
-            unknown = [v for v in self.n_vars if v not in NODAL_FIELD_NAMES]
-            if unknown:
-                raise ValueError(f"output.results.nodal_results: campos inexistentes {unknown}; "
-                                 f"se admiten {list(NODAL_FIELD_NAMES)}.")
-        if self.e_vars is not None:
-            # La lista única de lo que el VTK escribe en este modelo (revisión
-            # del arquitecto de H3, hallazgo 1): antes, una copia de sus reglas
-            # que rechazaba el PK2 y admitía Flux sin temperaturas.
-            known = cell_field_names(self.domain)
-            _, angles = state_variable_names(list(self.domain.elements.values()))
-            unknown = [v for v in self.e_vars if v not in known]
-            if unknown:
-                hint = (f" {sorted(angles & set(unknown))} son ángulos o códigos: no se promedian "
-                        f"por celda; se leen en el archivo por puntos de integración "
-                        f"(results.integration_points: true)." if angles & set(unknown) else "")
-                raise ValueError(f"output.results.element_results: campos inexistentes en este "
-                                 f"modelo {unknown}; se admiten {known}.{hint}")
-
-    def _nodes_of(self, sel: dict, ctx: str):
-        dom = self.domain
-        if "node" in sel:
-            ids = [sel["node"]]
-        elif "nodes" in sel:
-            ids = list(sel["nodes"])
-        elif "group" in sel:
-            groups = getattr(dom, "physical_groups", None) or {}
-            if sel["group"] not in groups:
-                raise ValueError(f"{ctx}: grupo físico {sel['group']!r} inexistente. Disponibles: {sorted(groups)}.")
-            ids = list(groups[sel["group"]])
-        else:
-            p = np.asarray(sel["at"], dtype=float)
-            tol = float(sel.get("tol", 1e-6))
-            ids = [nid for nid, n in dom.nodes.items()
-                   if len(n.coordinates) >= len(p)
-                   and np.linalg.norm(np.asarray(n.coordinates[:len(p)], dtype=float) - p) <= tol]
-            if not ids:
-                raise ValueError(f"{ctx}: ningún nodo a distancia ≤ {tol} de {list(p)}.")
-        missing = [i for i in ids if i not in dom.nodes]
-        if missing:
-            raise ValueError(f"{ctx}: nodos inexistentes {missing}.")
-        if "node" in sel or "nodes" in sel:
-            # Un nodo duplicado por ``split`` (ADR 0043 §6): el id no dice de qué lado.
-            for i in ids:
-                copies = dom.split_copies(i)
-                if copies is not None:
-                    raise ValueError(
-                        f"{ctx}: el nodo {i} se duplicó al separar una interfaz (nodos "
-                        f"{list(copies)}, uno por lado); el id no dice de qué lado se lee. Use "
-                        f"'group' (los grupos <nombre>_a y <nombre>_b de la interfaz) o 'at'.")
-        return [dom.nodes[i] for i in ids]
-
-    def _resolve_columns(self, hist, static):
+    def _resolve_columns(self, hist):
+        """Las columnas de la historia, ya comprobadas por
+        :func:`output_problems` al crear el escritor: sus nodos o sus
+        elementos, con las mismas funciones (:func:`column_nodes`,
+        :func:`probe_elements`, :func:`zone_elements`)."""
         if not hist:
             return []
         cols = []
@@ -1156,33 +1591,20 @@ class OutputWriter:
             kind = next(k for k in _COLUMN_KINDS if k in col)
             ctx = f"output.history.columns[{i}] ({col['name']})"
             if kind == "energy":
-                cols.append(self._energy_column(col, ctx, static))
+                cols.append(self._energy_column(col, ctx))
                 continue
             if kind == "element":
                 cols.append({"name": col["name"], "kind": "element",
-                             "probe": _ElementProbe(self, col["element"], ctx, static),
+                             "probe": _ElementProbe(self, col["element"], ctx),
                              "reduce": _REDUCE[col["element"].get("reduce", "mean")],
                              "scale": float(col.get("scale", 1.0))})
                 continue
-            if kind == "reaction" and not static:
-                raise ValueError(f"{ctx}: la reacción sólo se registra en análisis estáticos "
-                                 f"(con etapas, si ninguna es en el tiempo).")
             sel = col[kind]
-            nodes = self._nodes_of(sel, ctx)
+            nodes, problems = column_nodes(self.domain, sel, ctx, kind, self.context)
+            if problems:
+                raise InvalidParameterError.from_problems(problems)
             dof = sel["dof"]
-            lacking = [n.id for n in nodes if dof not in n.dofs]
-            if lacking:
-                raise ValueError(f"{ctx}: los nodos {lacking[:10]} no tienen el grado de libertad {dof!r}.")
             dofs = np.array([n.dofs[dof] for n in nodes], dtype=int)
-            if kind == "reaction":
-                # Con etapas basta que alguna lo prescriba (ADR 0026 §7): donde
-                # está libre, F_int − F es el residuo de equilibrio (≈ 0).
-                free = [n.id for n in nodes if dof not in n.boundary_conditions
-                        and (n.id, dof) not in self._stage_prescribed]
-                if free:
-                    where = " (en el nivel raíz o en alguna etapa)" if self.staged else ""
-                    raise ValueError(f"{ctx}: la reacción necesita '{dof}' prescrito en todos los nodos "
-                                     f"del selector{where}; libres: {free[:10]}.")
             cols.append({"name": col["name"], "kind": kind, "dofs": dofs, "nodes": nodes,
                          "dof": dof,
                          "reduce": _REDUCE[sel.get("reduce", "mean") if kind == "displacement" else "sum"],
@@ -1201,12 +1623,14 @@ class OutputWriter:
         dofs = c["dofs"][on]
         return np.sum(F_int[dofs] - F_applied[dofs])
 
-    def _energy_column(self, col, ctx, static):
+    def _energy_column(self, col, ctx):
+        """Una columna de energía, ya comprobada por :func:`output_problems`
+        salvo lo que necesita ensamblar en U = 0: las fuerzas internas
+        iniciales (esfuerzos iniciales), con la marca, antes de calcular."""
         which = col["energy"]
-        if not static:
-            raise ValueError(f"{ctx}: las energías sólo se registran en análisis estáticos (con "
-                             f"etapas, si ninguna es en el tiempo: la energía cinética y la "
-                             f"amortiguada no entran en la cuenta).")
+        problems = _energy_column_problems(self.domain, col, ctx, self.context)
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
         if "elements" in col:
             return {"name": col["name"], "kind": "zone_energy",
                     "zone": _ZoneEnergy(self, col["elements"], ctx, which),
@@ -1217,16 +1641,7 @@ class OutputWriter:
             self._U_prev = np.zeros(self.domain.total_dofs)
             self._K0_scale = float(np.max(np.abs(K0.diagonal()))) if K0.shape[0] else 0.0
         if which != "external_work":
-            known, unknown = _stored_energy_split(self.domain.elements.values(),
-                                                  self.domain.total_dofs)
-            if unknown:
-                raise ValueError(
-                    f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento. "
-                    f"Los de interfaz la toman de su ley; los demás usan ½·u_e·f_e (½·q·v en sus "
-                    f"ejes los de desplazamientos grandes), que sólo es la energía elástica "
-                    f"recuperable si sus materiales descargan por la secante hasta el origen "
-                    f"(elásticos y de daño). No se conoce para {unknown[:6]}. El trabajo externo "
-                    f"('external_work') sí está disponible.")
+            known, _ = _stored_energy_split(self.domain.elements.values())
             self._stored_elements = known
             self._stored_plan = OutputPlan(known)
             coords = np.array([list(n.coordinates) + [0.0] * (3 - len(n.coordinates))
@@ -1234,7 +1649,9 @@ class OutputWriter:
             size = float(np.linalg.norm(coords.max(axis=0) - coords.min(axis=0))) if len(coords) else 0.0
             f0 = max(np.max(np.abs(self._F_prev), initial=0.0), self._initial_element_force(known))
             if f0 > 1e-10 * self._K0_scale * size:
-                raise ValueError(
+                # Sólo ensamblando: se queda en el escritor, antes de calcular
+                # (la lectura no ensambla; ADR 0049, paso 5b).
+                raise InvalidParameterError(
                     f"{ctx}: el modelo tiene fuerzas internas en U = 0 (esfuerzos iniciales: cables "
                     f"pretensados, también si se equilibran entre sí con puntales comprimidos, como en "
                     f"una tensegridad). La energía {which!r} no está disponible: el trabajo externo "
@@ -1536,7 +1953,7 @@ class OutputWriter:
             from solidum.post.plots import ResultFiles, make_plots
             try:
                 make_plots(ResultFiles(self.base_dir, self.base_name, self.history_file), self.plots)
-            except (FileNotFoundError, ValueError, ImportError) as exc:  # captura: D2 (ADR 0049): lo que sólo falla al dibujar, con los resultados ya escritos, sale como [ERROR] y código 0
+            except (FileNotFoundError, ValueError, ImportError, ModelInputError) as exc:  # captura: D2 (ADR 0049): lo que sólo falla al dibujar (los resultados de otra corrida en compare, el contenido de los archivos escritos), con los resultados ya escritos, sale como [ERROR] y código 0
                 # Los resultados ya están escritos: un fallo de una figura no
                 # invalida el análisis; se corrige el YAML y se regeneran con
                 # solidum-post (= python -m solidum.post).
@@ -1547,7 +1964,8 @@ class OutputWriter:
     # ------------------------------------------------------------------
     # Salida de texto estilo FEAP (trasladada de examples/ejecutar_yaml.py)
     def _sel(self, key, pool):
-        v = self.text_cfg.get(key, [])
+        # Sin la clave (o con null), ninguno; 'all', todos.
+        v = self.text_cfg.get(key) or []
         return list(pool) if isinstance(v, str) and v.lower() == "all" else list(v)
 
     def _text_step(self, n, U, factor):
@@ -1652,7 +2070,7 @@ def _non_secant(el) -> list[str]:
     return [type(r).__name__ for r in refs if not getattr(r, "SECANT_UNLOADING", False)]
 
 
-def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
+def _stored_energy_split(elements) -> tuple[list, list[str]]:
     """Elementos que entregan su energía almacenada (``Element.stored_energy``,
     ADR 0043 §5) y nombres de los materiales cuya energía no se conoce: los de
     las interfaces cuya ley no la define y, en los demás elementos, los que no
@@ -1661,17 +2079,17 @@ def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
     2026-11-29): las dos son la recuperable sólo con materiales de la secante.
 
     La clasificación sólo depende de la clase del elemento y de sus
-    materiales: se calcula una vez por ``(clase, materiales)`` (revisión del
+    materiales, sin evaluarlos (la lectura la decide sin calcular; ADR 0049,
+    paso 5b): se calcula una vez por ``(clase, materiales)`` (revisión del
     arquitecto del plan del paso 3 del ADR 0046, hallazgo 9), con y sin
     familias."""
-    U0 = np.zeros(n_dofs)
     known, unknown = [], set()
     verdicts: dict = {}
     for el in elements:
         key = (type(el), tuple(id(m) for m in el.materials()))
         verdict = verdicts.get(key)
         if verdict is None:
-            verdict = verdicts[key] = _stored_energy_verdict(el, U0)
+            verdict = verdicts[key] = _stored_energy_verdict(el)
         kind, names = verdict
         unknown.update(names)
         if kind == "known":
@@ -1679,29 +2097,35 @@ def _stored_energy_split(elements, n_dofs: int) -> tuple[list, list[str]]:
     return known, sorted(unknown)
 
 
-def _stored_energy_verdict(el, U0) -> tuple[str, list[str]]:
+def _stored_energy_verdict(el) -> tuple[str, list[str]]:
     """``("known" | "unknown" | "none", materiales sin energía conocida)`` de
     un elemento (los de su clase con sus materiales): la regla de
-    :func:`_stored_energy_split`."""
-    try:
-        energy = el.stored_energy(U0)
-    except NotImplementedError:
-        return "unknown", [type(m).__name__ for m in el.materials()]
-    if energy is None or not _is_interface(el):
+    :func:`_stored_energy_split`. Un elemento que no la conoce por sí mismo
+    (``"none"``) usa ``½·u_e·f_e`` si sus materiales descargan por la secante.
+    Una interfaz la toma de su ley: la conoce la que la define o la que
+    descarga por la secante (``InterfaceMaterial.stored_energy``)."""
+    from solidum.core.element import defines_stored_energy
+    if not defines_stored_energy(el):
+        non_secant = _non_secant(el)
+        return ("unknown", non_secant) if non_secant else ("none", [])
+    if _is_interface(el):
+        laws = el.materials()
+        if not all(type(m).knows_stored_energy() for m in laws):
+            return "unknown", [type(m).__name__ for m in laws]
+    else:
         non_secant = _non_secant(el)
         if non_secant:
             return "unknown", non_secant
-    if energy is None:
-        return "none", []
     # Contrato de la pareja (ADR 0043 §5): quien entrega su energía da
     # también el f_e del mismo estado; y G_e (force_matrix) es fija, de
     # desplazamientos pequeños. Se comprueba aquí, al crear la columna, y
     # no en el primer paso.
     if not defines_nodal_forces(el):
-        raise TypeError(f"{type(el).__name__}(id={el.id}) define compute_stored_energy sin "
-                        f"compute_nodal_forces (ADR 0043 §5).")
+        raise TypeError(  # clase C: contrato del elemento (ADR 0043 §5)
+            f"{type(el).__name__}(id={el.id}) define compute_stored_energy sin "
+            f"compute_nodal_forces (ADR 0043 §5).")
     if getattr(el, "GEOMETRICALLY_NONLINEAR", False) and _is_interface(el):
-        raise ValueError(
+        raise ValueError(  # clase C: contrato de las interfaces (G_e de desplazamientos pequeños)
             f"{type(el).__name__}(id={el.id}): las energías de la historia usan la matriz "
             f"G_e de desplazamientos pequeños de las interfaces; con desplazamientos "
             f"grandes no están disponibles.")
@@ -1732,7 +2156,7 @@ class _ElementProbe:
     por punto de integración (esfuerzo, deformación, variable interna) o por
     elemento (fuerza interna en un extremo)."""
 
-    def __init__(self, writer, sel: dict, ctx: str, static: bool):
+    def __init__(self, writer, sel: dict, ctx: str):
         self.writer = writer
         self.var = sel["var"]
         self.component = sel.get("component")
@@ -1740,51 +2164,16 @@ class _ElementProbe:
         # Punto del elemento (fracción desde el nodo i, ADR 0044 §5).
         self.at = None if sel.get("at") is None else float(sel["at"])
         self.ctx = ctx
-        elements = self._select(sel)
-        explicit = any(k in sel for k in _ELEMENT_SELECTORS)
-        ok = [el for el in elements if self._supports(el)]
-        if explicit and len(ok) != len(elements):
-            bad = [el.id for el in elements if el not in ok]
-            raise ValueError(f"{ctx}: los elementos {bad[:10]} no tienen {self._what()}.")
-        if not ok:
-            raise ValueError(f"{ctx}: ningún elemento del selector tiene {self._what()}.")
+        # Los elementos que tienen la magnitud, con las comprobaciones de la
+        # lectura (:func:`probe_elements`; ADR 0049, paso 5b).
+        ok, problems = probe_elements(writer.domain, sel, ctx, writer.context)
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
         self.elements = ok
-        if self.var in FORCE_COMPONENTS:
-            loads = writer.equivalent_loads
-            self.f_eq = {el.id: (None if loads is None else loads.get(el.id)) for el in ok}
-            if not static and (any(v is not None for v in self.f_eq.values())
-                               or writer._stage_distributed_loads):
-                # El escritor de un análisis en el tiempo recibe sólo las
-                # cargas nodales; basta que el archivo declare carga
-                # distribuida (ADR 0044 §5), también en una etapa estática
-                # anterior, cuya constante sigue en la etapa en el tiempo.
-                raise ValueError(f"{ctx}: las fuerzas internas con carga distribuida sólo se "
-                                 "registran en análisis estáticos (con etapas, si ninguna es en "
-                                 "el tiempo).")
-            if self.at is not None:
-                lacking = [el.id for el in ok if not getattr(el, "INTERNAL_FORCES_ALONG", False)]
-                if lacking:
-                    raise ValueError(f"{ctx}: los elementos {lacking[:10]} no dan fuerzas internas "
-                                     "a lo largo del elemento ('at').")
-                if not static:
-                    raise ValueError(f"{ctx}: las fuerzas internas a lo largo del elemento ('at') "
-                                     "sólo se registran en análisis estáticos: en el tiempo "
-                                     "faltarían la inercia y el amortiguamiento repartidos.")
-            return
         if self.var in _POINT_VARS:
-            dims = {point_quantity(el).dim for el in ok}
-            if len(dims) != 1:
-                raise ValueError(f"{ctx}: elementos con distinto número de componentes {sorted(dims)}.")
-            self.n_sigma = dims.pop()
             # Sólidos (acceso de las dos medidas) o barras: la rama, por el
             # predicado (una sonda tiene una sola dimensión).
             self._solid = all(has_solid_point_output(el) for el in ok)
-            comps = _VOIGT[self.n_sigma]
-            allowed = set(comps) | set(_DERIVED[self.var]) | (
-                {"zz"} if self.var in STRESS_VARS and self.n_sigma == 3 else set())
-            if self.component not in allowed:
-                raise ValueError(f"{ctx}: component {self.component!r} no existe con "
-                                 f"{self.n_sigma} componentes; se admiten {sorted(allowed)}.")
 
     def branch_copy(self, writer) -> "_ElementProbe":
         """La sonda del escritor hijo ``writer`` de una rama (ADR 0048 punto
@@ -1799,71 +2188,6 @@ class _ElementProbe:
         other = copy.copy(self)
         other.writer = writer
         return other
-
-    # -- selección ---------------------------------------------------------
-    def _select(self, sel):
-        elements, problems = select_elements(self.writer.domain, sel, self.ctx)
-        if problems:
-            raise InvalidParameterError.from_problems(problems)
-        return elements
-
-    def _what(self) -> str:
-        if self.var in FORCE_COMPONENTS:
-            return f"la fuerza interna {self.var!r}"
-        if self.var in _POINT_VARS:
-            return (f"{'esfuerzos' if self.var in STRESS_VARS else 'deformaciones'} por punto "
-                    f"de integración")
-        if self.var in INTERFACE_VARS:
-            word = "el salto" if self.var == "jump" else "la tracción"
-            return (f"{word} de interfaz con la componente {self.component!r} (las interfaces de "
-                    f"superficie tienen n, s en 2D y n, s1, s2 en 3D; la adherencia de una "
-                    f"barra, n, s en 2D y n1, n2, s en 3D)")
-        return f"la variable interna escalar {self.var!r}"
-
-    def _supports(self, el) -> bool:
-        if self.var in FORCE_COMPONENTS:
-            try:
-                ef = el.internal_forces(np.zeros(self.writer.domain.total_dofs))
-            except Exception:  # noqa: BLE001  # captura: sondeo de si un elemento admite la columna (salida; la revisa el paso 5b del ADR 0049)
-                return False
-            return ef is not None and self.var in ef.components
-        if point_quantity(el).kind == JUMP:
-            # Interfaces (ADR 0043 §7): salto y tracción locales por punto y
-            # las variables escalares de su ley. JUMP implica LocalJumpElement
-            # (lo exige el barrido de elementos).
-            if self.var in INTERFACE_VARS:
-                return self.component in el.jump_components()
-            schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
-            return tuple(schema.get(self.var, (None,))) == ()
-        if self.var in INTERFACE_VARS:
-            return False
-        # Sólo elementos de desplazamientos con esfuerzos por punto de integración
-        # (sólidos y barras): no los térmicos (flujo), ni las interfaces
-        # (salto y tracción en ejes locales), ni los marcos (resultantes de
-        # sección). Predicado único de los lectores del esfuerzo por punto
-        # (solidum.core.point_quantity; ADR 0048, paso C).
-        mechanical = has_point_stress_output(el) and point_quantity(el).kind == STRAIN
-        state = getattr(el, "state", None)
-        if not mechanical or state is None or not int(getattr(state, "num_ip", 0) or 0):
-            return False
-        if self.var in STRESS_VARS:
-            # Los sólidos, por el acceso único de sus dos medidas; las barras y
-            # los cables (una componente axial que no convierten su estado),
-            # por el del esfuerzo por punto. Lo demás no tiene regla con que
-            # leerse: error que dice qué falta, nunca otra medida en silencio
-            # (revisiones del arquitecto del plan del gemelo del esfuerzo,
-            # hallazgo 5, y de su diff, hallazgos 1 y 7).
-            if has_solid_point_output(el):
-                return True
-            dim = point_quantity(el).dim
-            if dim == 1 and not converts_own_state(el):
-                return True
-            raise ValueError(f"{self.ctx}: {_unread_stress_reason(el, dim)}")
-        if self.var in STRAIN_VARS:
-            # Predicado único de las medidas de sólido por punto (serie H3).
-            return has_solid_point_output(el)
-        schema = getattr(getattr(el, "material", None), "STATE_SCHEMA", None) or {}
-        return tuple(schema.get(self.var, (None,))) == ()
 
     # -- valores -------------------------------------------------------------
     def values(self, U, factor, trial: bool) -> np.ndarray:
@@ -1989,30 +2313,12 @@ class _ZoneEnergy:
     """
 
     def __init__(self, writer, sel: dict, ctx: str, which: str):
-        from solidum.math.batch.family import _has_own_state
         self.which = which
-        elements, problems = select_elements(writer.domain, sel, ctx)
+        # La zona con las comprobaciones de la lectura (:func:`zone_elements`;
+        # ADR 0049, paso 5b).
+        elements, known, problems = zone_elements(writer.domain, sel, ctx, which)
         if problems:
             raise InvalidParameterError.from_problems(problems)
-        bad = [el.id for el in elements if not _is_interface(el) and (
-               getattr(type(el), "BATCH_KINEMATICS", None) is None
-               or getattr(el, "points", None) is None or _has_own_state(type(el))
-               or {"rx", "ry", "rz", "T"} & set(getattr(el, "DOF_NAMES", ())))]
-        if bad:
-            raise ValueError(f"{ctx}: la energía por zona necesita sólidos isoparamétricos (fuerza "
-                             f"interna ∫Bᵀσ) o elementos de interfaz; no lo son los elementos "
-                             f"{bad[:10]}.")
-        known = []
-        if which != "external_work":
-            known, unknown = _stored_energy_split(elements, writer.domain.total_dofs)
-            if unknown:
-                raise ValueError(
-                    f"{ctx}: la energía {which!r} necesita la energía almacenada de cada elemento "
-                    f"de la zona. Los de interfaz la toman de su ley; los sólidos usan ½·u·f_int "
-                    f"(Σ½·S:E·dV₀ los de desplazamientos grandes), que sólo es la energía "
-                    f"elástica recuperable si sus materiales descargan por la secante. No se "
-                    f"conoce para {unknown[:6]}. El trabajo ('external_work') sí está "
-                    f"disponible.")
         groups: dict = {}
         for el in elements:
             if _is_interface(el):
@@ -2025,8 +2331,10 @@ class _ZoneEnergy:
         self.groups = [_ZoneGroup(members, known_ids) for members in groups.values()]
         for g in self.groups:
             if np.any(g.zone_stresses(trial=False) != 0.0):
-                raise ValueError(f"{ctx}: la zona tiene esfuerzos iniciales: sus energías no se "
-                                 f"pueden obtener de ½·u·f_int.")
+                # Lee el estado de las familias del ensamblador: se queda en el
+                # escritor, antes de calcular (ADR 0049, paso 5b).
+                raise InvalidParameterError(f"{ctx}: la zona tiene esfuerzos iniciales: sus "
+                                            f"energías no se pueden obtener de ½·u·f_int.")
         self.W = 0.0
         # Copia de una rama (:meth:`branch_copy`): ``(W, E)`` de su primera
         # fila, la base; ``None`` hasta escribirla. ``False`` en la línea

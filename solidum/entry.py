@@ -876,7 +876,8 @@ def load_yaml(path: str | Path) -> YamlModel:
     0049): las fases de ``YamlParser.parse`` (forma, familias, malla,
     interfaces, selectores, cargas, etapas y salida) y, con el modelo y su
     ensamblador, la fase (vi) (``YamlParser.check_model``: el solver de cada
-    análisis y la secuencia de etapas). Un error sale como
+    análisis, la secuencia de etapas y la salida con sus figuras, también si
+    después se resuelve sin escribir resultados). Un error sale como
     ``YamlValidationError`` con todos los problemas de la primera fase que
     falla. ``YamlParser.parse`` sola no hace la fase (vi).
 
@@ -951,9 +952,10 @@ def _solve_yaml_model(model: YamlModel, step_callback, write_output: bool = Fals
 
     holder = {}
 
-    def make_writer(F_ext, static, **stage_info):
+    def make_writer(F_ext, context, **runtime):
         holder["w"] = OutputWriter(model.domain, model.assembler, model.parser.output_config,
-                                   model.parser.filepath, F_ext, static=static, **stage_info)
+                                   model.parser.filepath, F_ext, **context.writer_kwargs(),
+                                   **runtime)
         holder["w"].start()
 
         def cb(step, U, factor):
@@ -989,9 +991,12 @@ def _solve_yaml_model(model: YamlModel, step_callback, write_output: bool = Fals
 
 
 def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
-    """Despacho según el ``PIPELINE_KIND`` del solver. ``make_writer(F, static)``
-    (opcional) crea el escritor de resultados y devuelve el callback de paso
-    que lo alimenta y el escritor."""
+    """Despacho según el ``PIPELINE_KIND`` del solver. ``make_writer(F,
+    contexto, **en_marcha)`` (opcional) crea el escritor de resultados con el
+    contexto del análisis que comprobó la lectura
+    (``YamlParser.writer_context``; ADR 0049, paso 5b) y lo que sólo da el
+    solver (``load_at``, ``follower_mode``), y devuelve el callback de paso que
+    lo alimenta y el escritor."""
     parser, domain, assembler = model.parser, model.domain, model.assembler
     if parser.stages is not None:
         on_stage = open_branch = record_state = None
@@ -1002,18 +1007,14 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
                 # perturbación que no se puede escribir (ADR 0048, paso C).
                 from solidum.utils.output_writer import branch_output_errors
                 from solidum.utils.yaml_parser import YamlValidationError
-                errors = branch_output_errors(domain, parser.output_config)
+                errors = branch_output_errors(domain)
                 if errors:
                     raise YamlValidationError(errors)
             # Reacciones y energías de la historia: en las etapas estáticas,
             # con la carga de cada una (ADR 0036, 0038); no si alguna etapa
-            # es en el tiempo.
-            in_time = ("transient", "thermal_transient")
-            static = not any(kind in in_time for _, kind, _, _ in parser.stage_plan())
-            step_callback, writer = make_writer(
-                parser.get_external_forces(), static, staged=True,
-                stage_prescribed=parser.stage_prescribed_dofs(),
-                stage_distributed_loads=bool(parser.stages_with_distributed_loads()))
+            # es en el tiempo (el contexto de la lectura).
+            step_callback, writer = make_writer(parser.get_external_forces(),
+                                                parser.writer_context())
             on_stage = writer.begin_stage
 
             def open_branch(name, number, start, **stage_info):
@@ -1064,9 +1065,7 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
         # ADR 0047).
         in_time = pipeline_kind in ("transient", "thermal_transient")
         step_callback, _ = make_writer(
-            parser.get_external_forces(), False,
-            distributed_loads=parser.has_distributed_loads(),
-            linearized=pipeline_kind == "transient" and fixed_stiffness(solver),
+            parser.get_external_forces(), parser.writer_context(),
             load_at=solver.load_at if in_time else None,
             follower_mode=follower_mode(solver))
 
@@ -1097,7 +1096,8 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     if make_writer is not None:
         # Sin convertir: un LoadVector lleva las cargas equivalentes por
         # elemento que descuentan las fuerzas internas de la historia.
-        step_callback, _ = make_writer(F_ext, True, follower_mode=follower_mode(solver))
+        step_callback, _ = make_writer(F_ext, parser.writer_context(),
+                                       follower_mode=follower_mode(solver))
     return run(
         domain,
         assembler=assembler,

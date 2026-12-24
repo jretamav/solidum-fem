@@ -124,3 +124,22 @@ def test_cada_ley_con_cada_elemento_se_acepta_o_se_rechaza_con_el_mensaje_de_la_
     else:
         with pytest.raises(ValueError, match="no es un material de interfaz de superficie"):
             cls(1, nodos, ley, **kwargs)
+
+
+@pytest.mark.parametrize("nombre", sorted(FABRICAS))
+def test_la_ley_que_conoce_su_energia_la_da_y_la_que_no_lo_dice(nombre):
+    """``knows_stored_energy`` (ADR 0049, paso 5b; revisión del diff, X3): la
+    salida decide al leer el archivo, por la clase de la ley, si una energía
+    de la historia está disponible. La ley que dice conocerla la da como un
+    número finito tras cada salto; la que no, lanza ``NotImplementedError``."""
+    ley = InterfaceMaterialRegistry.create(nombre, **FABRICAS[nombre])
+    n = 3 if ley.accepts(ley.GEOMETRY, 3) else 2
+    estado = None
+    for salto in _saltos(n):
+        _, _, estado = ley.compute_traction(salto, estado)
+        if type(ley).knows_stored_energy():
+            psi = ley.stored_energy(salto, estado)
+            assert isinstance(psi, float) and np.isfinite(psi), (nombre, psi)
+        else:
+            with pytest.raises(NotImplementedError):
+                ley.stored_energy(salto, estado)

@@ -45,11 +45,12 @@ def component_names(geometry: str, n_components: int) -> tuple[str, ...]:
     """Nombres de las componentes locales del salto y de la tracción en el
     orden de ``geometry`` (ver el módulo): los que usan la salida VTK
     (``Jump_<c>``, ``Traction_<c>``) y la historia (``component: <c>``)."""
-    try:
-        return _COMPONENT_NAMES[(geometry, int(n_components))]
-    except KeyError:
-        raise ValueError(f"interfaz {geometry!r} con {n_components} componentes: se admiten "
-                         f"{sorted(_COMPONENT_NAMES)}.") from None
+    names = _COMPONENT_NAMES.get((geometry, int(n_components)))
+    if names is None:
+        raise ValueError(  # clase C: contrato de la familia (la geometría de la ley y la dimensión del elemento, comprobadas al construirlo)
+            f"interfaz {geometry!r} con {n_components} componentes: se admiten "
+            f"{sorted(_COMPONENT_NAMES)}.")
+    return names
 
 
 class InterfaceMaterial(ABC):
@@ -163,6 +164,17 @@ class InterfaceMaterial(ABC):
             prueba, que el elemento confirma al converger.
         """
 
+    @classmethod
+    def knows_stored_energy(cls) -> bool:
+        """¿La ley conoce su energía almacenada? Si descarga por la secante
+        (``SECANT_UNLOADING``: la de :meth:`stored_energy` por omisión,
+        ``½·t·Δu``) o si redefine :meth:`stored_energy`. La regla única de la
+        implementación por omisión y de la salida, que decide con ella al
+        leer el archivo si una energía de la historia está disponible, sin
+        evaluar la ley (ADR 0049, paso 5b). Lo vigila un barrido: la ley que
+        la conoce la da sin lanzar."""
+        return bool(cls.SECANT_UNLOADING) or cls.stored_energy is not InterfaceMaterial.stored_energy
+
     def stored_energy(self, jump, state_vars=None) -> float:
         """Energía almacenada por unidad de área ``ψ`` en el punto (ADR 0043 §4).
 
@@ -170,9 +182,10 @@ class InterfaceMaterial(ABC):
         ese mismo ``jump`` (el del paso convergido). Por omisión ``½·t·Δu``,
         que sólo es la energía recuperable si la ley descarga por la secante
         (``SECANT_UNLOADING``); una ley que no lo cumple (fricción,
-        plasticidad) o que admite holgura inicial la redefine.
+        plasticidad) o que admite holgura inicial la redefine
+        (:meth:`knows_stored_energy`).
         """
-        if not self.SECANT_UNLOADING:
+        if not type(self).knows_stored_energy():
             raise NotImplementedError(
                 f"{type(self).__name__} no descarga por la secante y no define "
                 f"stored_energy(): su energía almacenada no se conoce.")

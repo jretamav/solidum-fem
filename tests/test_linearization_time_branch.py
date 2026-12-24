@@ -709,12 +709,9 @@ def test_la_comprobacion_previa_solo_rechaza_los_elementos_con_estado_propio():
     n = [dom.add_node(1, [0.0, 0.0]), dom.add_node(2, [1.0, 0.2])]
     dom.add_element(Truss2DCorot(1, n, Elastoplastic1D(E=2.0e11, sigma_y=2.5e8), A=1.0e-4))
     dom.generate_equation_numbers()
-    sonda = {"history": {"columns": [{"name": "s", "element": {"id": 1, "var": "stress",
-                                                               "component": "xx"}}]}}
-    fuerza = {"history": {"columns": [{"name": "N", "element": {"id": 1, "var": "N"}}]}}
-    nube = {"results": {"integration_points": True}}
-    for cfg in (sonda, nube, fuerza):
-        assert branch_output_errors(dom, cfg) == []
+    # No depende del bloque output (sonda, nube de puntos o fuerza interna):
+    # sólo de los elementos del modelo (ADR 0049, paso 5b).
+    assert branch_output_errors(dom) == []
 
     class _ConEstadoPropio(Truss2D):
         OWN_STATE = True
@@ -722,7 +719,7 @@ def test_la_comprobacion_previa_solo_rechaza_los_elementos_con_estado_propio():
     propio = Domain()
     m = [propio.add_node(1, [0.0, 0.0]), propio.add_node(2, [1.0, 0.0])]
     propio.add_element(_ConEstadoPropio(1, m, Elastic1D(E=2.0e11), A=1.0e-4))
-    assert any("estado propio" in e for e in branch_output_errors(propio, {}))
+    assert any("estado propio" in e for e in branch_output_errors(propio))
 
 
 # --- Revisión del diff de B-ii (arquitecto) -------------------------------------

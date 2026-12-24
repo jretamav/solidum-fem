@@ -4,7 +4,8 @@ paso 3b).
 Sobre unos modelos base, cada hoja y cada nodo de los subárboles cubiertos
 (:data:`COVERED`, las fases i–iv del lector: geometría, familias, malla,
 interfaces y restricciones; los solvers y las etapas, paso 4; los apoyos, las
-cargas, las masas y los módulos de usuario, paso 5a) se cambia por
+cargas, las masas y los módulos de usuario, paso 5a; la salida, paso 5b) se
+cambia por
 un valor del tipo equivocado, no finito o fuera de dominio, se quita o se
 duplica; el solver de cada etapa se sustituye además por el de cada solver
 registrado (mutaciones derivadas, paso 4). La corrida, por
@@ -18,9 +19,10 @@ Cada mutación tiene un tiempo máximo (``faulthandler``): un cuelgue termina el
 proceso con la traza de dónde estaba. Cada modelo base se corre antes una vez
 sin límite (compila Numba).
 
-Tiempo medido (2026-12-21, estación de la FES, ``-n`` por omisión del
-proyecto): el archivo completo, 2884 mutaciones sobre 6 modelos base, tarda unos
-18 s de reloj.
+Tiempo medido (2026-12-24, paso 5b, estación de la FES, ``-n`` por omisión del
+proyecto): el archivo completo, 348 pruebas (``output`` y ``stages`` partidos
+por su clave de segundo nivel, :data:`SPLIT`), tarda unos 54 s de reloj (la
+base de la salida dibuja sus figuras en cada mutación).
 """
 from __future__ import annotations
 
@@ -232,9 +234,8 @@ for _ruta in sorted(BASES_PASO5.glob("*.yaml")):
     BASES[f"p5_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
 
 #: Subárboles del YAML que cubre el barrido: los de las fases i–iv del lector
-#: (ADR 0049, paso 3), los solvers y las etapas (paso 4) y los apoyos, las
-#: cargas, las masas y los módulos de usuario (paso 5a). El paso 5b añade la
-#: salida.
+#: (ADR 0049, paso 3), los solvers y las etapas (paso 4), los apoyos, las
+#: cargas, las masas y los módulos de usuario (paso 5a) y la salida (paso 5b).
 COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_materials",
            "elements", "mesh", "mesh_element", "mesh_material", "mesh_thickness",
            "mesh_quadrature", "mesh_kinematics", "mesh_physical_groups", "interfaces",
@@ -244,7 +245,12 @@ COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_mat
            "point_loads", "point_loads_by_node", "point_loads_by_coord", "point_loads_by_group",
            "linear_constraints", "nodal_masses", "nodal_masses_by_group",
            "nodal_masses_by_coord", "body_force", "gravity", "tractions", "tractions_by_group",
-           "line_loads", "thermal_loads", "user_modules")
+           "line_loads", "thermal_loads", "user_modules", "output")
+
+#: Claves que el barrido parte por su segundo nivel (revisión del plan del
+#: paso 5, T15): cada prueba muta el nodo del bloque o una de sus entradas
+#: (``output.history``, ``stages.1``), para que ninguna sea demasiado larga.
+SPLIT = ("output", "stages")
 
 def _pending(route) -> bool:
     """¿La ruta es del interior del solver de una etapa? No se muta campo a
@@ -310,6 +316,12 @@ FIXED_BUG_WITNESSES = [
     ("p5_selectores_solido", "body_force.dup0"),
     ("p5_masas_modal", "materials.0.E.=1e+308"),
     ("p5_masas_modal", "materials.0.density.=0"),
+    # Paso 5b, hallados al cubrir la salida (traza antes): un nombre de columna
+    # o de archivo de figura que no es un texto (no se podía guardar en el
+    # conjunto de los repetidos); text_export.nodes: null.
+    ("p5_salida_figuras", "output.history.columns.0.name.=[]"),
+    ("p5_salida_figuras", "output.plots.0.file.={}"),
+    ("p5_salida_figuras", "output.text_export.nodes.=None"),
 ]
 
 
@@ -329,7 +341,18 @@ LATE_NETWORK = (
     # desplazamientos grandes: un solo caso, sigue al calcular, con la marca
     # (plan del paso 4, «Fuera de este paso»).
     "no admite elementos de desplazamientos grandes",
+    # Las energías de la historia con esfuerzos iniciales (cables
+    # pretensados): sólo ensamblando en U = 0, al crear el escritor, antes de
+    # calcular (paso 5b; la lectura no ensambla).
+    "tiene fuerzas internas en U = 0",
+    "la zona tiene esfuerzos iniciales",
 )
+
+
+#: Figuras que se comprueban al dibujar, no al leer (decisión D2 del usuario):
+#: los resultados de otras corridas (``compare``). Patrones de las etiquetas
+#: de las mutaciones.
+DRAW_ONLY = (r"\.compare(\.|$)",)
 
 
 def _known_bug(model: str, label: str) -> str | None:
@@ -386,12 +409,25 @@ def _remove(data, route):
     return d
 
 
-def mutations(data: dict, subtree: str | None = None):
+def _in_subtree(route, subtree) -> bool:
+    """¿La ruta es del subárbol ``subtree``? Una clave de :data:`SPLIT` sola
+    (``("output",)``) es sólo su nodo; con su segundo nivel (``("output",
+    "history")``), todo lo que cuelga de él. Las demás claves, todo su
+    subárbol."""
+    if subtree is None:
+        return True
+    if len(subtree) == 1 and subtree[0] in SPLIT:
+        return tuple(route) == tuple(subtree)
+    return tuple(route[:len(subtree)]) == tuple(subtree)
+
+
+def mutations(data: dict, subtree: tuple | None = None):
     """``(etiqueta, datos mutados)`` de las mutaciones de los subárboles
-    cubiertos (o sólo de ``subtree``). La etiqueta es la ruta con la
-    mutación: ``elements.0.nodes.=[]``, ``mesh.structured.groups.-izq``."""
+    cubiertos (o sólo de ``subtree``, una ruta: ``("nodes",)``,
+    ``("output", "history")``). La etiqueta es la ruta con la mutación:
+    ``elements.0.nodes.=[]``, ``mesh.structured.groups.-izq``."""
     for route, v in _nodes(data):
-        if not route or route[0] not in COVERED or (subtree and route[0] != subtree):
+        if not route or route[0] not in COVERED or not _in_subtree(route, subtree):
             continue
         if _pending(route):
             continue
@@ -421,13 +457,13 @@ def mutations(data: dict, subtree: str | None = None):
     # Mutaciones derivadas (K12): el solver de cada etapa sustituido por el de
     # cada solver registrado, con sus parámetros mínimos (la misma tabla del
     # contrato de construcción, ``tests/_solvers_minimos.py``).
-    if subtree in (None, "stages") and isinstance(data.get("stages"), list):
+    if (subtree is None or subtree[0] == "stages") and isinstance(data.get("stages"), list):
         from _solvers_minimos import PARAMS, PARAMS_MODULOS
         tabla = {n: (None, b) for n, b in PARAMS.items()}
         for modulo, bloques in PARAMS_MODULOS.items():
             tabla.update({n: (modulo, b) for n, b in bloques.items()})
         for i, stage in enumerate(data["stages"]):
-            if not isinstance(stage, dict):
+            if not isinstance(stage, dict) or (subtree is not None and subtree != ("stages", i)):
                 continue
             for nombre, (modulo, bloque) in tabla.items():
                 cfg = yaml.safe_load(bloque.replace("TIP", str(_tip(data))))
@@ -494,14 +530,27 @@ def _user_modules():
         load_user_module(name)
 
 
+def _subtrees(data: dict) -> list[tuple]:
+    """Los subárboles de un modelo base que muta cada prueba: cada clave
+    cubierta y, las de :data:`SPLIT`, su nodo y cada entrada de segundo
+    nivel."""
+    out = []
+    for key in (k for k in data if k in COVERED):
+        value = data[key]
+        out.append((key,))
+        if key in SPLIT and isinstance(value, (dict, list)):
+            out += [(key, k) for k in (value if isinstance(value, dict) else range(len(value)))]
+    return out
+
+
 def _params():
     out = []
     for model, text in BASES.items():
-        keys = [k for k in _load(text) if k in COVERED]
-        for key in keys:
+        for subtree in _subtrees(_load(text)):
             marks = () if _available(model) else (
                 pytest.mark.skip(reason="examples/placa.msh no disponible"),)
-            out.append(pytest.param(model, key, id=f"{model}-{key}", marks=marks))
+            name = ".".join(map(str, subtree))
+            out.append(pytest.param(model, subtree, id=f"{model}-{name}", marks=marks))
     return out
 
 
@@ -549,9 +598,18 @@ def test_toda_mutacion_termina_en_resultado_dato_invalido_o_analisis_detenido(
             late.append(f"[D3] {error}")
             raise
     monkeypatch.setattr(entry, "_dispatch_yaml_model", spy)
+    # Espía de las figuras (decisión D2, paso 5b): una figura que falla al
+    # dibujar, con los resultados escritos, da [ERROR] y código 0; sólo puede
+    # ser lo que se decide al dibujar (DRAW_ONLY).
+    from solidum.utils import output_writer
+    drawn = []
+    error = output_writer._log.error
+    monkeypatch.setattr(output_writer._log, "error", lambda msg, *a, **k: (
+        drawn.append(str(msg)), error(msg, *a, **k)))
     for label, data in mutations(base, subtree):
         count += 1
         late.clear()
+        drawn.clear()
         faulthandler.dump_traceback_later(LIMIT_S, exit=True, file=sys.__stderr__)
         try:
             code, exc = _run(_dump(data), tmp_path)
@@ -571,6 +629,11 @@ def test_toda_mutacion_termina_en_resultado_dato_invalido_o_analisis_detenido(
             if text.startswith("[D3]") or not any(mark in text for mark in LATE_NETWORK):
                 failures.append(f"{model}: {label} -> la lectura lo aceptó y el cálculo lo "
                                 f"rechazó como dato: {text.splitlines()[0][:200]}")
+        for text in drawn:
+            if text.startswith("No se pudieron dibujar") and not any(
+                    re.search(pattern, label) for pattern in DRAW_ONLY):
+                failures.append(f"{model}: {label} -> la lectura aceptó una figura que falla "
+                                f"al dibujar: {text.splitlines()[0][:200]}")
     assert count > 0
     assert not failures, f"{len(failures)} de {count} mutaciones:\n" + "\n".join(failures[:30])
 

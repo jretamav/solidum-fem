@@ -23,6 +23,7 @@ from solidum.elements.frame import Frame2DEuler, Frame2DTimoshenko
 from solidum.elements.frame3d import Frame3D
 from solidum.elements.truss import Truss2D
 from solidum.entry import load_yaml
+from solidum.core.errors import ModelInputError
 from solidum.materials.elastic import Elastic1D
 from solidum.registry import ElementRegistry
 from solidum.utils.yaml_parser import YamlValidationError
@@ -441,8 +442,9 @@ class TestFiguraDiagram:
                             "materials:\n  - {id: 1, type: Elastic1D, E: 2.1e8, density: 7850.0}")
         text = text.replace("solver:\n  type: LinearSolver",
                             "solver:\n  type: NewmarkSolver\n  dt: 1.0e-3\n  t_end: 2.0e-3")
-        with pytest.raises(ValueError, match="sólo se escriben en análisis estáticos"):
-            load_yaml(write(tmp_path, text)).solve(write_output=True)
+        # Al leer el archivo (ADR 0049, paso 5b).
+        with pytest.raises(ModelInputError, match="sólo se escriben en análisis estáticos"):
+            load_yaml(write(tmp_path, text))
 
 
 class TestVtkDescuentaLaCarga:
@@ -1025,8 +1027,9 @@ class TestRevisionDelDiff:
                             "materials:\n  - {id: 1, type: Elastic1D, E: 2.1e8, density: 7850.0}")
         text = text.replace("solver:\n  type: LinearSolver",
                             "solver:\n  type: NewmarkSolver\n  dt: 1.0e-3\n  t_end: 2.0e-3")
-        with pytest.raises(ValueError, match="sólo se registran en análisis estáticos"):
-            load_yaml(write(tmp_path, text)).solve(write_output=True)
+        # Al leer el archivo (ADR 0049, paso 5b).
+        with pytest.raises(ModelInputError, match="sólo se registran en análisis estáticos"):
+            load_yaml(write(tmp_path, text))
 
     def test_regresion_tracciones_de_una_etapa_al_leer(self, tmp_path):
         """h. 9: una tracción inválida de la etapa 2 se informa al leer, con
@@ -1158,8 +1161,9 @@ class TestYamlErrores:
         text = text.replace("solver:\n  type: LinearSolver",
                             "solver:\n  type: NewmarkSolver\n  dt: 1.0e-3\n  t_end: 2.0e-3")
         p = write(tmp_path, text)
-        with pytest.raises(ValueError, match="sólo se registran en análisis estáticos"):
-            load_yaml(p).solve(write_output=True)
+        # Al leer el archivo (ADR 0049, paso 5b).
+        with pytest.raises(ModelInputError, match="sólo se registran en análisis estáticos"):
+            load_yaml(p)
 
 
 YAML_ARMONICO = """

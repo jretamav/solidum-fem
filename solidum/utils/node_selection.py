@@ -94,6 +94,20 @@ def nodes_by_group(domain, group_name, where: str) -> tuple[list, list]:
     return [domain.get_node(nid) for nid in groups[group_name]], []
 
 
+def nodes_by_point(domain, point, tol: float, where: str) -> tuple[list, list]:
+    """Nodos a una distancia euclídea ≤ ``tol`` del punto ``point`` (el ``at``
+    de las columnas de la historia), con todas sus coordenadas: el selector de
+    un punto, distinto del de una coordenada (un plano)."""
+    import numpy as np
+    p = np.asarray(point, dtype=float)
+    found = [n for n in domain.nodes.values()
+             if len(n.coordinates) >= len(p)
+             and np.linalg.norm(np.asarray(n.coordinates[:len(p)], dtype=float) - p) <= tol]
+    if not found:
+        return [], [f"{where}: ningún nodo a distancia ≤ {tol:g} de {[float(v) for v in p]}."]
+    return found, []
+
+
 def split_id_problem(domain, node_id, where: str) -> str | None:
     """Referencia por id a un nodo duplicado por ``split`` (ADR 0043 §6): el
     id no dice de qué lado es. Un solo texto para los apoyos, las cargas, las

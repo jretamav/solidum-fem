@@ -1,7 +1,7 @@
-# Base del barrido de mutaciones (ADR 0049, paso 5a): cargas de línea en
-# marcos y armaduras, peso propio, cargas puntuales en forma antigua y un
-# módulo de usuario cargado. Marco de un vano (columnas de 3 m, viga de 4 m)
-# con una diagonal. LinearSolver. La historia de la salida la cubre el paso 5b.
+# Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): cargas de línea en
+# marcos y armaduras, peso propio, cargas puntuales en forma antigua, historia
+# de fuerzas internas y un módulo de usuario cargado. Marco de un vano
+# (columnas de 3 m, viga de 4 m) con una diagonal. LinearSolver.
 user_modules: [discontinuities]
 nodes:
   - {id: 1, coords: [0.0, 0.0]}
@@ -26,4 +26,11 @@ line_loads:
   - {elements: {id: 4}, q: [0.0, -1.0e2], projected: true}
 gravity: [0.0, -9.81]
 solver: {type: LinearSolver}
-output: {file_name: m, log_level: ERROR}
+output:
+  file_name: m
+  log_level: ERROR
+  history:
+    columns:
+      - {name: M_emp, element: {id: 1, var: M, end: i}}
+      - {name: M_cen, element: {id: 2, var: M, at: 0.5}}
+      - {name: R, reaction: {node: 1, dof: uy}}

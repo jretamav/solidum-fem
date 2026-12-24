@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 import solidum
+from solidum.core.errors import ModelInputError
 from solidum.utils.output_writer import validate_output_block
 
 E, FT, GF = 30000.0, 3.0, 0.1
@@ -215,7 +216,8 @@ def test_energia_por_zona_con_marcos_es_un_error(tmp_path):
             columns:
               - {name: W, energy: external_work, elements: {ids: [1, 2]}}
         """), encoding="utf-8")
-    with pytest.raises(ValueError, match="sólidos isoparamétricos"):
+    # Al leer el archivo, con la marca de dato inválido (ADR 0049, paso 5b).
+    with pytest.raises(ModelInputError, match="sólidos isoparamétricos"):
         solidum.run_yaml(ruta, write_output=True)
 
 
@@ -267,7 +269,8 @@ def _placa(tmp_path, columnas, material=None):
 
 
 def test_energia_elastica_con_plasticidad_es_un_error(tmp_path):
-    with pytest.raises(ValueError, match="VonMises2D"):
+    # Al leer el archivo, con la marca de dato inválido (ADR 0049, paso 5b).
+    with pytest.raises(ModelInputError, match="VonMises2D"):
         solidum.run_yaml(_placa(tmp_path, ["{name: E, energy: elastic}"]), write_output=True)
 
 
@@ -283,7 +286,8 @@ def test_trabajo_externo_y_deformacion_plastica_si(tmp_path):
 
 
 def test_energia_disipada_por_zona_con_plasticidad_es_un_error(tmp_path):
-    with pytest.raises(ValueError, match="VonMises2D"):
+    # Al leer el archivo, con la marca de dato inválido (ADR 0049, paso 5b).
+    with pytest.raises(ModelInputError, match="VonMises2D"):
         solidum.run_yaml(_placa(tmp_path, ["{name: D, energy: dissipated, elements: {id: 1}}"]),
                          write_output=True)
 
@@ -297,7 +301,8 @@ def test_energia_disipada_por_zona_con_plasticidad_es_un_error(tmp_path):
     ("{name: x, element: {where: \"x > 5\", var: stress, component: xx}}", "ningún elemento"),
 ])
 def test_errores_al_resolver(tmp_path, columna, mensaje):
-    with pytest.raises(ValueError, match=mensaje):
+    # Al leer el archivo, con la marca de dato inválido (ADR 0049, paso 5b).
+    with pytest.raises(ModelInputError, match=mensaje):
         solidum.run_yaml(_placa(tmp_path, [columna]), write_output=True)
 
 
@@ -348,7 +353,8 @@ def test_energia_en_un_transitorio_es_un_error(tmp_path):
             columns:
               - {name: W, energy: external_work}
         """), encoding="utf-8")
-    with pytest.raises(ValueError, match="estáticos"):
+    # Al leer el archivo, con la marca de dato inválido (ADR 0049, paso 5b).
+    with pytest.raises(ModelInputError, match="estáticos"):
         solidum.run_yaml(ruta, write_output=True)
 
 

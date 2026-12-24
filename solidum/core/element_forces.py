@@ -39,14 +39,20 @@ import numpy as np
 
 ElementKind = Literal["truss", "cable", "frame2d", "frame3d"]
 
+#: Componentes de cada familia, en el orden en que las da ``internal_forces``.
+#: Un elemento declara las suyas con ``INTERNAL_FORCE_NAMES`` (ADR 0049, paso
+#: 5b): la salida las lee de la clase, sin evaluar el elemento.
+COMPONENTS_OF_KIND: dict[ElementKind, tuple[str, ...]] = {
+    "truss":   ("N",),
+    "cable":   ("N",),
+    "frame2d": ("N", "V", "M"),
+    "frame3d": ("N", "Vy", "Vz", "T", "My", "Mz"),
+}
+
 # Claves válidas por familia. Un componente ausente del dict significa "no aplica"
 # a ese tipo de elemento (p. ej. no hay M en un truss) — no se rellena con ceros.
 _VALID_COMPONENTS: dict[ElementKind, frozenset[str]] = {
-    "truss":   frozenset({"N"}),
-    "cable":   frozenset({"N"}),
-    "frame2d": frozenset({"N", "V", "M"}),
-    "frame3d": frozenset({"N", "Vy", "Vz", "T", "My", "Mz"}),
-}
+    kind: frozenset(names) for kind, names in COMPONENTS_OF_KIND.items()}
 
 
 @dataclass(frozen=True)

@@ -501,8 +501,10 @@ def test_fuerzas_de_marco_con_carga_distribuida_y_etapa_en_el_tiempo_es_un_error
     # Tras la etapa no lineal, un integrador no lineal (el lineal es error
     # hasta el paso B del ADR 0048).
     assert "NewtonNewmarkSolver" in texto and "energy" not in texto
-    with pytest.raises(ValueError) as exc:
-        solidum.run_yaml(_write(tmp_path, texto, "voladizo.yaml"), write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b).
+    from solidum.core.errors import ModelInputError
+    with pytest.raises(ModelInputError) as exc:
+        solidum.load_yaml(_write(tmp_path, texto, "voladizo.yaml"))
     assert "si ninguna es en el tiempo" in str(exc.value)
 
 
@@ -519,8 +521,10 @@ output:
     columns:
       - {name: R, reaction: {node: 2, dof: ux}}
 """
-    with pytest.raises(ValueError) as exc:
-        solidum.run_yaml(_write(tmp_path, texto), write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b).
+    from solidum.core.errors import ModelInputError
+    with pytest.raises(ModelInputError) as exc:
+        solidum.load_yaml(_write(tmp_path, texto))
     assert "en el nivel raíz o en alguna etapa" in str(exc.value)
 
 

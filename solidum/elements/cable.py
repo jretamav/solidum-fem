@@ -19,7 +19,7 @@ from solidum.core.material import Material
 from solidum.core.node import Node
 from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
-from solidum.core.element_forces import axial_end_forces
+from solidum.core.element_forces import COMPONENTS_OF_KIND, axial_end_forces
 from solidum.results import ElementForces
 from solidum.core.errors import InvalidParameterError
 
@@ -72,6 +72,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
 
     # Rango de pequeñas deformaciones vigilado (ADR 0045).
     SMALL_STRAIN_MEASURES = ("tension",)
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["cable"]
     DOF_NAMES = ['ux', 'uy']
     N_NODES = 2
     STRAIN_DIM = 1
@@ -262,6 +263,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
 
     # Rango de pequeñas deformaciones vigilado (ADR 0045).
     SMALL_STRAIN_MEASURES = ("tension",)
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["cable"]
     DOF_NAMES = ['ux', 'uy', 'uz']
     N_NODES = 2
     STRAIN_DIM = 1

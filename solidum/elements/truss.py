@@ -10,7 +10,7 @@ from solidum.elements._line import LineElementMixin, segment_length
 from solidum.elements._corot import CorotAxialMixin, zero_length_error
 from solidum.math.geometry import chord_stretch, perpendicular_projector
 from solidum.registry import ElementRegistry
-from solidum.core.element_forces import axial_end_forces
+from solidum.core.element_forces import COMPONENTS_OF_KIND, axial_end_forces
 from solidum.results import ElementForces
 from solidum.core.errors import InvalidParameterError
 
@@ -21,6 +21,7 @@ class _TrussLine(LineElementMixin):
     tiene rigidez transversal."""
     LINE_FIELDS = ("u",)
     LINE_STRAINS = ("eps",)
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["truss"]
     # La armadura reparte cada componente global de la carga con sus funciones
     # axiales (la perpendicular al eje es fuerza nodal pura, spec Truss2D §12).
     LINE_LOAD_BY_COMPONENT = True

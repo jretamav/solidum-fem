@@ -1,4 +1,4 @@
-# Base del barrido de mutaciones (ADR 0049, paso 5a): cargas térmicas por
+# Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): cargas térmicas por
 # grupo y por elemento con expresiones, temperatura impuesta por grupo y por
 # coordenada. Placa de 2 x 1 con 4 x 2 Quad4Thermal. LinearSolver
 # (conducción estacionaria).

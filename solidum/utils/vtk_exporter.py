@@ -300,8 +300,9 @@ def cell_field_names(domain) -> list[str]:
     siempre): la lista única que admite ``element_results`` (revisión del
     arquitecto de H3, hallazgo 1; una prueba de propiedad compara los dos
     lados en un barrido de modelos). Las componentes de las fuerzas internas
-    de cada clase con fuerzas seccionales son las de su ``ElementForces``,
-    que no dependen de ``U``: se leen de una evaluación en ``U = 0`` por clase."""
+    de cada clase con fuerzas seccionales son las que declara
+    (``INTERNAL_FORCE_NAMES``), sin evaluar el elemento: la lectura del
+    archivo las comprueba sin calcular (ADR 0049, paso 5b)."""
     from solidum.core.element import defines_element_forces
     elements = list(domain.elements.values())
     exported = [e for e in elements
@@ -317,13 +318,59 @@ def cell_field_names(domain) -> list[str]:
     components: dict[type, tuple] = {}
     for e in exported:
         if defines_element_forces(e) and type(e) not in components:
-            components[type(e)] = tuple(e.internal_forces(np.zeros(domain.total_dofs)).components)
+            components[type(e)] = type(e).INTERNAL_FORCE_NAMES
     names += [f"{c}_{end}" for comps in components.values() for c in comps for end in ("i", "j")]
     names += [f"{p}_{c}" for e in exported if _is_interface_cell(e)
               for p in ("Jump", "Traction") for c in e.jump_components()]
     states, angles = state_variable_names(elements)
     names += [s for s in states if s not in angles]
     return list(dict.fromkeys(names))
+
+
+def nodal_field_names(domain) -> list[str]:
+    """Los campos nodales que escribe :meth:`VtkExporter.export` en este
+    modelo, sin filtro: la lista que admite ``nodal_results`` (ADR 0049, paso
+    5b; antes, la de todo campo que el exportador sabe escribir,
+    ``NODAL_FIELD_NAMES``, y un campo que el modelo no tiene se omitía en
+    silencio). Las mismas reglas del exportador: los giros y sus apoyos si
+    algún nodo gira; la temperatura si algún nodo la tiene; las masas de nudo
+    (y sus inercias, con giros) si se declaran; los esfuerzos suavizados si
+    hay sólidos mecánicos con celda. Una prueba de propiedad compara los dos
+    lados en un barrido de modelos."""
+    nodes = list(domain.nodes.values())
+    rotational = any(d in node.dofs for node in nodes for d in _ROTATIONAL_DOFS)
+    names = ["Displacements"]
+    if rotational:
+        names.append("Rotations")
+    if any(_TEMPERATURE_DOF in node.dofs for node in nodes):
+        names.append("Temperature")
+    names.append("Supports")
+    if rotational:
+        names.append("Supports_Rot")
+    names.append("External_Forces")
+    if getattr(domain, "nodal_masses", None):
+        names.append("Nodal_Mass")
+        if rotational:
+            names.append("Nodal_Inertia")
+    if has_strain_fields(domain.elements.values()):
+        names += [f"{c}_nodal" for c in STRESS_COMPONENT_NAMES] + ["Von_Mises_nodal"]
+    return names
+
+
+def written_field_names(domain, nodal_vars=None, elem_vars=None) -> tuple[list[str], list[str]]:
+    """``(nodales, por celda)``: los campos que escribe :meth:`VtkExporter.export`
+    en este modelo con los filtros ``nodal_results`` y ``element_results``
+    (``None``: todos; ``[]``: ninguno). La regla única de lo que tiene el VTK
+    que dibuja una figura (ADR 0049, paso 5b): el ``field`` de una deformada
+    se comprueba al leer con ella. ``Geometrically_Nonlinear`` se escribe
+    siempre que el modelo tiene elementos de cinemática no lineal, aunque el
+    filtro no lo pida. Una prueba de propiedad la compara con el exportador,
+    con y sin filtros."""
+    nodal = [n for n in nodal_field_names(domain) if nodal_vars is None or n in nodal_vars]
+    cell = [c for c in cell_field_names(domain) if elem_vars is None or c in elem_vars]
+    if any(getattr(e, "GEOMETRICALLY_NONLINEAR", False) for e in domain.elements.values()):
+        cell.append(GEOMETRICALLY_NONLINEAR_FIELD)
+    return nodal, cell
 
 
 def _is_interface_cell(elem) -> bool:

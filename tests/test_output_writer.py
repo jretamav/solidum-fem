@@ -189,5 +189,6 @@ def test_reaccion_en_un_nodo_libre_es_un_error(tmp_path):
             columns:
               - {name: P, reaction: {node: 2, dof: ux}}
         """)
-    with pytest.raises(ValueError, match="necesita 'ux' prescrito"):
-        solidum.run_yaml(ruta, write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b).
+    with pytest.raises(YamlValidationError, match="necesita 'ux' prescrito"):
+        solidum.load_yaml(ruta)

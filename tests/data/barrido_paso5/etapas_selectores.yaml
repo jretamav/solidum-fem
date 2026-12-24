@@ -1,4 +1,4 @@
-# Base del barrido de mutaciones (ADR 0049, paso 5a): apoyos y cargas de cada
+# Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): apoyos y cargas de cada
 # forma dentro de las etapas. Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15).
 #   1. 'carga': apoyos por coordenada y por grupo, cargas por coordenada, por
 #      grupo, tracción y fuerza de cuerpo. NonlinearSolver.
@@ -43,4 +43,10 @@ stages:
       point_loads:
         - {node_id: 12, uy: -0.001}
     solver: {type: NonlinearSolver, num_steps: 2}
-output: {file_name: m, log_level: ERROR}
+output:
+  file_name: m
+  log_level: ERROR
+  history:
+    columns:
+      - {name: u, displacement: {node: 15, dof: ux}}
+      - {name: R, reaction: {group: izq, dof: ux}}

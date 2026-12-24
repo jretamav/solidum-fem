@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 import solidum
+from solidum.core.errors import ModelInputError
 from solidum.core.node import Node
 from solidum.registry import ElementRegistry, MaterialRegistry
 
@@ -344,5 +345,6 @@ def test_corrotacional_con_material_que_no_descarga_por_la_secante_sigue_siendo_
             columns:
               - {name: E, energy: elastic}
         """), encoding="utf-8")
-    with pytest.raises(ValueError, match="Elastoplastic1D"):
-        solidum.run_yaml(ruta, write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b): la clase del material lo decide.
+    with pytest.raises(ModelInputError, match="Elastoplastic1D"):
+        solidum.load_yaml(ruta)

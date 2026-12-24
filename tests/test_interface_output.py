@@ -218,8 +218,9 @@ output:
 output:
   results: {element_results: [status]}
 """, name="n.yaml")
-    with pytest.raises(ValueError, match="ángulos o códigos"):
-        solidum.load_yaml(ruta).solve(write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b).
+    with pytest.raises(YamlValidationError, match="ángulos o códigos"):
+        solidum.load_yaml(ruta)
 
 
 def test_la_adherencia_gana_la_misma_historia(tmp_path):

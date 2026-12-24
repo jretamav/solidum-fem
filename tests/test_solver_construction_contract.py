@@ -338,3 +338,71 @@ def test_la_fase_vi_no_cambia_el_modelo_ni_construye_la_topologia_ni_la_masa(tmp
     m.parser.check_model(asm)
     assert _instantanea_profunda(asm) == antes
     assert not asm._topology_built and asm._M_global is None
+
+
+SALIDA_SUELTOS = SUELTOS.replace("TIP", "2") + """\
+output:
+  file_name: s
+  results: {nodal_results: [Displacements, Rotations], element_results: [N_i, Von_Mises]}
+  text_export: {export: true, nodes: [1, 2], elements: all}
+  history:
+    columns:
+      - {name: v, displacement: {node: 2, dof: uy}}
+      - {name: R, reaction: {node: 1, dof: uy}}
+      - {name: E, energy: elastic}
+      - {name: W, energy: external_work}
+      - {name: N1, element: {id: 1, var: N, end: i}}
+      - {name: M1, element: {id: 1, var: M, at: 0.5}}
+      - {name: s3, element: {id: 3, var: stress, component: xx}}
+  plots:
+    - {type: mesh}
+    - {type: deformed, at: [final], field: N_i}
+    - {type: curve, x: v, y: R}
+    - {type: diagram, var: M}
+"""
+
+SALIDA_TL = """\
+materials:
+  - {id: 1, type: Elastic2D, E: 10000.0, nu: 0.0, hypothesis: plane_stress, density: 1.0}
+mesh_element: Quad4
+mesh_kinematics: total_lagrangian
+mesh:
+  structured: {x: {length: 10, n: 4}, y: {length: 1, n: 2}}
+boundary_conditions_by_group:
+  xmin: {ux: 0.0, uy: 0.0}
+point_loads_by_group:
+  xmax: {uy: -1.0}
+solver: {type: NonlinearSolver, num_steps: 2}
+output:
+  results: {element_results: [Von_Mises, S_XX], nodal_results: [Displacements, Sigma_XX_nodal]}
+  history:
+    columns:
+      - {name: v, displacement: {group: xmax, dof: uy, reduce: min}}
+      - {name: R, reaction: {group: xmin, dof: uy}}
+      - {name: E, energy: elastic}
+      - {name: D, energy: dissipated, elements: {where: "x < 5"}}
+      - {name: e, element: {var: green_lagrange_strain, component: xx, reduce: max}}
+      - {name: s, element: {id: 1, var: pk2_stress, component: mises}}
+  plots:
+    - {type: deformed, field: S_XX, label_column: v}
+"""
+
+
+@pytest.mark.parametrize("texto", [SALIDA_SUELTOS, SALIDA_TL], ids=["marcos_y_barras", "solidos_tl"])
+def test_la_salida_comprobada_al_leer_no_cambia_el_modelo(tmp_path, texto):
+    """K3 con la fase de la salida (ADR 0049, paso 5b): comprobar al leer las
+    columnas de la historia (energías incluidas), los campos, la salida de
+    texto y las figuras deja el ensamblador y el dominio como estaban, sin
+    construir la topología: la energía almacenada se decide con la clase del
+    elemento y de sus materiales, y las fuerzas internas con la que declara
+    la clase."""
+    ruta = tmp_path / "o.yaml"
+    ruta.write_text(texto, encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))
+    asm = m.assembler
+    assert not asm._topology_built
+    antes = _instantanea_profunda(asm)
+    m.parser._check_output(asm)
+    assert _instantanea_profunda(asm) == antes
+    assert not asm._topology_built
+    m.solve(write_output=True)            # la salida declarada se escribe

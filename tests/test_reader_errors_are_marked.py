@@ -93,7 +93,7 @@ def test_las_fases_del_lector_son_las_que_lee_parse():
     assert set(FASES_PENDIENTES) <= fases, set(FASES_PENDIENTES) - fases
     assert [f for f, _ in _fases_cubiertas()] == [
         "forma y datos", "familias", "malla", "interfaces y restricciones",
-        "selectores, cargas, etapas y salida", "solvers y plan de etapas"]
+        "selectores, cargas, etapas y salida", "solvers y plan de etapas", "salida"]
     # La fase (vi) la recorre check_model, y load_yaml la llama (K5).
     nombres = [n for _, ns in YamlParser.MODEL_PHASES for n in ns]
     for n in nombres:

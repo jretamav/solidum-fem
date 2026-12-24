@@ -33,6 +33,7 @@ from solidum.elements.frame._shared import hermite_consistent_mass, hrz_rotation
 from solidum.logging import get_logger
 from solidum.registry import ElementRegistry, MaterialRegistry, SectionRegistry
 from solidum.results import ElementForces
+from solidum.core.element_forces import COMPONENTS_OF_KIND
 from solidum.core.errors import InvalidParameterError
 
 _log = get_logger("elements.frame3d")
@@ -91,6 +92,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz']
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["frame3d"]
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
     N_INTEGRATION_POINTS = 1

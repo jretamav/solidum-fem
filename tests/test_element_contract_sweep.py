@@ -443,6 +443,45 @@ class TestContratoDeclarativo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                 self.assertIsInstance(clase.ACCEPTS_UNILATERAL, bool)
                 self.assertIsInstance(clase.GEOMETRICALLY_NONLINEAR, bool)
 
+    def test_las_fuerzas_internas_declaradas_son_las_que_da_el_elemento(self):
+        """``INTERNAL_FORCE_NAMES`` (ADR 0049, paso 5b): la salida la lee de la
+        clase para comprobar al leer las columnas de la historia, los campos
+        del VTK y la figura del diagrama, sin evaluar el elemento. Tiene que
+        ser exactamente lo que da ``internal_forces`` (nombres y orden), y
+        vacía en un elemento sin fuerzas internas."""
+        from solidum.core.element import defines_element_forces
+        for nombre in self.nombres_barrido():
+            with self.subTest(elemento=nombre):
+                elemento = self.construir(nombre)
+                declaradas = type(elemento).INTERNAL_FORCE_NAMES
+                self.assertIsInstance(declaradas, tuple)
+                if not defines_element_forces(elemento):
+                    self.assertEqual(declaradas, ())
+                    continue
+                U = np.zeros(len(elemento.get_global_dof_indices()))
+                fuerzas = elemento.internal_forces(U)
+                self.assertEqual(declaradas, tuple(fuerzas.components))
+
+    def test_quien_conoce_su_energia_almacenada_la_da_como_un_numero(self):
+        """La salida decide al leer el archivo, por la clase del elemento y de
+        sus materiales (``_stored_energy_verdict``), si una energía de la
+        historia está disponible, sin evaluarla (ADR 0049, paso 5b; revisión
+        del diff, X3): el elemento que la conoce la da como un número finito,
+        nunca ``None``."""
+        from solidum.core.element import defines_stored_energy
+        from solidum.utils.output_writer import _stored_energy_verdict
+        for nombre in self.nombres_barrido():
+            with self.subTest(elemento=nombre):
+                elemento = self.construir(nombre)
+                if not defines_stored_energy(elemento):
+                    continue
+                veredicto, _ = _stored_energy_verdict(elemento)
+                U = np.zeros(len(elemento.get_global_dof_indices()))
+                if veredicto == "known":
+                    energia = elemento.stored_energy(U)
+                    self.assertIsInstance(energia, float)
+                    self.assertTrue(np.isfinite(energia))
+
     def test_no_linealidad_geometrica_declarada_dice_la_verdad(self):
         """`GEOMETRICALLY_NONLINEAR` decide si un pivote nulo de la tangente
         inicial es un error o un aviso (ADR 0019, 2026-09-30): un elemento

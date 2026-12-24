@@ -128,11 +128,17 @@ def test_errores_de_las_figuras(resuelto):
         make_plots(files, [{"type": "deformed", "at": [1.0], "label_column": "v"}])
 
 
-def test_un_campo_que_no_existe_no_tira_el_analisis(tmp_path):
+def test_un_campo_que_no_existe_es_un_error_del_archivo(tmp_path):
+    """Decisión D2 del ADR 0049 (paso 5b): una figura mal declarada se rechaza
+    al leer, con código 2 y sin calcular (antes: el cálculo entero y al final
+    ``[ERROR]`` con código 0)."""
+    from solidum.__main__ import main
+    from solidum.utils.yaml_parser import YamlValidationError
     ruta = _modelo(tmp_path, plots="    - {type: deformed, field: Nada}\n")
-    solidum.run_yaml(ruta, write_output=True)          # sin excepción
-    assert (tmp_path / "barra_historia.csv").is_file()
-    assert post_main([str(ruta)]) == 3
+    with pytest.raises(YamlValidationError, match=r"output.plots\[0\].field: 'Nada'"):
+        solidum.load_yaml(ruta)
+    assert main([str(ruta)]) == 2
+    assert not (tmp_path / "barra_historia.csv").exists()
 
 
 def test_sin_instantes_es_un_error_claro(tmp_path):
@@ -161,12 +167,16 @@ def test_malla_3d_no_disponible(tmp_path):
         solver: {type: LinearSolver}
         output:
           file_name: cubo
-          plots:
-            - {type: mesh}
         """), encoding="utf-8")
     solidum.run_yaml(ruta, write_output=True)
     with pytest.raises(ValueError, match="3D"):
         make_plots(ResultFiles.of_yaml(ruta), [{"type": "mesh"}])
+    # Declarada en el archivo, al leer (ADR 0049, paso 5b).
+    from solidum.utils.yaml_parser import YamlValidationError
+    ruta.write_text(ruta.read_text(encoding="utf-8") + "  plots:\n    - {type: mesh}\n",
+                    encoding="utf-8")
+    with pytest.raises(YamlValidationError, match="mallas 3D"):
+        solidum.load_yaml(ruta)
 
 
 @pytest.mark.parametrize("plots,mensaje", [

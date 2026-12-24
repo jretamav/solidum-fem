@@ -96,7 +96,7 @@ output:
     element_results: ["Von_Mises", "Internal_State"]
 ```
 
-Escribe los desplazamientos y las fuerzas nodales en x e y, y por elemento el esfuerzo de von Mises y la variable interna principal. Esos son los únicos campos que admiten `nodal_results` y `element_results`: otro nombre es un error que los lista (las reacciones se registran en la historia, columnas `reaction`; las fuerzas internas de barras y marcos, en la historia, el VTK o el archivo de diagramas).
+Escribe los desplazamientos y las fuerzas nodales en x e y, y por elemento el esfuerzo de von Mises y la variable interna principal. Esos son los únicos campos que admiten `nodal_results` y `element_results`: otro nombre es un error que los lista (las reacciones se registran en la historia, columnas `reaction`; las fuerzas internas de barras y marcos, en la historia, el VTK o el archivo de diagramas). `nodes` y `elements` son `all` o una lista de ids que existen: un id que no está en el modelo es un error al leer el archivo (antes se omitía en silencio).
 
 ## Workflow ParaView
 

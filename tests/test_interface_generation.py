@@ -758,8 +758,10 @@ def test_la_historia_rechaza_el_id_de_un_nodo_duplicado(tmp_path):
     sin = YamlParser(str(_yaml(tmp_path, texto.split("output:")[0]))).parse()
     boca = sin.physical_groups["boca"][0]
     ruta = _yaml(tmp_path, texto.replace("@", str(boca)))
-    with pytest.raises(ValueError, match="se duplicó"):
-        solidum.run_yaml(ruta, write_output=True)
+    # Al leer el archivo, con el texto común de los selectores (ADR 0049, paso 5b).
+    from solidum.core.errors import ModelInputError
+    with pytest.raises(ModelInputError, match="se duplicó"):
+        solidum.load_yaml(ruta)
 
 
 @pytest.mark.parametrize("entrada,mensaje", [

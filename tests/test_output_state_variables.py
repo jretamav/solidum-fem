@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 
 import solidum
+from solidum.core.errors import ModelInputError
 
 meshio = pytest.importorskip("meshio")
 
@@ -169,16 +170,17 @@ def test_element_results_valida_los_nombres(tmp_path, campos, mensaje):
         m = meshio.read(tmp_path / "barra_final.vtu")
         assert set(m.cell_data) == {"Von_Mises", "damage_c"}
     else:
-        with pytest.raises(ValueError, match=mensaje):
-            solidum.run_yaml(ruta, write_output=True)
+        # Al leer el archivo (ADR 0049, paso 5b).
+        with pytest.raises(ModelInputError, match=mensaje):
+            solidum.load_yaml(ruta)
 
 
 def test_nodal_results_valida_los_nombres(tmp_path):
     ruta = tmp_path / "barra.yaml"
     ruta.write_text(MODELO.replace("    integration_points: true\n",
                                    "    nodal_results: [Desplazamientos]\n"), encoding="utf-8")
-    with pytest.raises(ValueError, match="Displacements"):
-        solidum.run_yaml(ruta, write_output=True)
+    with pytest.raises(ModelInputError, match="Displacements"):
+        solidum.load_yaml(ruta)
 
 
 def test_element_results_admite_variables_que_aun_no_existen_al_empezar(tmp_path):

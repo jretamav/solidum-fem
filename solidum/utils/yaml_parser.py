@@ -565,6 +565,7 @@ class YamlParser:
     MODEL_PHASES = (
         ("solvers y plan de etapas", ("_check_solvers", "_check_stage_sequence",
                                       "_check_model_data")),
+        ("salida", ("_check_output",)),
     )
 
     def check_model(self, assembler) -> None:
@@ -832,6 +833,41 @@ class YamlParser:
             errors.extend(f"{short}: {p}" for p in found if p is not None)
         if errors:
             raise YamlValidationError(errors)
+
+    def _check_output(self, assembler) -> None:
+        """La salida y las figuras con el modelo construido, sin calcular
+        (ADR 0049, paso 5b; decisión D2): con la función que usa el escritor al
+        crearse (:func:`solidum.utils.output_writer.output_problems`) y el
+        contexto del análisis que usa el despacho (:meth:`writer_context`).
+        También con ``write_output=False``: el bloque ``output`` es parte del
+        archivo, y un dato inválido lo es llegue por donde llegue."""
+        from pathlib import Path
+        from solidum.utils.output_writer import output_problems
+        problems = output_problems(self.domain, self.output_config,
+                                   Path(self.filepath).parent, self.writer_context())
+        if problems:
+            raise YamlValidationError(problems)
+
+    def writer_context(self):
+        """Lo que la salida necesita saber del análisis
+        (:class:`~solidum.utils.output_writer.WriterContext`), del plan de
+        etapas y sin construir el solver: lo usan la lectura (fase vi) y el
+        despacho, que crea con él el escritor (ADR 0049, paso 5b)."""
+        from solidum.math.solvers._shared import solver_fixed_stiffness
+        from solidum.utils.output_writer import WriterContext
+        if self.stages is not None:
+            in_time = ('transient', 'thermal_transient')
+            return WriterContext(
+                static=not any(p.kind in in_time for p in self.stage_plan()), staged=True,
+                stage_prescribed=frozenset(self.stage_prescribed_dofs()),
+                distributed_loads=bool(self.stages_with_distributed_loads()))
+        cfg = self.solver_config or {}
+        cls = SolverRegistry.get(cfg.get('type', 'LinearSolver'))
+        kind = getattr(cls, 'PIPELINE_KIND', 'static')
+        if kind == 'static':
+            return WriterContext(static=True)
+        return WriterContext(static=False, distributed_loads=self.has_distributed_loads(),
+                             linearized=kind == 'transient' and solver_fixed_stiffness(cls, cfg))
 
     def _parse_stages_and_output(self, data: dict) -> None:
         """Salida, solver, etapas y figuras (fase v)."""

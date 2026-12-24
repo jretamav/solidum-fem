@@ -1,7 +1,7 @@
-# Base del barrido de mutaciones (ADR 0049, paso 5a): selectores de apoyos y
-# cargas en el nivel raíz, cargas distribuidas y restricción multipunto.
-# Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15, fila a fila desde (0, 0)).
-# NonlinearSolver, 2 pasos. La historia de la salida la cubre el paso 5b.
+# Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): selectores de apoyos y
+# cargas en el nivel raíz, cargas distribuidas, restricción multipunto e
+# historia con cada selector de nodos y de elementos. Placa de 2 x 1 con
+# 4 x 2 Quad4 (nodos 1-15, fila a fila desde (0, 0)). NonlinearSolver, 2 pasos.
 materials:
   - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
 mesh_element: Quad4
@@ -37,4 +37,17 @@ linear_constraints:
       - {node: 14, dof: uy}
     coefficients: [1.0]
 solver: {type: NonlinearSolver, num_steps: 2}
-output: {file_name: m, log_level: ERROR}
+output:
+  file_name: m
+  log_level: ERROR
+  results: {frequency: {at: [0.5, 1.0]}, nodal_results: [Displacements], element_results: [Von_Mises]}
+  history:
+    columns:
+      - {name: u, displacement: {group: punta, dof: uy}, scale: -1}
+      - {name: u2, displacement: {node: 15, dof: ux}}
+      - {name: u3, displacement: {at: [2.0, 1.0], dof: ux, tol: 1.0e-6}}
+      - {name: u4, displacement: {nodes: [10, 15], dof: ux, reduce: max}}
+      - {name: R, reaction: {group: izq, dof: ux}}
+      - {name: W, energy: external_work}
+      - {name: s, element: {where: "x < 1", var: stress, component: xx, reduce: max}}
+      - {name: s2, element: {ids: [1, 2], var: strain, component: xy}}

@@ -1,4 +1,4 @@
-# Base del barrido de mutaciones (ADR 0049, paso 5a): masas concentradas por
+# Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): masas concentradas por
 # nodo, por grupo y por coordenada, apoyos en forma antigua y por grupo.
 # Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15). ModalSolver, 2 modos.
 materials:

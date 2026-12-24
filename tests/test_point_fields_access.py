@@ -658,23 +658,20 @@ def test_la_historia_rechaza_un_esfuerzo_que_no_sabe_leer():
     registro con la etiqueta de Cauchy en silencio. Una barra que guarda su
     esfuerzo sí entra."""
     from types import SimpleNamespace
-    from solidum.utils.output_writer import _ElementProbe
-    probe = _ElementProbe.__new__(_ElementProbe)
-    probe.var, probe.component, probe.ctx = "stress", "xx", "columna s"
+    from solidum.utils.output_writer import _supports
+    # El problema que devuelve la comprobación de la columna (al leer el
+    # archivo, ADR 0049, paso 5b), con el texto de lo que falta.
     estado = SimpleNamespace(num_ip=4)
     membrana = SimpleNamespace(STRAIN_DIM=3, id=7, state=estado)
-    with pytest.raises(ValueError, match="defina compute_gauss_state"):
-        probe._supports(membrana)
+    assert "defina compute_gauss_state" in _supports(membrana, "stress", "xx")[1]
     axisimetrico = SimpleNamespace(STRAIN_DIM=4, id=9, state=estado,
                                    compute_gauss_state=lambda U: None)
-    with pytest.raises(ValueError, match="Voigt de 3 o 6 componentes"):
-        probe._supports(axisimetrico)
+    assert "Voigt de 3 o 6 componentes" in _supports(axisimetrico, "stress", "xx")[1]
     barra_tl = SimpleNamespace(STRAIN_DIM=1, id=10, state=SimpleNamespace(num_ip=1),
                                compute_point_output=lambda U, trial=False: {})
-    with pytest.raises(ValueError, match="convierte su estado"):
-        probe._supports(barra_tl)
+    assert "convierte su estado" in _supports(barra_tl, "stress", "xx")[1]
     barra = SimpleNamespace(STRAIN_DIM=1, id=8, state=SimpleNamespace(num_ip=1))
-    assert probe._supports(barra)
+    assert _supports(barra, "stress", "xx") == (True, None)
 
 
 def test_todo_esfuerzo_por_punto_es_de_solido_o_axial_guardado():

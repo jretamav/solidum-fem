@@ -803,7 +803,7 @@ def test_una_rama_con_un_elemento_sin_su_linealizacion_es_error_antes_de_calcula
     n = [dom.add_node(1, [0.0, 0.0]), dom.add_node(2, [1.0, 0.2])]
     dom.add_element(sin_gancho(1, n, Elastic1D(E=2.0e11), A=1.0e-4))
     dom.generate_equation_numbers()
-    errores = branch_output_errors(dom, {})
+    errores = branch_output_errors(dom)
     assert len(errores) == 1 and "_BarraSinGancho" in errores[0]
     assert "linearized_point_stresses" in errores[0]
 

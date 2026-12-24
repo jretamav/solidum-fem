@@ -154,6 +154,14 @@ def _implements(elem, name: str) -> bool:
     return callable(hook) and getattr(hook, "__func__", hook) is not getattr(Element, name)
 
 
+def defines_stored_energy(elem) -> bool:
+    """El elemento conoce su energía almacenada (redefine
+    :meth:`Element.compute_stored_energy`: las interfaces, los corrotacionales
+    y los sólidos de desplazamientos grandes; ADR 0043 §5, ADR 0038). La
+    salida lo decide con la clase, sin evaluarla (ADR 0049, paso 5b)."""
+    return _implements(elem, "compute_stored_energy")
+
+
 def defines_nodal_forces(elem) -> bool:
     """El elemento implementa sus fuerzas nodales sin evaluar el material
     (redefine :meth:`Element.compute_nodal_forces`): la pareja obligatoria de
@@ -431,6 +439,15 @@ class Element(ABC):
         mecánico que redefina ``commit_state``, ``prepare_step`` o
         ``revise_step`` (lo exige un barrido). Fuera de ``solidum/elements/``,
         la prueba sintáctica de los ganchos exime a sus clases.
+    INTERNAL_FORCE_NAMES : ClassVar[tuple[str, ...]], default=()
+        Las fuerzas internas que da :meth:`internal_forces`, en su orden
+        (``COMPONENTS_OF_KIND`` de su familia en ``core/element_forces.py``):
+        ``("N",)`` en barras y cables, ``("N", "V", "M")`` en los marcos 2D y
+        las seis del marco 3D. Vacía en los demás. La salida las lee de la
+        clase, sin evaluar el elemento: las columnas de la historia, los
+        campos del VTK y la figura del diagrama se comprueban al leer el
+        archivo (ADR 0049, paso 5b). Todo elemento con fuerzas internas la
+        declara (lo exige un barrido, que la compara con ``internal_forces``).
 
     Respuesta constitutiva: ganchos de la clase base (ADR 0048, pieza P11 del ADR 0020)
     ----------------------------------------------------------------------------------
@@ -604,6 +621,7 @@ class Element(ABC):
     SEEDS_CHARACTERISTIC_LENGTH: ClassVar[bool] = False
     POINT_STRESS_OUTPUT: ClassVar[bool] = True
     OWN_STATE: ClassVar[bool] = False
+    INTERNAL_FORCE_NAMES: ClassVar[tuple[str, ...]] = ()
     # Referencia débil al dominio que contiene el elemento (pieza P10, ADR
     # 0042). La ponen sólo ``Domain.add_element`` y ``Domain.replace_element``;
     # se lee con :attr:`domain`. No se copia ni se serializa (``__getstate__``):
@@ -1580,7 +1598,13 @@ class Element(ABC):
           siendo la energía recuperable sólo con materiales de la secante:
           fuera de las interfaces, la salida lo exige también.
 
-        Si su material no la conoce, lanza ``NotImplementedError``.
+        Si su material no la conoce, lanza ``NotImplementedError``. Una
+        redefinición devuelve siempre un número (nunca ``None``): la salida
+        decide al leer el archivo, por la clase (``defines_stored_energy``) y
+        por sus materiales (``SECANT_UNLOADING``; en una interfaz,
+        ``InterfaceMaterial.knows_stored_energy``), si la energía está
+        disponible, sin evaluarla (ADR 0049, paso 5b). Lo vigila el barrido de
+        elementos.
         """
         return None
 

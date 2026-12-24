@@ -29,6 +29,7 @@ from solidum.core.material import linear_tangent
 from solidum.elements._line import LineElementMixin, hermite_functions, segment_length
 from solidum.logging import get_logger
 from solidum.results import ElementForces
+from solidum.core.element_forces import COMPONENTS_OF_KIND
 from solidum.core.errors import InvalidParameterError
 
 # Logger compartido por todos los elementos del paquete `frame`. Los
@@ -88,6 +89,7 @@ class Frame2DLine(LineElementMixin):
     campo se reparte con las mismas funciones que dan la rigidez."""
     LINE_FIELDS = ("u", "v", "theta_z")
     LINE_STRAINS = ("eps", "kappa_z")
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["frame2d"]
 
     def _line_transform(self) -> np.ndarray:
         """``T`` 6×6 global → local de la geometría de referencia."""

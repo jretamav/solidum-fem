@@ -48,7 +48,6 @@ output:
   
   text_export:
     export: true
-    format: "txt"
     nodes: "all"
     nodal_results:
       - "Displacements"

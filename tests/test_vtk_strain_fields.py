@@ -445,9 +445,11 @@ def test_element_results_rechaza_lo_que_este_modelo_no_escribe(tmp_path, asked, 
                 "point_loads:\n  - {node_id: 2, ux: 1.0e3}\n"
                 "solver: {type: LinearSolver}\n"
                 f"output:\n  file_name: m\n  results: {{element_results: [{asked}]}}\n")
-    model = _load(tmp_path, body)
-    with pytest.raises(ValueError, match=f"campos inexistentes en este modelo \\['{asked}'\\]"):
-        model.solve(write_output=True)
+    # Al leer el archivo (ADR 0049, paso 5b).
+    from solidum.core.errors import ModelInputError
+    with pytest.raises(ModelInputError,
+                       match=f"campos inexistentes en este modelo \\['{asked}'\\]"):
+        _load(tmp_path, body)
 
 
 # --- Lista única de campos por celda (revisión del arquitecto de H3, hallazgo 1) --
@@ -506,6 +508,25 @@ _SWEEP = {
                    "  arriba.ymax: {uy: -0.2, ux: 0.0}\n"
                    "solver: {type: NonlinearSolver, num_steps: 4}\n" + _OUT),
     "mixto": MIXED.replace("  results: {integration_points: true}\n", ""),
+    # Masas de nudo con giros (Nodal_Mass y Nodal_Inertia) y una armadura con
+    # masas sin giros (sólo Nodal_Mass): los campos nodales de cada modelo.
+    "marco_masas": ("nodes:\n  - {id: 1, coords: [0.0, 0.0]}\n  - {id: 2, coords: [0.0, 3.0]}\n"
+                    "materials:\n  - {id: 1, type: Elastic1D, E: 2.1e11}\n"
+                    "elements:\n  - {id: 1, type: Frame2DEuler, material: 1, nodes: [1, 2], "
+                    "A: 0.01, I: 2.0e-5}\n"
+                    "boundary_conditions_by_node:\n  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}\n"
+                    "nodal_masses:\n  - {node_id: 2, ux: 10.0, uy: 10.0, rz: 2.0}\n"
+                    "point_loads:\n  - {node_id: 2, ux: 1.0e3}\nsolver: {type: LinearSolver}\n"
+                    + _OUT),
+    "armadura_masas": ("nodes:\n  - {id: 1, coords: [0.0, 0.0]}\n  - {id: 2, coords: [2.0, 0.0]}\n"
+                       "materials:\n  - {id: 1, type: Elastic1D, E: 2.0e8}\n"
+                       "elements:\n  - {id: 1, type: Truss2D, material: 1, A: 1.0e-3, "
+                       "nodes: [1, 2]}\n"
+                       "boundary_conditions_by_node:\n  - {node_id: 1, ux: 0.0, uy: 0.0}\n"
+                       "  - {node_id: 2, uy: 0.0}\n"
+                       "nodal_masses:\n  - {node_id: 2, ux: 5.0}\n"
+                       "point_loads:\n  - {node_id: 2, ux: 1.0e3}\nsolver: {type: LinearSolver}\n"
+                       + _OUT),
 }
 
 
@@ -521,3 +542,42 @@ def test_el_vtk_escribe_exactamente_los_campos_que_admite_element_results(tmp_pa
     model.solve(write_output=True)
     written = set(_cells(tmp_path / "m_final.vtu")) - {"Geometrically_Nonlinear"}
     assert written == set(cell_field_names(model.domain))
+
+
+@pytest.mark.parametrize("name", sorted(_SWEEP))
+def test_el_vtk_escribe_exactamente_los_campos_nodales_que_admite_nodal_results(tmp_path, name):
+    """La gemela de la anterior para los campos nodales (ADR 0049, paso 5b):
+    ``nodal_field_names`` es la lista que admite ``nodal_results`` y la que
+    escribe el VTK sin filtro, en el mismo orden. Antes se admitía todo campo
+    que el exportador sabe escribir, y uno que el modelo no tiene (``Rotations``
+    sin giros) se omitía en silencio."""
+    from solidum.utils.vtk_exporter import nodal_field_names
+    model = _load(tmp_path, _SWEEP[name])
+    model.solve(write_output=True)
+    written = list(meshio.read(tmp_path / "m_final.vtu").point_data)
+    assert written == nodal_field_names(model.domain)
+
+
+@pytest.mark.parametrize("name", sorted(_SWEEP))
+def test_lo_que_escribe_el_vtk_con_filtros_es_lo_que_comprueba_la_lectura(tmp_path, name):
+    """``written_field_names`` (ADR 0049, paso 5b; revisión del diff, X1): los
+    campos del VTK con los filtros ``nodal_results`` y ``element_results`` —
+    ninguno (``None``), vacíos (``[]``) o parciales— son los que escribe el
+    exportador, con ``Geometrically_Nonlinear`` sólo si hay elementos de
+    cinemática no lineal. Con ella se comprueba al leer el ``field`` de una
+    deformada."""
+    from solidum.utils.vtk_exporter import VtkExporter, written_field_names
+    model = _load(tmp_path, _SWEEP[name])
+    res = model.solve()
+    U = res.U if np.ndim(res.U) == 1 else np.asarray(res.U)[-1]
+    nodal_all, cell_all = written_field_names(model.domain)
+    filtros = [(None, None), ([], []), (nodal_all[:1], cell_all[:2]),
+               (nodal_all[1:], [c for c in cell_all if c != "Geometrically_Nonlinear"][1:])]
+    for k, (n_vars, e_vars) in enumerate(filtros):
+        ruta = tmp_path / f"f{k}.vtu"
+        VtkExporter(model.domain).export(str(ruta), U, np.zeros(model.domain.total_dofs),
+                                         n_vars, e_vars)
+        m = meshio.read(ruta)
+        nodal, cell = written_field_names(model.domain, n_vars, e_vars)
+        assert list(m.point_data) == nodal, (n_vars, list(m.point_data), nodal)
+        assert set(m.cell_data) == set(cell), (e_vars, sorted(m.cell_data), sorted(cell))

@@ -263,6 +263,7 @@ class {{Name}}(LineElementMixin, Element):
     LINE_LOAD_LOCAL_AXES = True    # False si no hay ejes de sección (armadura 3D)
     INTERNAL_FORCES_ALONG = True   # False si un nodo interior aplica fuerza dentro del tramo
     LINE_LOAD_BY_COMPONENT = False # True en las armaduras (reparto por componente global)
+    INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["frame2d"]  # las de su familia (core/element_forces.py)
 
     def _line_interpolation(self, xi):   # (N (n,k,m), B (n,s,m)) en ejes locales, ξ ∈ [0, 1]
         ...
@@ -277,6 +278,7 @@ class {{Name}}(LineElementMixin, Element):
 
 - `compute_body_load` y `compute_self_weight` siguen con su forma cerrada; las muestras (`body_load_samples`, `self_weight_samples`) salen de `_load_area` y `_linear_density` en el mixin y **no se redefinen**. La prueba de `tests/test_line_loads.py` exige `compute_body_load(b) = line_load_vector(body_load_samples(b))`.
 - `compute_element_forces` (lo pide la plantilla `internal_forces`) devuelve un `ElementForces` de una familia de `_ALONG_TERMS` (`truss`, `frame2d`, `frame3d`, en `solidum/core/element_forces.py`): ahí viven los signos de las fuerzas internas a lo largo del elemento; una familia nueva es una fila de esa tabla y es física (spec y `teorico-solidum`).
+- `INTERNAL_FORCE_NAMES` declara esas fuerzas internas en su orden (`COMPONENTS_OF_KIND[<familia>]`): la salida las lee de la clase para comprobar al leer el archivo las columnas de la historia, los campos del VTK y la figura del diagrama, sin evaluar el elemento (ADR 0049, paso 5b). La exige el barrido de `tests/test_element_contract_sweep.py`, que la compara con `internal_forces`.
 - `internal_forces_from_nodal` usa los ejes de `internal_force_axes` (un solo lugar para los ejes). Con cinemática no lineal, `internal_forces_axes_rate(F_e, U_global, du_e, f_eq)` recibe el incremento **local** del elemento (ADR 0048, paso B-i).
 - Hoy el mixin es capacidad del programa principal (ruta privada): un elemento de línea en un módulo de usuario necesita antes publicarlo como pieza del ADR 0020 (ADR 0044 §1).
 
