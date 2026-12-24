@@ -427,16 +427,18 @@ def resolve_line_loads(domain, entries, name: str = "line_loads") -> tuple:
     return loads, errors
 
 
-def resolve_body_sources(domain, sources) -> tuple:
+def resolve_body_sources(domain, sources, label: str = "thermal_loads.body_source") -> tuple:
     """Fuentes térmicas ``[{Q | value, elements?}]`` → ``[(elementos, Q)]``,
-    con ``Q`` constante o campo ``Q(x)``. Devuelve ``(fuentes, errores)``."""
+    con ``Q`` constante o campo ``Q(x)``. ``label`` es su lugar en el archivo
+    (el de una etapa lleva la etapa delante, como las demás cargas). Devuelve
+    ``(fuentes, errores)``."""
     errors: list = []
     out: list = []
     if sources and not isinstance(sources, list):
-        return [], ["thermal_loads.body_source: se esperaba una lista de fuentes {Q, elements?} "
+        return [], [f"{label}: se esperaba una lista de fuentes {{Q, elements?}} "
                     f"(se recibió {sources!r})."]
     for i, src in enumerate(sources or []):
-        ctx = f"thermal_loads.body_source[{i}]"
+        ctx = f"{label}[{i}]"
         if not isinstance(src, dict):
             errors.append(f"{ctx}: cada fuente debe ser un diccionario.")
             continue

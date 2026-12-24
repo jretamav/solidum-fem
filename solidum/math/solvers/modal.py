@@ -10,7 +10,7 @@ from solidum.core.element import check_lumping
 from solidum.constants import MODAL_ARPACK_TOLERANCE, MODAL_EIGENVALUE_ZERO_RTOL
 from solidum.core.dof_names import TRANSLATIONS
 from solidum.math.linalg import EigenSolver
-from solidum.math.linalg.eigen import SemidefiniteMassError
+from solidum.math.linalg.eigen import SemidefiniteMassError, n_modes_problem
 from solidum.math.modal_response import participating_mass, participation_factors
 from solidum.math.rigid_body import dof_unit_vector
 from solidum.math.solvers._shared import LinearizedStateMixin, _dof_keys, _dof_labels, _log
@@ -110,6 +110,16 @@ class ModalSolver(LinearizedStateMixin):
         check_lumping(lumping)       # al construir (ADR 0049, paso 4)
         self.lumping = str(lumping)
         self.linear_algebra = str(linear_algebra)
+
+    def model_problems(self, context) -> list[str]:
+        """``n_modes`` frente a los grados de libertad libres del análisis
+        (:class:`~solidum.core.solver.Solver`; ADR 0049, paso 5b), con el
+        texto del resolutor de autovalores."""
+        problems = list(super().model_problems(context))
+        problem = n_modes_problem(self.n_modes, context.free_dof_count)
+        if problem is not None:
+            problems.append(f"{type(self).__name__}: {problem}")
+        return problems
 
     def solve(self) -> ModalResult:
         _log.info("--- INICIANDO SOLVER MODAL ---")

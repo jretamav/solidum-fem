@@ -42,11 +42,12 @@ from solidum.math.solvers.model_checks import (
     warn_if_ill_conditioned,
     warn_if_pivots_unavailable,
 )
+from solidum.core.solver import Solver
 from solidum.registry import SolverRegistry
 
 
 @SolverRegistry.register
-class LinearSolver:
+class LinearSolver(Solver):
     """Solucionador de sistemas algebraicos lineales en un solo paso."""
 
     PIPELINE_KIND = "static"

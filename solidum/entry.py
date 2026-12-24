@@ -29,6 +29,7 @@ import numpy as np
 from solidum.core.domain import Domain
 from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.load_vector import LoadVector, as_load_vector, is_load
+from solidum.core.solver import ANALYSIS_KINDS, analysis_kind, raise_model_problems
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
                                            reject_follower_loads, reject_perturbation,
@@ -73,13 +74,11 @@ def _plain_variable_equivalent_loads(assembler, previous) -> dict:
 StepCallback = Callable[[int, np.ndarray, float], None]
 
 
-# Valores válidos para el atributo declarativo PIPELINE_KIND de los solvers.
-# Cualquier solver con un valor fuera de este conjunto será rechazado en
-# ``run_yaml`` con ValueError (regla C del ADR 0009 + fail-fast del proyecto).
-_KNOWN_PIPELINE_KINDS = frozenset({
-    "static", "modal", "transient", "harmonic", "spectrum",
-    "thermal_transient",
-})
+# Valores válidos para el atributo declarativo PIPELINE_KIND de los solvers:
+# los de la tabla única de los tipos de análisis. Cualquier solver con un
+# valor fuera de este conjunto será rechazado en ``run_yaml`` con ValueError
+# (regla C del ADR 0009 + fail-fast del proyecto).
+_KNOWN_PIPELINE_KINDS = frozenset(ANALYSIS_KINDS)
 
 
 def _invoke_solve(solver: Any, F_applied: np.ndarray,
@@ -168,6 +167,9 @@ def run(
     # antes de tocar nada, para todo solver estático llamado por ``run``.
     reject_follower_loads(solver, F_applied,
                           None if previous is None else previous.F_applied)
+    # Lo que el solver comprueba con el modelo (ADR 0049, paso 5b): la
+    # misma función que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if static_perturbation(solver, previous is not None):
         # Perturbación lineal sobre el estado de la etapa (ADR 0031): no lo
         # cambia ni comitea; reacciones y fuerzas internas lineales.
@@ -312,6 +314,11 @@ def run_modal(
             )
         solver = ModalSolver(assembler, n_modes=n_modes)
 
+    # La red al calcular de lo que el solver comprueba con el modelo (ADR
+    # 0049, paso 5b), con sus datos tal como se construyó (antes de
+    # continue_from, que los sustituye por el estado anterior): la misma
+    # función y el mismo contexto que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if previous is not None:
         _require_stage_assembler(previous, assembler_given, 'run_modal')
         solver.continue_from(previous)
@@ -396,6 +403,11 @@ def run_transient(
             )
         solver = NewmarkSolver(assembler, t_end=t_end, dt=dt, **solver_kwargs)
 
+    # La red al calcular de lo que el solver comprueba con el modelo (ADR
+    # 0049, paso 5b), con sus datos tal como se construyó (antes de
+    # continue_from, que los sustituye por el estado anterior): la misma
+    # función y el mismo contexto que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if previous is not None:
         solver.continue_from(previous)
     result = _solve_with_progress(solver, step_callback)
@@ -485,6 +497,11 @@ def run_thermal_transient(
             **solver_kwargs,
         )
 
+    # La red al calcular de lo que el solver comprueba con el modelo (ADR
+    # 0049, paso 5b), con sus datos tal como se construyó (antes de
+    # continue_from, que los sustituye por el estado anterior): la misma
+    # función y el mismo contexto que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if previous is not None:
         solver.continue_from(previous)
     result = _solve_with_progress(solver, step_callback)
@@ -540,6 +557,11 @@ def run_harmonic(
     if solver is None:
         solver = HarmonicSolver(assembler, **solver_kwargs)
 
+    # La red al calcular de lo que el solver comprueba con el modelo (ADR
+    # 0049, paso 5b), con sus datos tal como se construyó (antes de
+    # continue_from, que los sustituye por el estado anterior): la misma
+    # función y el mismo contexto que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if previous is not None:
         _require_stage_assembler(previous, assembler_given, 'run_harmonic')
         solver.continue_from(previous)
@@ -597,6 +619,11 @@ def run_response_spectrum(
     if solver is None:
         solver = ResponseSpectrumSolver(assembler, **solver_kwargs)
 
+    # La red al calcular de lo que el solver comprueba con el modelo (ADR
+    # 0049, paso 5b), con sus datos tal como se construyó (antes de
+    # continue_from, que los sustituye por el estado anterior): la misma
+    # función y el mismo contexto que la lectura del YAML.
+    raise_model_problems(solver, domain, previous)
     if previous is not None:
         _require_stage_assembler(previous, assembler_given, 'run_response_spectrum')
         solver.continue_from(previous)
@@ -677,9 +704,11 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
                 raise exc.locate(where, stage)
             except ModelInputError as error:
                 # Cualquier otro error de entrada, también con la etapa
-                # (revisión del diff del paso 4b, M12).
+                # (revisión del diff del paso 4b, M12), salvo el que ya la
+                # lleva en su lugar (``stages[1] ('x').loads.body_force: …``).
                 raise InvalidParameterError.from_problems(
-                    [f"{where}: {q}" for q in error.problems]) from error
+                    [q if q.startswith(where) else f"{where}: {q}"
+                     for q in error.problems]) from error
         if expected is not None:
             _check_stage_expectation(expected.get(i), assembler, by_stage[i], p.kind, where)
         names.append(stage['name'])
@@ -710,7 +739,7 @@ def _check_stage_expectation(expected, assembler, result, kind: str, where: str)
                 f"{where}: la lectura dedujo una base {base_kind!r} y el cálculo usó "
                 f"{actual!r} (YamlParser._check_stage_sequence frente a "
                 f"resolve_linearization_base).")
-    if kind in ("static", "transient", "thermal_transient"):
+    if analysis_kind(kind).changes_state:
         carried = getattr(result, "F_applied" if kind == "static" else "F_constant", None)
         if bool(is_follower_load(carried)) != bool(follower):
             raise RuntimeError(  # clase C: la deducción de la lectura (fase vi) no coincide con el cálculo
@@ -735,7 +764,7 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
     # La misma regla que la lectura del archivo (fase vi, ADR 0049 punto 7):
     # aquí es la red de lo que el lector ya rechazó. La etapa la antepone
     # _run_yaml_stages (K14), como a todo error de entrada de la etapa.
-    problem = stage_continuation_problem(kind, result_kind(previous))
+    problem = stage_continuation_problem(cls, result_kind(previous))
     if problem is not None:
         raise UnsupportedStageError(f"{cls.__name__}: {problem}")
     if stage.get("boundary_conditions"):
@@ -819,11 +848,11 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
                      follower_mode=follower_mode(solver))
         return run_thermal_transient(domain, assembler=assembler, solver=solver,
                                      previous=previous, step_callback=step_callback)
-    if kind in ("modal", "harmonic", "spectrum"):
+    if analysis_kind(kind).linearized:
         # Perturbación lineal alrededor del estado de la etapa que continúa
         # (ADR 0031): no lo cambia. Que la etapa anterior sea mecánica lo
         # comprobó stage_continuation_problem arriba.
-        run_fn ={"modal": run_modal, "harmonic": run_harmonic,
+        run_fn = {"modal": run_modal, "harmonic": run_harmonic,
                   "spectrum": run_response_spectrum}[kind]
         return run_fn(domain, assembler=assembler, solver=solver, previous=previous)
     raise ValueError(  # clase C: PIPELINE_KIND fuera de _KNOWN_PIPELINE_KINDS (contrato del solver); todos los conocidos se despachan arriba
@@ -1048,8 +1077,7 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
     # (``callback(step, U, λ)``) y los en el tiempo (``callback(step, U, t)``).
     # En el modal, el armónico y el espectral no hay pasos: se avisa en vez de
     # ignorarlo en silencio (H-1.8).
-    if step_callback is not None and pipeline_kind not in (
-            "static", "transient", "thermal_transient"):
+    if step_callback is not None and not ANALYSIS_KINDS[pipeline_kind].steps:
         _log.warning(
             "run_yaml: step_callback ignorado — solver %s declara "
             "PIPELINE_KIND=%r, sin pasos. step_callback sólo afecta a los "
@@ -1063,7 +1091,7 @@ def _dispatch_yaml_model(model: YamlModel, step_callback, make_writer=None):
         # (ADR 0036, 0044 §5). En el tiempo, la carga de cada instante la da el
         # solver (el callback recibe t, no un factor de carga; defecto M8 del
         # ADR 0047).
-        in_time = pipeline_kind in ("transient", "thermal_transient")
+        in_time = ANALYSIS_KINDS[pipeline_kind].in_time
         step_callback, _ = make_writer(
             parser.get_external_forces(), parser.writer_context(),
             load_at=solver.load_at if in_time else None,

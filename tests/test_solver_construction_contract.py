@@ -406,3 +406,250 @@ def test_la_salida_comprobada_al_leer_no_cambia_el_modelo(tmp_path, texto):
     assert _instantanea_profunda(asm) == antes
     assert not asm._topology_built
     m.solve(write_output=True)            # la salida declarada se escribe
+
+
+# --- ADR 0049, paso 5b: comprobaciones de los solvers y expresiones de carga ---
+
+def test_las_comprobaciones_de_cada_solver_no_cambian_el_modelo(tmp_path):
+    """``model_problems`` (la fase vi y la red al calcular) no ensambla ni
+    cambia nada (revisión del plan del paso 5, T6): todo solver de la tabla,
+    con el contexto del estado real, sobre el modelo recién leído y sobre uno
+    de elementos sueltos con una restricción lineal."""
+    from solidum.core.solver import AnalysisContext
+    cambios = []
+    for crear in (lambda: _modelo(tmp_path, False), lambda: _sueltos(tmp_path, False)):
+        m, tip = crear()
+        asm = m.assembler
+        for nombre in TABLA:
+            cfg = _cfg(nombre, tip)
+            cls = SolverRegistry.get(cfg["type"])
+            kwargs, _notas = solver_kwargs(cls, cfg)
+            solver = cls(assembler=asm, **kwargs)
+            antes = _instantanea_profunda(asm)
+            solver.model_problems(AnalysisContext.of_model(m.domain))
+            solver.end_time(0.0)
+            despues = _instantanea_profunda(asm)
+            distintos = sorted(k for k in set(antes) | set(despues)
+                               if antes.get(k) != despues.get(k))
+            if distintos or asm._topology_built or asm._M_global is not None:
+                cambios.append(f"{nombre}: {distintos[:8]}")
+    assert not cambios, "model_problems cambia el modelo:\n  " + "\n  ".join(cambios)
+
+
+def test_todo_solver_registrado_deriva_de_la_base_comun():
+    """La lectura y la red llaman a ``model_problems`` y ``end_time`` de todo
+    solver registrado (también de los módulos de usuario): la base común los
+    da por omisión."""
+    from solidum.core.solver import Solver
+    fuera = [n for n in SolverRegistry.names() if not issubclass(SolverRegistry.get(n), Solver)]
+    assert not fuera, f"solvers registrados que no derivan de solidum.core.solver.Solver: {fuera}"
+
+
+@pytest.mark.parametrize("nombre", sorted(TABLA))
+def test_la_masa_que_declara_el_solver_es_la_que_ensambla(tmp_path, nombre, monkeypatch):
+    """``ASSEMBLES_MASS`` (la lectura comprueba la masa del modelo si algún
+    análisis la declara) es lo que hace el solver al calcular: un espía en
+    ``assemble_mass_matrix`` mientras resuelve el modelo con su bloque."""
+    from solidum.math.assembly import Assembler
+    llamadas = []
+    original = Assembler.assemble_mass_matrix
+    monkeypatch.setattr(Assembler, "assemble_mass_matrix",
+                        lambda self, *a, **k: llamadas.append(1) or original(self, *a, **k))
+    cfg = TABLA[nombre]
+    termico = "ThetaMethodSolver" in cfg
+    if termico:
+        texto = textwrap.dedent("""\
+            thermal_materials:
+              - {id: 1, type: ThermalConduction, k: 45.0, c: 460.0, density: 7850.0}
+            mesh_element: Quad4Thermal
+            mesh:
+              structured: {x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+            boundary_conditions_by_group:
+              xmin: {T: 100.0}
+            """) + f"solver: {cfg}\n"
+    else:
+        ruta = tmp_path / "tip.yaml"
+        ruta.write_text(MODELO.replace("TIP", "1"), encoding="utf-8")
+        dom = solidum.load_yaml(str(ruta)).domain
+        tip = next(n.id for n in dom.nodes.values()
+                   if n.coordinates[0] == 10.0 and n.coordinates[1] == 0.0)
+        texto = (MODELO.replace("TIP", str(tip)).replace(
+            "solver: {type: NonlinearSolver, num_steps: 2}\n", "")
+            + f"solver: {cfg.replace('TIP', str(tip))}\n")
+        if nombre in PARAMS_MODULOS.get("dissipation_control", {}):
+            texto = "user_modules: [dissipation_control]\n" + texto.replace(
+                "mesh_kinematics: total_lagrangian\n", "")
+    ruta = tmp_path / "m.yaml"
+    ruta.write_text(texto, encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))
+    llamadas.clear()                      # la lectura no ensambla (K3)
+    try:
+        m.solve(write_output=False)
+    except solidum.AnalysisStoppedError:
+        pass                              # basta con haber empezado a calcular
+    cls = SolverRegistry.get(yaml.safe_load(cfg)["type"])
+    assert bool(llamadas) == cls.ASSEMBLES_MASS, (nombre, cls.ASSEMBLES_MASS, len(llamadas))
+
+
+EXPRESIONES = {
+    "marco_lineas_y_cuerpo": """\
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [2.0, 0.0]}
+  - {id: 3, coords: [4.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEuler, nodes: [1, 2], material: 1, A: 0.01, I: 1.0e-5}
+  - {id: 2, type: Frame2DEuler, nodes: [2, 3], material: 1, A: 0.01, I: 1.0e-5}
+boundary_conditions:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+stages:
+  - name: a
+    loads:
+      line_loads:
+        - {elements: {ids: [1, 2]}, q: [0.0, "-1.0e2*(1 + 0.1*x)"]}
+        - {elements: {ids: [2]}, q_local: [0.0, "-50*(1 + x)"]}
+    solver: {type: NonlinearSolver, num_steps: 1}
+  - name: b
+    loads:
+      line_loads: [{elements: {ids: [1]}, q: [0.0, "-20*x"]}]
+      body_force: [0.0, "-1.0e3*(1 + 0.1*x)"]
+    solver: {type: NonlinearSolver, num_steps: 1}
+  - name: c
+    loads:
+      line_loads: [{elements: {ids: [2]}, q: ["5*x", 0.0], projected: true}]
+    solver: {type: NewmarkSolver, t_end: 0.02, dt: 0.01}
+""",
+    "solidos_tl_tracciones_y_presion": """\
+materials:
+  - {id: 1, type: Elastic2D, E: 10000.0, nu: 0.0, hypothesis: plane_stress, density: 1.0}
+mesh_element: Quad4
+mesh_kinematics: total_lagrangian
+mesh:
+  structured: {x: {length: 10, n: 4}, y: {length: 1, n: 2}}
+boundary_conditions_by_group:
+  xmin: {ux: 0.0, uy: 0.0}
+stages:
+  - name: a
+    loads:
+      tractions_by_group:
+        xmax: {pressure: "0.1*(1 + y)"}
+        ymax: {t: [0.0, "-0.1*(1 + 0.1*x)"]}
+    solver: {type: NonlinearSolver, num_steps: 1}
+  - name: b
+    loads:
+      tractions_by_group:
+        xmax: {pressure: "0.2*(1 + y)"}
+        ymax: {t: [0.0, "-0.1*(1 + 0.05*x)"]}
+      body_force: [0.0, "-0.01*(1 + x)"]
+    solver: {type: NonlinearSolver, num_steps: 1}
+""",
+    "termico_fuentes_y_flujos": """\
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0, c: 460.0, density: 7850.0}
+mesh_element: Quad4Thermal
+mesh:
+  structured: {x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+boundary_conditions_by_group:
+  xmin: {T: 100.0}
+stages:
+  - name: a
+    loads:
+      thermal_loads:
+        body_source: [{Q: "1000.0*(1 + x)"}]
+    solver: {type: ThetaMethodSolver, dt: 100.0, n_steps: 1, T_initial: 100.0}
+  - name: b
+    loads:
+      thermal_loads:
+        body_source: [{Q: "500.0*(1 + y)"}]
+        boundary_flux_by_group: {xmax: {q: "20*(1 + y)"}}
+    solver: {type: ThetaMethodSolver, dt: 100.0, n_steps: 1}
+""",
+}
+
+
+@pytest.mark.parametrize("nombre", sorted(EXPRESIONES))
+def test_las_expresiones_de_las_etapas_al_leer_no_cambian_el_modelo(tmp_path, nombre):
+    """K3 con expresiones (revisión del plan del paso 5, T1–T3): la fase (vi)
+    evalúa las de las etapas siguientes (cuerpo, línea, tracciones, presión
+    seguidora, fuente y flujo térmicos) sin construir la topología ni tocar
+    el registro de cargas equivalentes del ensamblador; el modelo calcula
+    después con normalidad."""
+    ruta = tmp_path / "x.yaml"
+    ruta.write_text(EXPRESIONES[nombre], encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))
+    asm = m.assembler
+    assert not asm._topology_built
+    antes = _instantanea_profunda(asm)
+    m.parser.check_model(asm)
+    assert not asm._topology_built
+    assert _instantanea_profunda(asm) == antes
+    for sp in m.parser._stage_parsers[1:]:        # algo se evaluó
+        assert sp.load_expression_problems() == []
+    m.solve(write_output=False)
+
+
+def test_la_instantanea_ve_las_cargas_ensambladas_de_una_etapa(tmp_path):
+    """La prueba anterior no es ciega (Reglas §6): evaluar las cargas de la
+    etapa con ``get_distributed_loads(assembler)`` (lo que medía la revisión
+    del plan del paso 5, T1) cambia la instantánea."""
+    ruta = tmp_path / "x.yaml"
+    ruta.write_text(EXPRESIONES["marco_lineas_y_cuerpo"], encoding="utf-8")
+    m = solidum.load_yaml(str(ruta))
+    asm = m.assembler
+    antes = _instantanea_profunda(asm)
+    m.parser._stage_parsers[1].get_distributed_loads(asm)
+    assert _instantanea_profunda(asm) != antes or asm._topology_built
+
+
+@pytest.mark.parametrize("nombre", sorted(TABLA))
+def test_el_instante_final_que_declara_el_solver_es_el_de_su_historia(tmp_path, nombre):
+    """``end_time`` da el ``t_start`` del análisis que continúa éste al leer
+    (revisión del diff del paso 5b-ii, Y4): todo solver mecánico en el tiempo
+    lo da, y es el último instante de su ``t_history`` al resolver; los demás,
+    ``None``."""
+    from solidum.core.solver import analysis_kind
+    m, tip = _modelo(tmp_path, False)
+    cfg = _cfg(nombre, tip)
+    cls = SolverRegistry.get(cfg["type"])
+    kwargs, _notas = solver_kwargs(cls, cfg)
+    solver = cls(assembler=m.assembler, **kwargs)
+    traits = analysis_kind(cls.PIPELINE_KIND)
+    final = solver.end_time(0.0)
+    if not traits.in_time or traits.thermal:
+        assert final is None
+        return
+    assert final is not None
+    r = solidum.run_transient(m.domain, assembler=m.assembler, solver=solver)
+    assert final == float(r.t_history[-1])
+
+
+@pytest.mark.parametrize("nombre", sorted(TABLA))
+def test_las_comprobaciones_de_cada_solver_encadenan_las_de_la_base(tmp_path, nombre, monkeypatch):
+    """Toda redefinición de ``model_problems`` encadena ``super()`` hasta la
+    base (Y4): un hijo de ``ArcLengthSolver`` que no lo hiciera perdería la
+    comprobación de ``control``."""
+    from solidum.core.solver import AnalysisContext, Solver
+    llegadas = []
+    base = Solver.model_problems
+    monkeypatch.setattr(Solver, "model_problems",
+                        lambda self, ctx: llegadas.append(1) or base(self, ctx))
+    m, tip = _modelo(tmp_path, False)
+    cfg = _cfg(nombre, tip)
+    cls = SolverRegistry.get(cfg["type"])
+    kwargs, _notas = solver_kwargs(cls, cfg)
+    solver = cls(assembler=m.assembler, **kwargs)
+    llegadas.clear()                       # las de la lectura del modelo
+    solver.model_problems(AnalysisContext.of_model(m.domain))
+    assert llegadas == [1], nombre
+
+
+def test_el_registro_rechaza_un_solver_que_no_deriva_de_la_base():
+    """Y5: validación temprana; antes, un solver así daba ``AttributeError``
+    con traza al leer el YAML."""
+    with pytest.raises(TypeError, match="debe derivar de solidum.core.solver.Solver"):
+        @SolverRegistry.register
+        class SinBase:          # noqa: F841
+            PIPELINE_KIND = "static"
+    assert "SinBase" not in SolverRegistry.names()

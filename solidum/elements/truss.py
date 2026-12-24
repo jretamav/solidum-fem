@@ -38,7 +38,7 @@ class _TrussLine(LineElementMixin):
         (``LINE_LOAD_LOCAL_AXES = False``)."""
         e = self._reference_axis()
         if len(e) != 2:
-            raise ValueError(f"{type(self).__name__}(id={self.id}): la armadura 3D no define "
+            raise ValueError(f"{type(self).__name__}(id={self.id}): la armadura 3D no define "  # clase C: inalcanzable por los datos; line_load_samples rechaza antes la carga local sin LINE_LOAD_LOCAL_AXES
                              "ejes transversales.")
         return np.array([[e[0], e[1]], [-e[1], e[0]]])
 

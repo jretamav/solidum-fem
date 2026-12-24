@@ -96,6 +96,17 @@ _SINGULAR_RETRY_SHIFT_RTOL = 1.0e-6
 _DENSE_FALLBACK_SIZE = 32
 
 
+def n_modes_problem(n_modes: int, n_free: int) -> str | None:
+    """Texto de ``n_modes`` fuera de ``1 ≤ n_modes ≤ n_free`` (los grados de
+    libertad libres, el tamaño del problema reducido), o ``None``: lo
+    comparten :meth:`EigenSolver.solve` y la comprobación al leer de los
+    análisis modal y espectral (ADR 0049, paso 5b)."""
+    if 1 <= n_modes <= n_free:
+        return None
+    return (f"n_modes={n_modes} fuera de rango. Debe cumplir 1 ≤ n_modes ≤ {n_free} "
+            f"(= número de grados de libertad libres).")
+
+
 class EigenSolver:
     """Solver de autovalor generalizado simétrico, real y positivo (semi)definido.
 
@@ -172,11 +183,9 @@ class EigenSolver:
             Modos ``φ_n`` en columnas, M-ortonormales.
         """
         n = K.shape[0]
-        if not (1 <= n_modes <= n):
-            raise InvalidParameterError(
-                f"EigenSolver: n_modes={n_modes} fuera de rango. Debe cumplir "
-                f"1 ≤ n_modes ≤ {n} (= número de DOFs libres)."
-            )
+        problem = n_modes_problem(n_modes, n)
+        if problem is not None:
+            raise InvalidParameterError(f"EigenSolver: {problem}")
 
         for name, A in (("K", K), ("M", M)):
             values = A.data if sp.issparse(A) else np.asarray(A)

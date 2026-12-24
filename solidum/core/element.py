@@ -448,6 +448,13 @@ class Element(ABC):
         campos del VTK y la figura del diagrama se comprueban al leer el
         archivo (ADR 0049, paso 5b). Todo elemento con fuerzas internas la
         declara (lo exige un barrido, que la compara con ``internal_forces``).
+    BODY_FORCE_FIELD_UNSUPPORTED : ClassVar[str | None], default=None
+        En un elemento con ``compute_body_load`` que no admite la fuerza de
+        cuerpo como campo ``b(x)``, la razón, a media frase («no está
+        implementada en los cables, que …»); ``None`` si la admite. Con ella
+        el elemento rechaza el campo con ``InvalidParameterError`` y la
+        lectura del YAML lo rechaza al leer, sin evaluarlo (ADR 0049, paso
+        5b). Un barrido compara la declaración con lo que hace el elemento.
 
     Respuesta constitutiva: ganchos de la clase base (ADR 0048, pieza P11 del ADR 0020)
     ----------------------------------------------------------------------------------
@@ -622,6 +629,7 @@ class Element(ABC):
     POINT_STRESS_OUTPUT: ClassVar[bool] = True
     OWN_STATE: ClassVar[bool] = False
     INTERNAL_FORCE_NAMES: ClassVar[tuple[str, ...]] = ()
+    BODY_FORCE_FIELD_UNSUPPORTED: ClassVar[str | None] = None
     # Referencia débil al dominio que contiene el elemento (pieza P10, ADR
     # 0042). La ponen sólo ``Domain.add_element`` y ``Domain.replace_element``;
     # se lee con :attr:`domain`. No se copia ni se serializa (``__getstate__``):

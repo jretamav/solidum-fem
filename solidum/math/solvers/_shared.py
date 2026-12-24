@@ -25,6 +25,7 @@ from solidum.constants import CONVERGENCE_ROUNDOFF_FACTOR, INITIAL_CONDITION_MPC
 from solidum.core.load_vector import (LoadVector, as_load_vector, equivalent_loads_of,
                                       is_follower_load)
 from solidum.core.errors import InvalidParameterError
+from solidum.core.solver import ANALYSIS_KINDS, Solver, analysis_kind
 from solidum.logging import get_logger
 from solidum.math.convergence import roundoff_vector
 from solidum.math.linalg import IterativeNotConvergedError
@@ -43,7 +44,7 @@ class UnsupportedStageError(InvalidParameterError, TypeError):
     ``continue_from``."""
 
 
-class TransientTerminationMixin:
+class TransientTerminationMixin(Solver):
     """Estado de terminación de un análisis en el tiempo (ADR 0025).
 
     Tras ``solve()`` —también si termina con una excepción— el solver deja:
@@ -68,7 +69,17 @@ class TransientTerminationMixin:
     del estado final de otro —un estático (``SolveResult``) o un transitorio
     del mismo tipo—, con su instante (``t_start``) y su carga constante
     (``constant_load``), que se suma en todo instante a la de ``F_func``.
+
+    Comprobaciones con el modelo (:meth:`model_problems`, ADR 0049 paso 5b):
+    en uno mecánico, el tamaño de ``u0`` y ``u0_dot`` si no continúa otro
+    análisis (y, si lo continúa, que no los declare: se excluyen), la
+    ventana de tiempo desde el instante en que empieza y el
+    amortiguamiento de Rayleigh con β en uno no lineal con elementos de
+    desplazamientos grandes; las mismas funciones que al calcular.
     """
+
+    #: Ensambla la masa (o la capacidad térmica): :class:`~solidum.core.solver.Solver`.
+    ASSEMBLES_MASS = True
 
     termination: Termination | None = None
     steps_done: int = 0
@@ -107,7 +118,57 @@ class TransientTerminationMixin:
 
     @property
     def _is_thermal(self) -> bool:
-        return getattr(self, "PIPELINE_KIND", None) == "thermal_transient"
+        return analysis_kind(self.PIPELINE_KIND, type(self).__name__).thermal
+
+    def _declares_initial_condition(self) -> bool:
+        """¿Declaró quien construyó el solver una condición inicial
+        (``T_initial``, o ``u0``/``u0_dot``)? Tras :meth:`continue_from` esos
+        atributos son el estado heredado, no un dato: no cuentan, y el mismo
+        solver puede continuar otro tramo. Una sola regla para
+        :meth:`continue_from` y :meth:`model_problems` (revisión del diff del
+        paso 5b-ii del ADR 0049, Y2)."""
+        if self._continuing:
+            return False
+        if self._is_thermal:
+            return getattr(self, "T_initial", None) is not None
+        return self.u0 is not None or self.u0_dot is not None
+
+    def model_problems(self, context) -> list[str]:
+        """Ver la clase. Un integrador térmico añade los suyos (la
+        temperatura inicial) encadenando con ``super()``."""
+        problems = list(super().model_problems(context))
+        if self._is_thermal:
+            return problems
+        name = type(self).__name__
+        if context.continues:
+            if self._declares_initial_condition():
+                problems.append(f"{name}: {initial_condition_conflict(False)}")
+        else:
+            for attr in ("u0", "u0_dot"):
+                problem = initial_vector_problem(getattr(self, attr), context.ndof, attr)
+                if problem is not None:
+                    problems.append(f"{name}: {problem}")
+        if context.t_start is not None:
+            problem = time_window_problem(context.t_start, self.t_end, self.dt)
+            if problem is not None:
+                problems.append(f"{name}: {problem}")
+        if not fixed_stiffness(self):
+            from solidum.math.damping import stiffness_damping_large_rotations_problem
+            _alpha, beta = self.rayleigh_coefficients
+            problem = stiffness_damping_large_rotations_problem(context.domain, beta, name)
+            if problem is not None:
+                problems.append(problem)
+        return problems
+
+    def end_time(self, t_start: float) -> float | None:
+        """El instante final de un integrador mecánico que empieza en
+        ``t_start``: la misma función que su ``t_history`` (revisión del plan
+        del paso 4 del ADR 0049, K2); ``None`` con una ventana inválida. El
+        térmico avanza un número de pasos y ninguna comprobación depende de
+        su instante: ``None``."""
+        if self._is_thermal or time_window_problem(t_start, self.t_end, self.dt) is not None:
+            return None
+        return transient_final_time(t_start, self.t_end, self.dt)
 
     def continue_from(self, previous) -> None:
         """Hace que este análisis continúe ``previous`` (ADR 0029).
@@ -169,13 +230,11 @@ class TransientTerminationMixin:
                 f"{name}.continue_from: un análisis {kind} en el tiempo continúa un "
                 f"estático (SolveResult) o un transitorio del mismo tipo; se recibió "
                 f"{type(previous).__name__}.")
+        if self._declares_initial_condition():
+            raise InvalidParameterError(f"{name}: {initial_condition_conflict(self._is_thermal)}")
         if self._is_thermal:
-            if getattr(self, "T_initial", None) is not None and not self._continuing:
-                raise InvalidParameterError(f"{name}: {initial_condition_conflict(True)}")
             self.T_initial = np.array(state, dtype=float)
         else:
-            if (self.u0 is not None or self.u0_dot is not None) and not self._continuing:
-                raise InvalidParameterError(f"{name}: {initial_condition_conflict(False)}")
             self.u0 = np.array(state, dtype=float)
             self.u0_dot = None if rate is None else np.array(rate, dtype=float)
         self.t_start = t0
@@ -349,7 +408,7 @@ def reject_perturbation(previous, where: str, *, allow_time_continuation: bool =
         f"continúe la etapa sobre la que se calculó.")
 
 
-class LinearizedStateMixin:
+class LinearizedStateMixin(Solver):
     """Análisis lineal alrededor del estado de una etapa (ADR 0031, decisión
     del usuario del 2026-11-09; regla de la base única del ADR 0048).
 
@@ -370,6 +429,9 @@ class LinearizedStateMixin:
     estado interno lo guarda el ensamblador: use el mismo de la etapa. No
     cambia el estado.
     """
+
+    #: Ensambla la masa: :class:`~solidum.core.solver.Solver`.
+    ASSEMBLES_MASS = True
 
     _previous = None
     # Base ya resuelta por el análisis que contiene a éste (el modal interno
@@ -540,22 +602,17 @@ def solver_follower_mode(cls, options: dict) -> str | None:
     return LINEARIZES if solver_fixed_stiffness(cls, options) else FOLLOWS
 
 
-#: Clase del resultado de cada ``PIPELINE_KIND`` que otro análisis puede
-#: continuar (los textos de las etapas la nombran).
-_RESULT_NAMES = {"static": "SolveResult", "transient": "TransientResult",
-                 "thermal_transient": "ThermalTransientResult"}
-
-
 def result_kind(previous) -> str | None:
     """``PIPELINE_KIND`` del análisis que dio el resultado ``previous`` (el
     que continúa una etapa), o ``None`` sin él: la misma clave con que la
-    lectura de las etapas decide sin calcular (:func:`stage_continuation_problem`)."""
+    lectura de las etapas decide sin calcular (:func:`stage_continuation_problem`).
+    La clase del resultado de cada tipo, de la tabla única
+    (:data:`~solidum.core.solver.ANALYSIS_KINDS`)."""
     if previous is None:
         return None
-    from solidum.results import SolveResult, ThermalTransientResult, TransientResult
-    for kind, cls in (("static", SolveResult), ("transient", TransientResult),
-                      ("thermal_transient", ThermalTransientResult)):
-        if isinstance(previous, cls):
+    import solidum.results as results
+    for kind, traits in ANALYSIS_KINDS.items():
+        if traits.result is not None and isinstance(previous, getattr(results, traits.result)):
             return kind
     return type(previous).__name__
 
@@ -568,28 +625,37 @@ def stage_place(index: int, name) -> str:
     return f"stages[{index}] ({name!r})"
 
 
-def stage_continuation_problem(kind: str, previous_kind: str | None) -> str | None:
-    """Texto del problema de una etapa de tipo ``kind`` (``PIPELINE_KIND``)
-    que continúa una de tipo ``previous_kind`` (:func:`result_kind`), o
-    ``None`` si la admite. Una sola regla para la lectura del YAML y para la
-    red al calcular cada etapa (ADR 0049, punto 7): una estática sólo
-    continúa otra estática; el modal, el armónico y el espectral linealizan
-    alrededor de un estado mecánico; un análisis en el tiempo continúa un
-    estático o un transitorio de su mismo tipo (mecánico o térmico)."""
+def stage_continuation_problem(cls, previous_kind: str | None) -> str | None:
+    """Texto del problema de una etapa cuyo solver es ``cls`` que continúa
+    una de tipo ``previous_kind`` (:func:`result_kind`), o ``None`` si la
+    admite. Una sola regla para la lectura del YAML y para la red al
+    calcular cada etapa (ADR 0049, punto 7), decidida con la clase (revisión
+    del diff del paso 4b, M10): una estática sólo continúa otra estática; el
+    modal, el armónico y el espectral linealizan alrededor de un estado
+    mecánico; un análisis en el tiempo continúa un estático o un transitorio
+    de su mismo tipo (mecánico o térmico); y un análisis que no es estático
+    continúa otro sólo si su clase define ``continue_from`` (ADR 0029)."""
     if previous_kind is None:
         return None
-    previous = _RESULT_NAMES.get(previous_kind, previous_kind)
+    kind = getattr(cls, "PIPELINE_KIND", "static")
+    traits = analysis_kind(kind, cls.__name__)
+    before = ANALYSIS_KINDS.get(previous_kind)
+    previous = before.result if before is not None and before.result else previous_kind
     if kind == "static" and previous_kind != "static":
         return ("una etapa estática no puede continuar un análisis en el tiempo (qué carga se "
                 "mantiene y qué pasa con la velocidad son decisiones físicas pendientes); "
                 "sólo continúa otra estática.")
-    if kind in ("modal", "harmonic", "spectrum") and previous_kind not in ("static", "transient"):
+    mechanical_state = before is not None and before.changes_state and not before.thermal
+    if traits.linearized and not mechanical_state:
         return (f"un análisis {kind!r} linealiza alrededor de un estado mecánico; la etapa "
                 f"anterior es {previous}.")
-    if kind in ("transient", "thermal_transient") and previous_kind not in ("static", kind):
-        what = "térmico" if kind == "thermal_transient" else "mecánico"
+    if traits.in_time and previous_kind not in ("static", kind):
+        what = "térmico" if traits.thermal else "mecánico"
         return (f"un análisis {what} en el tiempo continúa un estático (SolveResult) o un "
                 f"transitorio del mismo tipo; la etapa anterior es {previous}.")
+    if kind != "static" and not callable(getattr(cls, "continue_from", None)):
+        return ("este análisis no continúa otros (su solver no define continue_from, ADR "
+                "0029): sólo puede ser la primera etapa.")
     return None
 
 

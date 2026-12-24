@@ -38,7 +38,19 @@ from __future__ import annotations
 from typing import Any, Callable, ClassVar, Dict, Type
 
 from solidum.core.errors import UnknownComponentError
+from solidum.core.solver import Solver
 from solidum.core.parameters import install as _install_parameter_check
+
+
+def _check_base(registry, klass: Type) -> None:
+    """Una clase que no deriva de la base que exige el registro
+    (``REQUIRED_BASE``) se rechaza al registrarla, con un texto claro, en vez
+    de fallar después al leer un YAML (validación temprana, Reglas §1)."""
+    base = registry.REQUIRED_BASE
+    if base is not None and not (isinstance(klass, type) and issubclass(klass, base)):
+        raise TypeError(  # clase C: contrato del componente que se registra (programación, no un dato)
+            f"{registry._label()} {getattr(klass, '__name__', klass)!r}: debe derivar de "
+            f"{base.__module__}.{base.__qualname__}.")
 
 
 def _store(items: Dict[str, Type], name: str, klass: Type, label: str) -> None:
@@ -86,12 +98,17 @@ class Registry:
         Sólo en una familia: sección de primer nivel del YAML con sus objetos
         (lista de ``{id, type, …}``). Declararla convierte al registro en una
         familia que el lector YAML recorre sin conocerla por nombre.
+    ``REQUIRED_BASE``
+        Opcional: la clase de la que debe derivar todo lo que se registra
+        (``SolverRegistry``: ``solidum.core.solver.Solver``). Una clase que no
+        deriva de ella se rechaza al registrarla.
     """
 
     _items: Dict[str, Type] = {}
     YAML_SECTION: ClassVar[str | None] = None
     YAML_LABEL: ClassVar[str] = "objeto"
     SPEC_KIND: ClassVar[str | None] = None
+    REQUIRED_BASE: ClassVar[type | None] = None
     _families: ClassVar[list] = []
     _spec_kinds: ClassVar[dict] = {}
 
@@ -147,17 +164,20 @@ class Registry:
                  klass: Type | None = None) -> Type | Callable[[Type], Type]:
         # Forma legacy: register("Foo", FooClass)
         if klass is not None:
+            _check_base(cls, klass)
             _store(cls._items, name_or_class, klass, cls._label())
             return klass
 
         # Forma decorador-sin-paréntesis: @register
         if isinstance(name_or_class, type):
+            _check_base(cls, name_or_class)
             _store(cls._items, name_or_class.__name__, name_or_class, cls._label())
             return name_or_class
 
         # Forma decorador-con-paréntesis: @register("Alias") o @register()
         def decorator(target: Type) -> Type:
             registered_name = name_or_class if isinstance(name_or_class, str) else target.__name__
+            _check_base(cls, target)
             _store(cls._items, registered_name, target, cls._label())
             return target
         return decorator
@@ -258,10 +278,15 @@ class SolverRegistry(Registry):
     libertad, un nodo que existe) se comprueba al resolver. El lector del YAML
     construye cada solver sólo para validarlo y lo descarta; las cargas que el
     archivo le da (``F_func``, ``F_amplitude``) las deriva aparte, al calcular.
-    Lo vigila ``tests/test_solver_construction_contract.py``. No hay una clase
-    base de los solvers: todos pasan por este registro."""
+    Lo vigila ``tests/test_solver_construction_contract.py``.
+
+    Todo solver registrado deriva de ``solidum.core.solver.Solver`` (ADR 0049,
+    paso 5b; ``REQUIRED_BASE``: el registro rechaza otra clase): declara con
+    ``model_problems`` lo que comprueba de sus datos con el modelo, y lo
+    llaman la lectura del YAML y ``solidum.run*``."""
     SPEC_KIND = "solver"
     YAML_LABEL = "solver"
+    REQUIRED_BASE = Solver
 
 
 class ConstraintRegistry(Registry):

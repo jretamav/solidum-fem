@@ -56,6 +56,7 @@ from solidum.math.solvers.model_checks import (
     check_initial_tangent,
     ensure_statically_restrained,
 )
+from solidum.core.solver import Solver
 from solidum.registry import SolverRegistry
 
 
@@ -178,7 +179,7 @@ class _IncrementalProblem:
 
 
 @SolverRegistry.register
-class NonlinearSolver:
+class NonlinearSolver(Solver):
     """Solucionador incremental-iterativo de Newton-Raphson con paso adaptativo."""
 
     PIPELINE_KIND = "static"

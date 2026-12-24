@@ -121,6 +121,7 @@ from solidum.math.solvers.model_checks import (
     ensure_statically_restrained,
 )
 from solidum.math.solvers.stages import Stage, check_initial_equilibrium, make_stage
+from solidum.core.solver import Solver
 from solidum.registry import SolverRegistry
 from solidum.core.errors import InvalidParameterError
 from solidum.core.parameters import Positive, integer_id
@@ -424,7 +425,7 @@ class _ArcProblem:
 
 
 @SolverRegistry.register
-class ArcLengthSolver:
+class ArcLengthSolver(Solver):
     """
     Solucionador no lineal con Método de Longitud de Arco Cilíndrico (Crisfield).
     Permite trazar curvas de equilibrio con fenómenos de snap-through y snap-back
@@ -628,6 +629,18 @@ class ArcLengthSolver:
             overshoot_check=(self._crossed_target if self.control_target is not None
                              else None),
         )
+
+    def model_problems(self, context) -> list[str]:
+        """Los nodos y grados de libertad de ``control`` frente al modelo y a
+        los apoyos del análisis (:class:`~solidum.core.solver.Solver`; ADR
+        0049, paso 5b), con la función de :meth:`_setup_control`. Que un
+        esclavo lo prescriba el cierre transitivo de las restricciones sólo se
+        sabe con ``T``: al calcular."""
+        problems = list(super().model_problems(context))
+        if self.control is not None:
+            problems.extend(control_problems(self.control, context.domain, type(self).__name__,
+                                             context.prescribed))
+        return problems
 
     def _on_solve_start(self) -> None:
         """Preparación dependiente de la numeración de ecuaciones: el vector

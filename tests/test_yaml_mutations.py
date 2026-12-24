@@ -335,7 +335,6 @@ LATE_NETWORK = (
     "la carga de referencia no produce desplazamiento",      # ‖K⁻¹·F_ref‖ = 0
     "se anulan entre sí (Tᵀ·c",                             # control, con T
     "maestros están todos prescritos",                      # cierre transitivo
-    "fuera de rango. Debe cumplir",                          # n_modes > libres
     "la condición inicial (u0, u0_dot) lleva a un estado",  # estado no admisible
     # El solver del módulo de usuario dissipation_control con elementos de
     # desplazamientos grandes: un solo caso, sigue al calcular, con la marca

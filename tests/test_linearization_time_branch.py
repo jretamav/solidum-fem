@@ -545,13 +545,14 @@ def test_plan_de_etapas_cada_etapa_continua_la_base_o_su_rama(tmp_path):
         ("mas", "ux: 2.0e4", NL), ("vibra2", "", LIN_T)])
     parser = YamlParser(str(path))
     parser.parse()
-    plan = [(p, c) for _, _, p, c in parser.stage_plan()]
+    plan = [(p.perturbation, p.continues) for p in parser.stage_plan()]
     assert plan == [(False, None), (True, 0), (True, 1), (False, 0), (False, 0), (True, 4)]
     assert parser.time_branch_stages() == [1, 2, 5]
     path = _etapas(tmp_path, [("a", "ux: 1.0e5", LIN_T), ("b", "", LIN_T)])
     parser = YamlParser(str(path))
     parser.parse()
-    assert [(p, c) for _, _, p, c in parser.stage_plan()] == [(False, None), (False, 0)]
+    assert [(p.perturbation, p.continues) for p in parser.stage_plan()] == [(False, None),
+                                                                             (False, 0)]
 
 
 def test_en_el_yaml_la_rama_no_cambia_lo_que_calcula_la_etapa_siguiente(tmp_path):

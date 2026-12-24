@@ -36,6 +36,7 @@ import numpy as np
 from numba import njit
 
 from solidum.constants import JACOBIAN_RTOL
+from solidum.core.errors import InvalidParameterError
 from solidum.core.element import Element, validate_lumping_kwarg
 from solidum.core.material import Material
 from solidum.core.node import Node
@@ -495,7 +496,8 @@ class _PlaneSolidLoads:
         B = np.empty((3, 2 * len(self.nodes)))
         detJ = np.array([kin(p, coords, B) for p in pts])
         if np.any(detJ <= 0.0):
-            raise ValueError(f"Jacobiano no positivo en {type(self).__name__} id={self.id}.")
+            raise InvalidParameterError(  # geometría del elemento: un dato del modelo (la lectura la comprueba antes, fase iii)
+                f"Jacobiano no positivo en {type(self).__name__} id={self.id}.")
         N = self.batch_shape_functions(pts)
         return body_load(N, detJ * np.asarray(wts) * self.thickness, N @ coords, b)
 

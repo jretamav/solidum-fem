@@ -1101,6 +1101,34 @@ class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
         self.assertGreater(vistos, 0)
 
 
+
+class TestFuerzaDeCuerpo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
+    """``BODY_FORCE_FIELD_UNSUPPORTED`` dice la verdad (ADR 0049, paso 5b;
+    revisión del diff del paso 5b-ii, Y1): la lectura del YAML rechaza con
+    ella un campo b(x) sin evaluarlo. Un elemento con ``compute_body_load``
+    que la deja en ``None`` integra un campo (nulo: ceros); uno que da una
+    razón lo rechaza con la marca de entrada."""
+
+    def test_el_campo_de_cuerpo_que_declara_el_elemento_es_el_que_admite(self):
+        from solidum.core.dof_names import element_dimension
+        from solidum.core.errors import InvalidParameterError
+        vistos = 0
+        for nombre in self.nombres_barrido():
+            el = self.construir(nombre)
+            if getattr(el, "compute_body_load", None) is None:
+                continue
+            vistos += 1
+            n = element_dimension(el)
+            campo = lambda x, _n=n: np.zeros(_n)      # noqa: E731
+            if type(el).BODY_FORCE_FIELD_UNSUPPORTED is None:
+                f = np.asarray(el.compute_body_load(campo), dtype=float)
+                self.assertTrue(np.all(f == 0.0), nombre)
+            else:
+                with self.assertRaises(InvalidParameterError, msg=nombre):
+                    el.compute_body_load(campo)
+        self.assertGreater(vistos, 0)
+
+
 if __name__ == '__main__':
     unittest.main()
 

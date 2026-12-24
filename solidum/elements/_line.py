@@ -210,10 +210,10 @@ class LineElementMixin:
         perpendicular a ``e_k`` y actúa ``q_k·√(1 − t_k²)`` por unidad de
         longitud del elemento (spec Frame2DEuler §14)."""
         if local and projected:
-            raise ValueError(f"{type(self).__name__}(id={self.id}): la carga proyectada se da "
+            raise InvalidParameterError(f"{type(self).__name__}(id={self.id}): la carga proyectada se da "
                              "en ejes globales, no en locales.")
         if local and not self.LINE_LOAD_LOCAL_AXES:
-            raise ValueError(f"{type(self).__name__}(id={self.id}): no admite la carga en ejes "
+            raise InvalidParameterError(f"{type(self).__name__}(id={self.id}): no admite la carga en ejes "
                              "locales (el elemento no define ejes transversales).")
         values = self._field_samples(q, "de línea")
         if local:

@@ -79,6 +79,10 @@ class Cable2DCorot(CorotAxialMixin, Element):
     N_INTEGRATION_POINTS = 1
     ACCEPTS_UNILATERAL = True
     GEOMETRICALLY_NONLINEAR = True
+    #: La fuerza de cuerpo como campo b(x) no se admite (``Element``).
+    BODY_FORCE_FIELD_UNSUPPORTED = ("no está implementada en los cables, que reparten la "
+                                    "carga con su longitud sin tensión L₀; use un valor "
+                                    "constante")
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
@@ -195,10 +199,9 @@ class Cable2DCorot(CorotAxialMixin, Element):
             ``[Fx_i, Fy_i, Fx_j, Fy_j]`` en ejes globales.
         """
         if callable(b):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{type(self).__name__}(id={self.id}): la fuerza de cuerpo como campo "
-                "b(x) no está implementada en los cables, que reparten la carga con su "
-                "longitud sin tensión L₀; use un valor constante.")
+                f"b(x) {self.BODY_FORCE_FIELD_UNSUPPORTED}.")
         b = np.asarray(b, dtype=float).reshape(2)
         half = 0.5 * self.A * self.L0
         return np.array([half * b[0], half * b[1], half * b[0], half * b[1]])
@@ -270,6 +273,10 @@ class Cable3DCorot(CorotAxialMixin, Element):
     N_INTEGRATION_POINTS = 1
     ACCEPTS_UNILATERAL = True
     GEOMETRICALLY_NONLINEAR = True
+    #: La fuerza de cuerpo como campo b(x) no se admite (``Element``).
+    BODY_FORCE_FIELD_UNSUPPORTED = ("no está implementada en los cables, que reparten la "
+                                    "carga con su longitud sin tensión L₀; use un valor "
+                                    "constante")
 
     def __init__(self, element_id: int, nodes: List[Node], material: Material,
                  A: Annotated[float, Positive], L0: Annotated[float, Positive] | None = None):
@@ -388,10 +395,9 @@ class Cable3DCorot(CorotAxialMixin, Element):
             ``[Fx_i, Fy_i, Fz_i, Fx_j, Fy_j, Fz_j]`` en ejes globales.
         """
         if callable(b):
-            raise ValueError(
+            raise InvalidParameterError(
                 f"{type(self).__name__}(id={self.id}): la fuerza de cuerpo como campo "
-                "b(x) no está implementada en los cables, que reparten la carga con su "
-                "longitud sin tensión L₀; use un valor constante.")
+                f"b(x) {self.BODY_FORCE_FIELD_UNSUPPORTED}.")
         b = np.asarray(b, dtype=float).reshape(3)
         half = 0.5 * self.A * self.L0
         return np.array([half * b[0], half * b[1], half * b[2],

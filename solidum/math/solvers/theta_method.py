@@ -32,6 +32,7 @@ from solidum.math.solvers._shared import (
     TransientTerminationMixin,
     TransientTrace,
     _log,
+    initial_condition_conflict,
     reject_follower_loads,
 )
 from solidum.math.solvers.diagnostics import TimeIntegrationInstabilityError, Termination
@@ -250,6 +251,25 @@ class ThetaMethodSolver(TransientTerminationMixin):
         self.dirichlet_func = dirichlet_func
         self.output_every = int(output_every)
         self.linear_algebra = str(linear_algebra)
+
+    # ------------------------------------------------------------------
+    # Comprobaciones con el modelo (ADR 0049, paso 5b)
+    # ------------------------------------------------------------------
+
+    def model_problems(self, context) -> list[str]:
+        """La temperatura inicial frente a los grados de libertad, si no
+        continúa otro análisis (con la función de :meth:`_expand_initial`), o
+        que no la declare si lo continúa (se excluyen, :meth:`continue_from`)
+        (:class:`~solidum.core.solver.Solver`)."""
+        problems = list(super().model_problems(context))
+        if context.continues:
+            if self._declares_initial_condition():
+                problems.append(f"{type(self).__name__}: {initial_condition_conflict(True)}")
+        else:
+            problem = initial_temperature_problem(self.T_initial, context.ndof)
+            if problem is not None:
+                problems.append(f"{type(self).__name__}: {problem}")
+        return problems
 
     # ------------------------------------------------------------------
     # Diagnósticos declarativos

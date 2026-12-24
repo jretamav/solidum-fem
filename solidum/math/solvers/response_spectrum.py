@@ -329,6 +329,21 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
         de un grado de libertad o el vector (lo lee la fase vi del YAML)."""
         return self._direction
 
+    def model_problems(self, context) -> list[str]:
+        """La dirección de excitación frente al modelo y ``n_modes`` frente a
+        los grados de libertad libres (:class:`~solidum.core.solver.Solver`;
+        ADR 0049, paso 5b), con los textos del cálculo."""
+        from solidum.math.linalg.eigen import n_modes_problem
+        problems = list(super().model_problems(context))
+        name = type(self).__name__
+        problem = direction_problem(context.domain, self.direction, context.ndof)
+        if problem is not None:
+            problems.append(f"{name}: {problem}")
+        problem = n_modes_problem(self.n_modes, context.free_dof_count)
+        if problem is not None:
+            problems.append(f"{name}: {problem}")
+        return problems
+
     def _resolve_direction(self) -> np.ndarray:
         """El vector de excitación rígida: el del dato (ya convertido al
         construir) o el unitario del grado de libertad ``dof_name``, con lo
