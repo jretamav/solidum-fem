@@ -31,10 +31,12 @@ _log = get_logger("linalg.eigen")
 
 
 class EigenNotConvergedError(AnalysisStoppedError, RuntimeError):
-    """ARPACK no convergió ningún modo del problema ``K·φ = λ·M·φ``: el
+    """ARPACK no convergió ningún modo del problema ``K·φ = λ·M·φ``, o el
+    problema denso no convergió con ``M`` definida positiva (LAPACK): el
     análisis se detiene con el mensaje (marca del análisis detenido, ADR
-    0049 punto 11). Sigue siendo ``RuntimeError``. Si convergió alguno, el
-    solver devuelve los convergidos con ``converged=False`` y un aviso."""
+    0049 punto 11). Sigue siendo ``RuntimeError``. Si ARPACK convergió
+    alguno, el solver devuelve los convergidos con ``converged=False`` y un
+    aviso."""
 
 
 class NonFiniteMatrixError(AnalysisStoppedError, ValueError):
@@ -194,9 +196,12 @@ class EigenSolver:
             # modelos pequeños o al pedir (casi) todos los modos se resuelve el
             # problema generalizado denso. ``eigh(a, b)`` devuelve los modos
             # M-ortonormales (vᵀ·b·v = 1), la misma normalización que ARPACK.
-            from scipy.linalg import eigh
-            vals, vecs = eigh(np.asarray(K.todense()), np.asarray(M.todense()))
-            return vals[:n_modes], vecs[:, :n_modes]
+            def singular_mass(exc):
+                return SemidefiniteMassError(
+                    f"EigenSolver: la matriz de masa es singular ({exc}).",
+                    cause="singular_mass", massless=np.array([], dtype=int), n_mass=n)
+            return self._dense_problem(np.asarray(K.todense()), np.asarray(M.todense()),
+                                       n_modes, singular_mass)
         sigma = self.sigma
         try:
             eigenvalues, eigenvectors = self._eigsh(K, M, n_modes, sigma)
@@ -224,6 +229,31 @@ class EigenSolver:
 
         order = np.argsort(eigenvalues)
         return eigenvalues[order], eigenvectors[:, order]
+
+    @staticmethod
+    def _dense_problem(K: np.ndarray, M: np.ndarray, n_modes: int, singular_mass):
+        """``K·φ = λ·M·φ`` denso con ``eigh``: los ``n_modes`` primeros modos,
+        M-ortonormales. Un solo sitio para los dos caminos densos (el del
+        modelo entero y el condensado), con la causa separada (revisión del
+        diff del paso 5a del ADR 0049, V2): si LAPACK falla y ``M`` no es
+        definida positiva (Cholesky), la masa es singular
+        (``singular_mass(exc)`` da la señal de la capa algebraica); si ``M`` lo
+        es, LAPACK no convergió (p. ej. una ``K`` de valores del orden de
+        1e300): :class:`EigenNotConvergedError`, como cuando ARPACK no
+        converge."""
+        try:
+            vals, vecs = sla.eigh(K, M)
+        except np.linalg.LinAlgError as exc:
+            try:
+                sla.cholesky(M)
+            except np.linalg.LinAlgError:
+                raise singular_mass(exc) from exc  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
+            raise EigenNotConvergedError(
+                f"EigenSolver: el problema de autovalores denso no convergió "
+                f"({str(exc).rstrip('.')}). "
+                f"Revise la escala de los datos: los valores de K o de M pueden estar "
+                f"fuera del rango que el cálculo resuelve con precisión.") from exc
+        return vals[:n_modes], vecs[:, :n_modes]
 
     # ------------------------------------------------------------------
     # Grados de libertad sin masa: condensación estática exacta (ADR 0024)
@@ -288,13 +318,11 @@ class EigenSolver:
                 cols = slice(start, min(start + 256, n_mass))
                 K_hat[:, cols] -= K_mz @ lu_zz.solve(K_zm[:, cols].toarray())
             K_hat = 0.5 * (K_hat + K_hat.T)
-            try:
-                vals, vecs = sla.eigh(K_hat, M_mm.toarray())
-            except np.linalg.LinAlgError as exc:
-                raise fail("singular_mass",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
-                           f"EigenSolver: la matriz de masa de los grados de libertad "
-                           f"con masa es singular ({exc}).") from exc
-            vals, phi_m = vals[:n_modes], vecs[:, :n_modes]
+            vals, phi_m = self._dense_problem(
+                K_hat, M_mm.toarray(), n_modes,
+                lambda exc: fail("singular_mass",
+                                 f"EigenSolver: la matriz de masa de los grados de libertad "
+                                 f"con masa es singular ({exc})."))
         else:
             vals, phi_m = self._condensed_arpack(K, M, K_mm, K_mz, K_zm, M_mm,
                                                  lu_zz, mass, n_modes, fail)

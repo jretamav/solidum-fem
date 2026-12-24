@@ -424,7 +424,7 @@ Un `damping` de 1 o más se rechaza al leer el archivo (la correlación CQC supo
 
 Independiente de cualquier solver: todos los elementos del catálogo soportan `compute_mass_matrix(lumping="lumped")`. El esquema se elige por familia:
 
-- **Sólidos isoparamétricos** (Tri3, Quad4, Tri6, Quad8, Quad9): **HRZ canónico** (Hinton-Rock-Zienkiewicz 1976) centralizado en `solidum.math.mass_lumping.lump_hrz`. Preserva masa total y proporcionalidad diagonal; evita masas negativas en elementos de orden superior.
+- **Sólidos isoparamétricos** (Tri3, Quad4, Tri6, Quad8, Quad9): **HRZ canónico** (Hinton-Rock-Zienkiewicz 1976) centralizado en `solidum.math.mass_lumping.lump_hrz`. Preserva masa total y proporcionalidad diagonal; evita masas negativas en elementos de orden superior. Un elemento sin masa propia (`density: 0.0`) tiene la matriz concentrada nula, como la consistente.
 - **Barras y cables de dos nodos** (Truss, Cable): $\rho AL/2$ por grado de libertad traslacional y nodo.
 - **Barras de tres nodos** (`Truss2D3`, `Truss3D3`): $\rho AL\cdot(1/6,\ 1/6,\ 2/3)$ en los extremos y el nodo intermedio, por componente (la cuadratura de Lobatto de 3 puntos y HRZ coinciden).
 - **Marcos Euler-Bernoulli** (`Frame2DEuler`, `Frame2DEulerCorot`, `Frame3D`): **HRZ** de la masa consistente — $\rho AL/2$ traslacional y $\rho AL^3/78$ en cada giro de flexión por nodo; en `Frame3D`, además, $\rho J_p L/2$ en el giro de torsión ($J_p = I_y + I_z$). Como la hipótesis de Euler-Bernoulli desprecia la inercia rotatoria de la sección, ni la masa consistente ni la concentrada dependen de $I$ (salvo la torsión de `Frame3D`).

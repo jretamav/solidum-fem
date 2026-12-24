@@ -3,7 +3,8 @@ paso 3b).
 
 Sobre unos modelos base, cada hoja y cada nodo de los subárboles cubiertos
 (:data:`COVERED`, las fases i–iv del lector: geometría, familias, malla,
-interfaces y restricciones; y los solvers y las etapas, paso 4) se cambia por
+interfaces y restricciones; los solvers y las etapas, paso 4; los apoyos, las
+cargas, las masas y los módulos de usuario, paso 5a) se cambia por
 un valor del tipo equivocado, no finito o fuera de dominio, se quita o se
 duplica; el solver de cada etapa se sustituye además por el de cada solver
 registrado (mutaciones derivadas, paso 4). La corrida, por
@@ -223,56 +224,45 @@ output: {file_name: m, log_level: ERROR}
 BASES_PASO4 = ROOT / "tests" / "data" / "barrido_paso4"
 for _ruta in sorted(BASES_PASO4.glob("*.yaml")):
     BASES[f"p4_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
+#: Modelos base del paso 5a: apoyos, cargas puntuales y distribuidas, masas,
+#: restricciones multipunto y un módulo de usuario, en el nivel raíz y en las
+#: etapas (``informes/prototipos_2026-12-23/paso5_adr0049/bases/``).
+BASES_PASO5 = ROOT / "tests" / "data" / "barrido_paso5"
+for _ruta in sorted(BASES_PASO5.glob("*.yaml")):
+    BASES[f"p5_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
 
 #: Subárboles del YAML que cubre el barrido: los de las fases i–iv del lector
-#: (ADR 0049, paso 3) y los solvers y las etapas (paso 4). El paso 5
-#: (selectores, cargas, salida, expresiones) añade el resto.
+#: (ADR 0049, paso 3), los solvers y las etapas (paso 4) y los apoyos, las
+#: cargas, las masas y los módulos de usuario (paso 5a). El paso 5b añade la
+#: salida.
 COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_materials",
            "elements", "mesh", "mesh_element", "mesh_material", "mesh_thickness",
            "mesh_quadrature", "mesh_kinematics", "mesh_physical_groups", "interfaces",
-           "constraints", "solver", "stages")
-
-#: Subrutas de los subárboles cubiertos que son de un paso posterior: las
-#: cargas y los apoyos por nodo de cada etapa (fase v, selectores: paso 5),
-#: con una mutación testigo que hoy termina con traza; si deja de hacerlo, la
-#: entrada es obsoleta y se borra
-#: (:func:`test_cada_subruta_pendiente_tiene_todavia_su_testigo`).
-PENDING_SUBROUTES = {
-    "loads": ("p4_etapas_estatica_perturbacion_modal", "stages.0.loads.point_loads.='abc'"),
-    "boundary_conditions_by_node": ("p4_etapas_estatica_perturbacion_modal",
-                                    "stages.0.boundary_conditions_by_node.0.='abc'"),
-}
-
+           "constraints", "solver", "stages",
+           "boundary_conditions", "boundary_conditions_by_node",
+           "boundary_conditions_by_coord", "boundary_conditions_by_group",
+           "point_loads", "point_loads_by_node", "point_loads_by_coord", "point_loads_by_group",
+           "linear_constraints", "nodal_masses", "nodal_masses_by_group",
+           "nodal_masses_by_coord", "body_force", "gravity", "tractions", "tractions_by_group",
+           "line_loads", "thermal_loads", "user_modules")
 
 def _pending(route) -> bool:
-    """¿La ruta es de una subruta pendiente (las cargas y los apoyos de una
-    etapa) o del interior del solver de una etapa? Éste no se muta campo a
+    """¿La ruta es del interior del solver de una etapa? No se muta campo a
     campo: lo cubren las bases de un solo solver y las mutaciones derivadas
-    (revisión del plan del paso 4, K12)."""
-    if len(route) >= 3 and route[0] == "stages" and route[2] in PENDING_SUBROUTES:
-        return True
+    (revisión del plan del paso 4, K12). Las cargas y los apoyos de las etapas
+    sí se mutan desde el paso 5a."""
     return len(route) >= 4 and route[0] == "stages" and route[2] == "solver"
 
-#: Funciones de Solidum cuyo error sin la marca se tolera todavía, con la
-#: mutación que hoy llega a ella (su testigo) y el patrón de las etiquetas de
-#: las mutaciones que la toleran (una regresión de otra mutación que acabe en
-#: la misma función no se tolera; revisión del diff del paso 3b, I12). Son de
-#: la fase v del lector (selectores de los apoyos), que cubre el paso 5: un
-#: modelo sin elementos deja los apoyos sin su grado de libertad y un grupo de
-#: la malla quitado deja un apoyo sin su grupo. Una exclusión que ya no recibe
-#: a su testigo es obsoleta y se borra
-#: (:func:`test_cada_exclusion_del_barrido_tiene_todavia_su_testigo`).
-EXCLUDED = {
-    # Un nodo movido sobre otro colapsa un borde con flujo térmico (las cargas
-    # se resuelven en la fase v: paso 5).
-    "solidum.math.distributed_loads:edge_load":
-        ("p4_theta_termico", "nodes.5.coords.1.=0", r"^nodes\.\d+\.coords\.\d\.="),
-    "solidum.utils.yaml_parser:YamlParser._boundary_condition_targets.<locals>.checked":
-        ("marco_fibras", "elements.=[]", r"^elements\.(-0|=None|=\{\}|=\[\])$"),
-    "solidum.utils.yaml_parser:YamlParser._group_node_ids":
-        ("bloques_3d_tl", "mesh.structured.groups.-izq",
-         r"^mesh\.structured\.(-groups|groups\.(-\w+|=None|=\[\]))$"),
-}
+#: Funciones de Solidum cuyo error sin la marca se tolera todavía: ``clave
+#: "módulo:nombre" -> (modelo, mutación testigo, patrón de las etiquetas que
+#: la toleran)`` (una regresión de otra mutación que acabe en la misma función
+#: no se tolera; revisión del diff del paso 3b, I12). Una exclusión que ya no
+#: recibe a su testigo es obsoleta y se borra
+#: (:func:`test_cada_exclusion_del_barrido_tiene_todavia_su_testigo`). Desde
+#: el paso 5a, ninguna: las tres de la fase v (el borde colapsado de una carga,
+#: el apoyo sin su grado de libertad y el grupo quitado) salen al leer, y sus
+#: testigos están en :data:`FIXED_BUG_WITNESSES`.
+EXCLUDED: dict = {}
 
 #: Fallos de Solidum que el barrido encontró y que siguen sin corregir:
 #: ``(modelo, patrón de la etiqueta) -> razón``. El barrido no los cuenta como
@@ -294,6 +284,32 @@ FIXED_BUG_WITNESSES = [
     # con la clase del elemento de interfaz: AttributeError en la entrada
     # siguiente.
     ("bloques_opciones", "interfaces.dup0"),
+    # Paso 5a, antes exclusiones y subrutas pendientes (traza al calcular):
+    # un nodo movido sobre otro colapsa el borde con flujo térmico
+    # (ValueError de edge_load); un modelo sin elementos deja el apoyo sin su
+    # grado de libertad; el grupo quitado deja el apoyo sin su grupo; las
+    # cargas y los apoyos de una etapa que no son un mapa.
+    ("p4_theta_termico", "nodes.5.coords.1.=0"),
+    ("marco_fibras", "elements.=[]"),
+    ("bloques_3d_tl", "mesh.structured.groups.-izq"),
+    ("p4_etapas_estatica_perturbacion_modal", "stages.0.loads.point_loads.='abc'"),
+    ("p4_etapas_estatica_perturbacion_modal", "stages.0.boundary_conditions_by_node.0.='abc'"),
+    # Paso 5a, hallados por el barrido con las claves nuevas (traza antes):
+    # 'thermal_loads' que no es un mapa; una fuente sin lista de elementos;
+    # ids de elemento que no son números (fuente térmica, flujo, tracción,
+    # carga de línea); un campo b(x) de 3 componentes sobre elementos 2D; un
+    # modal denso que LAPACK no resuelve (E enorme); la masa concentrada de
+    # elementos sin densidad propia (density: 0 con 'lumped').
+    ("p4_theta_termico", "thermal_loads.='abc'"),
+    ("p4_theta_termico", "thermal_loads.body_source.=5"),
+    ("p5_termico_grupos", "thermal_loads.body_source.1.elements.0.=[1, 2]"),
+    ("p4_theta_termico", "thermal_loads.boundary_flux.0.element.={'a': 1}"),
+    ("p5_selectores_solido", "tractions.0.element.=[1, 2]"),
+    ("p5_marco_lineas", "line_loads.0.elements.ids.=5"),
+    ("p5_marco_lineas", "line_loads.2.elements.id.=[1, 2]"),
+    ("p5_selectores_solido", "body_force.dup0"),
+    ("p5_masas_modal", "materials.0.E.=1e+308"),
+    ("p5_masas_modal", "materials.0.density.=0"),
 ]
 
 
@@ -571,35 +587,22 @@ def test_fallo_corregido_del_barrido_termina_en_0_2_o_3(model, label, tmp_path):
     assert code in (0, 2, 3)
 
 
-@pytest.mark.parametrize("key", sorted(EXCLUDED))
-def test_cada_exclusion_del_barrido_tiene_todavia_su_testigo(key, tmp_path):
+def test_cada_exclusion_del_barrido_tiene_todavia_su_testigo(tmp_path):
     """Una exclusión que ya no recibe la traza de su testigo es obsoleta: se
     borra de :data:`EXCLUDED` (el barrido no debe tolerar más de lo que
-    necesita)."""
-    model, label, pattern = EXCLUDED[key]
-    assert re.search(pattern, label), (key, label, pattern)
-    base = _load(BASES[model])
-    found = {lab: data for lab, data in mutations(base)}
-    assert label in found, f"el testigo {model}: {label} ya no es una mutación del barrido"
-    code, exc = _run(_dump(found[label]), tmp_path)
-    assert exc is not None, (f"exclusión obsoleta: {key} (el testigo {model}: {label} termina "
-                             f"con el código {code}); bórrela de EXCLUDED")
-    assert _exclusion_of(_deepest_solidum_function(exc)) == key, (
-        f"exclusión obsoleta: el testigo de {key} falla ahora en "
-        f"{_deepest_solidum_function(exc)}: {exc}")
-
-
-@pytest.mark.parametrize("subroute", sorted(PENDING_SUBROUTES))
-def test_cada_subruta_pendiente_tiene_todavia_su_testigo(subroute, tmp_path, monkeypatch):
-    """Una subruta pendiente (paso 5) sigue teniendo una mutación que termina
-    con traza; si ya no, la subruta está cubierta y se quita de
-    :data:`PENDING_SUBROUTES` (revisión del plan del paso 4, K12)."""
-    model, label = PENDING_SUBROUTES[subroute]
-    monkeypatch.setattr(sys.modules[__name__], "_pending", lambda route: False)
-    found = {lab: data for lab, data in mutations(_load(BASES[model]), "stages")}
-    code, exc = _run(_dump(found[label]), tmp_path)
-    assert exc is not None, (f"{subroute}: su testigo {label} ya no termina con traza "
-                             f"(código {code}); quite la subruta de PENDING_SUBROUTES.")
+    necesita). Una sola prueba que recorre la tabla: vacía, no hay nada que
+    comprobar (y no queda una prueba omitida)."""
+    for key, (model, label, pattern) in sorted(EXCLUDED.items()):
+        assert re.search(pattern, label), (key, label, pattern)
+        base = _load(BASES[model])
+        found = {lab: data for lab, data in mutations(base)}
+        assert label in found, f"el testigo {model}: {label} ya no es una mutación del barrido"
+        code, exc = _run(_dump(found[label]), tmp_path)
+        assert exc is not None, (f"exclusión obsoleta: {key} (el testigo {model}: {label} "
+                                 f"termina con el código {code}); bórrela de EXCLUDED")
+        assert _exclusion_of(_deepest_solidum_function(exc)) == key, (
+            f"exclusión obsoleta: el testigo de {key} falla ahora en "
+            f"{_deepest_solidum_function(exc)}: {exc}")
 
 
 @pytest.mark.parametrize("where,old,new", [
@@ -651,6 +654,25 @@ def test_las_bases_contienen_todas_las_claves_de_la_malla_y_de_las_interfaces():
                 | set(YamlParser._INTERFACE_KEYS) | set(YamlParser._MESH_OPTIONAL)
                 | set(YamlParser._MESH_RECIPE))
     assert not expected - present, sorted(expected - present)
+
+
+def test_las_bases_contienen_cada_bloque_de_nodos_y_de_cargas_en_la_raiz_y_en_las_etapas():
+    """Cada bloque que selecciona nodos (apoyos, cargas puntuales, masas) y
+    cada bloque de carga está en alguna base, en el nivel raíz; los apoyos y
+    las cargas, también dentro de una etapa (paso 5a). Las tablas salen del
+    lector: un bloque nuevo sin base hace fallar la prueba."""
+    root, staged = set(), set()
+    for text in BASES.values():
+        data = _load(text)
+        root.update(data)
+        for stage in data.get("stages") or []:
+            staged.update(stage)
+            staged.update(stage.get("loads") or {})
+    expected_root = (set(YamlParser._NODE_BLOCKS) | set(YamlParser._LOAD_KEYS)
+                     | {"linear_constraints", "user_modules"})
+    assert not expected_root - root, sorted(expected_root - root)
+    expected_staged = set(YamlParser._BC_BLOCKS) | set(YamlParser._POINT_LOAD_BLOCKS)
+    assert not expected_staged - staged, sorted(expected_staged - staged)
 
 
 # Referencia a un id de otra familia (revisión del plan del paso 2b, R8): un

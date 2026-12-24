@@ -21,13 +21,19 @@ def main(argv=None) -> int:
     ap.add_argument("modelo", help="archivo YAML del modelo (ya resuelto)")
     args = ap.parse_args(argv)
     ruta = Path(args.modelo)
-    if not ruta.is_file():
-        print(f"[!] No se encontró el archivo {ruta}", file=sys.stderr)
-        return 1
-    import yaml
+    from solidum.core.errors import ModelInputError
     from solidum.post import ResultFiles, make_plots, validate_plots_block
-    with open(ruta, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    from solidum.utils.yaml_parser import read_yaml_file
+    # El mismo lector que ``solidum`` (ADR 0049, punto 10): un archivo que no
+    # existe o que no es un YAML válido es un dato inválido, con código 2.
+    try:
+        data = read_yaml_file(ruta) or {}
+    except ModelInputError as exc:
+        print("[!] " + "\n  ".join(exc.problems), file=sys.stderr)
+        return 2
+    if not isinstance(data, dict):
+        print(f"[!] {ruta.name} no tiene formato de mapa clave-valor.", file=sys.stderr)
+        return 2
     plots = (data.get("output") or {}).get("plots")
     if not plots:
         print(f"[!] {ruta.name} no declara output.plots.", file=sys.stderr)

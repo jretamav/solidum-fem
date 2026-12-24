@@ -24,7 +24,11 @@ from typing import NamedTuple
 
 import numpy as np
 
+from solidum.core.dof_names import element_dimension
+from solidum.core.errors import try_build
 from solidum.utils.expressions import ExpressionError, load_field
+from solidum.utils.element_selection import element_ids
+from solidum.utils.node_selection import missing_group_problem
 
 
 class BoundaryLoad(NamedTuple):
@@ -57,10 +61,6 @@ _ENTITIES = {"edge": "EDGE_NODES", "face": "FACE_NODES"}
 _OPTION_KEYS = {"mechanical": frozenset({"follower"}), "thermal": frozenset()}
 
 
-def _dimension(element) -> int:
-    return 3 if "uz" in getattr(element, "DOF_NAMES", ()) else 2
-
-
 def _follower_value(spec: dict, context: str):
     """Presión seguidora de ``spec``: constante o campo ``p(X)`` de la
     posición de referencia (Q1 del ADR 0047). La normal no se admite: cambia
@@ -68,18 +68,19 @@ def _follower_value(spec: dict, context: str):
     (texto E1)."""
     try:
         return load_field(spec["pressure"], 1, normal=False, context=context)
-    except ExpressionError as without_normal:
-        try:
-            load_field(spec["pressure"], 1, normal=True, context=context)
-        except ExpressionError:
-            # Tampoco con la normal: el error de la expresión, con los
-            # nombres que admite la presión seguidora.
-            raise without_normal from None
-        raise ExpressionError(
-            f"{context}: la presión seguidora no admite 'nx', 'ny' ni 'nz' en su expresión: la "
-            "normal cambia al deformarse la cara, y no está definido si se refiere a la inicial "
-            "o a la actual. Use una expresión de 'x', 'y', 'z' (posición inicial) o declare "
-            "follower: false para una presión muerta.") from None
+    except ExpressionError as exc:
+        without_normal = str(exc)
+    try:
+        load_field(spec["pressure"], 1, normal=True, context=context)
+    except ExpressionError:
+        # Tampoco con la normal: el error de la expresión, con los nombres
+        # que admite la presión seguidora.
+        raise ExpressionError(without_normal) from None
+    raise ExpressionError(
+        f"{context}: la presión seguidora no admite 'nx', 'ny' ni 'nz' en su expresión: la "
+        "normal cambia al deformarse la cara, y no está definido si se refiere a la inicial "
+        "o a la actual. Use una expresión de 'x', 'y', 'z' (posición inicial) o declare "
+        "follower: false para una presión muerta.")
 
 
 def _value(spec: dict, family: str, element, context: str):
@@ -88,7 +89,7 @@ def _value(spec: dict, family: str, element, context: str):
         q = spec["q"] if "q" in spec else spec["value"]
         return load_field(q, 1, normal=True, context=context)
     if "t" in spec:
-        return load_field(spec["t"], _dimension(element), normal=True, context=context)
+        return load_field(spec["t"], element_dimension(element), normal=True, context=context)
     p = load_field(spec["pressure"], 1, normal=True, context=context)
     if callable(p):
         return lambda x, n: -p(x, n) * np.asarray(n, dtype=np.float64)
@@ -188,14 +189,9 @@ def _group_entities(domain, group, family: str, context: str, errors: list) -> l
     """Bordes o caras de contorno que forman el grupo físico ``group``: las
     celdas del grupo que coinciden, por sus nodos, con la entidad de un único
     elemento."""
-    cells = getattr(domain, "physical_group_cells", None)
-    if not cells:
-        errors.append(f"{context}: el modelo no tiene grupos físicos (sólo los aporta una "
-                      "malla gmsh vía 'mesh').")
-        return []
+    cells = getattr(domain, "physical_group_cells", None) or {}
     if group not in cells:
-        errors.append(f"{context}: grupo físico {group!r} inexistente. Disponibles: "
-                      f"{sorted(cells)}.")
+        errors.append(missing_group_problem(context, group, cells))
         return []
     index = _entity_index(domain, family)
     found, missing, interior = [], 0, 0
@@ -259,7 +255,11 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
             errors.append(f"{ctx}: claves no admitidas {sorted(unknown)}; se admiten 'element', "
                           f"'edge' o 'face' y {sorted(value_keys | _OPTION_KEYS[family])}.")
             continue
-        el = domain.elements.get(spec.get("element"))
+        ids, problems = element_ids(spec.get("element"), f"{ctx}.element", many=False)
+        if problems:
+            errors += problems
+            continue
+        el = domain.elements.get(ids[0])
         if el is None:
             errors.append(f"{ctx}: elemento {spec.get('element')!r} inexistente.")
             continue
@@ -289,6 +289,8 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
             loads.append(BoundaryLoad(el, method, k, value, kind, follows))
         except ExpressionError as exc:
             errors.append(str(exc))
+            continue
+        errors += degenerate_entities([(el, kind, k)], family, ctx)
     for spec in _group_specs(by_group, names[1], errors):
         group = spec.get("group_name")
         ctx = f"{names[1]}[{group!r}]"
@@ -312,7 +314,35 @@ def resolve_boundary_loads(domain, entries, by_group, family: str, names: tuple)
                 loads.append(BoundaryLoad(el, fam["methods"][kind], k, value, kind, follows))
         except ExpressionError as exc:
             errors.append(str(exc))
+            continue
+        errors += degenerate_entities(entities, family, ctx)
     return loads, errors
+
+
+def degenerate_entities(entities, family: str, context: str) -> list:
+    """Bordes o caras cargados que están degenerados (nodos coincidentes o
+    alineados), al leer (ADR 0049, paso 5): con la integración del cálculo
+    (``compute_edge_traction``, ``compute_face_flux``…) y una carga nula, así
+    que lo que la lectura acepta el cálculo lo integra. La malla puede pasar
+    la comprobación del Jacobiano en los puntos de integración del elemento y
+    tener colapsado un borde. Un problema por entrada, con el primer borde o
+    cara y cuántos más."""
+    methods = _FAMILIES[family]["methods"]
+    bad = []
+    for el, kind, k in entities:
+        # La carga nula con las componentes de la carga del elemento (las de
+        # ``_value``), no las del tipo de entidad: un borde de un elemento 3D
+        # recibe una tracción de 3 componentes.
+        zero = 0.0 if family == "thermal" else np.zeros(element_dimension(el))
+        _, problems = try_build(None, getattr(el, methods[kind]), k, zero)
+        if problems:
+            bad.append((el, kind, k, problems[0]))
+    if not bad:
+        return []
+    el, kind, k, text = bad[0]
+    what = "el borde" if kind == "edge" else "la cara"
+    more = f" También en {len(bad) - 1} más." if len(bad) > 1 else ""
+    return [f"{context}: {what} {k} del elemento {el.id}: {text}{more}"]
 
 
 _LINE_LOAD_KEYS = frozenset({"elements", "q", "q_local", "projected"})
@@ -362,15 +392,14 @@ def resolve_line_loads(domain, entries, name: str = "line_loads") -> tuple:
         if projected and local:
             errors.append(f"{ctx}: 'projected' sólo se admite con 'q' (ejes globales).")
             continue
-        try:
-            if "group" in sel:
-                elements = select_by_cells(domain, sel["group"],
-                                           lambda el: getattr(el, "LINE_LOADS", False),
-                                           f"{ctx}.elements")
-            else:
-                elements = select_elements(domain, sel, f"{ctx}.elements")
-        except ValueError as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-            errors.append(str(exc))
+        if "group" in sel:
+            elements, problems = select_by_cells(domain, sel["group"],
+                                                 lambda el: getattr(el, "LINE_LOADS", False),
+                                                 f"{ctx}.elements")
+        else:
+            elements, problems = select_elements(domain, sel, f"{ctx}.elements")
+        if problems:
+            errors += problems
             continue
         bad = [el for el in elements if not getattr(el, "LINE_LOADS", False)]
         if bad:
@@ -389,11 +418,11 @@ def resolve_line_loads(domain, entries, name: str = "line_loads") -> tuple:
         fields: dict = {}
         try:
             for el in elements:
-                d = _dimension(el)
+                d = element_dimension(el)
                 if d not in fields:
                     fields[d] = load_field(spec[key], d, normal=False, context=f"{ctx}.{key}")
                 loads.append((el, fields[d], local, projected))
-        except (ExpressionError, ValueError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
+        except ExpressionError as exc:
             errors.append(str(exc))
     return loads, errors
 
@@ -403,6 +432,9 @@ def resolve_body_sources(domain, sources) -> tuple:
     con ``Q`` constante o campo ``Q(x)``. Devuelve ``(fuentes, errores)``."""
     errors: list = []
     out: list = []
+    if sources and not isinstance(sources, list):
+        return [], ["thermal_loads.body_source: se esperaba una lista de fuentes {Q, elements?} "
+                    f"(se recibió {sources!r})."]
     for i, src in enumerate(sources or []):
         ctx = f"thermal_loads.body_source[{i}]"
         if not isinstance(src, dict):
@@ -417,6 +449,10 @@ def resolve_body_sources(domain, sources) -> tuple:
         if ids is None:
             elements = list(domain.elements.values())
         else:
+            ids, problems = element_ids(ids, f"{ctx}.elements", many=True)
+            if problems:
+                errors += problems
+                continue
             missing = [e for e in ids if e not in domain.elements]
             if missing:
                 errors.append(f"{ctx}: elementos inexistentes {missing}.")

@@ -218,7 +218,7 @@ class TestPorGrupo:
             leer(escribir(kirsch("tractions_by_group:\n  Placa: {t: [1.0, 0.0]}\n")))
 
     def test_grupo_inexistente(self, escribir):
-        with pytest.raises(YamlValidationError, match="inexistente.*Borde_Carga"):
+        with pytest.raises(YamlValidationError, match="no existe el grupo 'Borde'.*Borde_Carga"):
             leer(escribir(kirsch("tractions_by_group:\n  Borde: {t: [1.0, 0.0]}\n")))
 
 

@@ -97,6 +97,16 @@ class TestLumpHrzHelper(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no es positiva"):
             lump_hrz(M_c, total_mass=1.0, n_translational_dirs=1)
 
+    def test_un_elemento_sin_masa_propia_da_la_matriz_concentrada_nula(self):
+        """``density: 0.0`` (ADR 0008): la consistente es nula y la masa total
+        cero, así que la concentrada es nula (α·0), no el error de una matriz
+        mal construida (ADR 0049, paso 5a). Con masa total positiva, la matriz
+        nula sigue siendo el error de arriba."""
+        M_l = lump_hrz(np.zeros((4, 4)), total_mass=0.0, n_translational_dirs=2)
+        np.testing.assert_array_equal(M_l, np.zeros((4, 4)))
+        with self.assertRaisesRegex(ValueError, "no es positiva"):
+            lump_hrz(np.zeros((4, 4)), total_mass=2.0, n_translational_dirs=2)
+
 
 # ---------------------------------------------------------------------------
 # Truss / Cable — fórmula nodal directa

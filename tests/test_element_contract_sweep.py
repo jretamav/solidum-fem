@@ -1008,6 +1008,60 @@ class TestValidacionDefensiva(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
         return self.construir(nombre, clase=_ConMaterialCambiado)
 
 
+class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
+    """El método de una carga de contorno (``compute_edge_traction``,
+    ``compute_face_traction``, ``compute_edge_flux``, ``compute_face_flux``)
+    es el que usa la lectura del YAML para comprobar la geometría de cada
+    borde o cara cargados, con una carga nula de las componentes del elemento
+    (``yaml_loads.degenerate_entities``; ADR 0049, paso 5a): con ella devuelve
+    ceros, y un borde o una cara colapsados son un dato inválido con la marca
+    de entrada, no una traza."""
+
+    def _metodos(self, el):
+        from solidum.core.dof_names import element_dimension
+        from solidum.utils.yaml_loads import _ENTITIES, _FAMILIES
+        for family, fam in _FAMILIES.items():
+            for kind, method in fam["methods"].items():
+                if hasattr(el, method):
+                    zero = 0.0 if family == "thermal" else np.zeros(element_dimension(el))
+                    yield method, len(getattr(el, _ENTITIES[kind], None) or ()), zero
+
+    def test_con_carga_nula_devuelve_ceros(self):
+        vistos = 0
+        for nombre in self.nombres_barrido():
+            el = self.construir(nombre)
+            for method, n, zero in self._metodos(el):
+                for k in range(n):
+                    vistos += 1
+                    f = np.asarray(getattr(el, method)(k, zero), dtype=float)
+                    self.assertTrue(np.all(f == 0.0), f"{nombre}.{method}({k})")
+        self.assertGreater(vistos, 0)
+
+    def test_una_entidad_colapsada_es_un_dato_invalido(self):
+        from solidum.core.errors import InvalidParameterError
+        from solidum.utils.yaml_loads import _ENTITIES
+        vistos = 0
+        for nombre in self.nombres_barrido():
+            el = self.construir(nombre)
+            for method, n, zero in self._metodos(el):
+                if not n:
+                    continue
+                kind = "edge" if "edge" in method else "face"
+                local = getattr(el, _ENTITIES[kind])[0]
+                punto = list(el.nodes[local[0]].coordinates)
+                guardadas = [list(el.nodes[j].coordinates) for j in local]
+                for j in local:
+                    el.nodes[j].coordinates = list(punto)
+                try:
+                    with self.assertRaises(InvalidParameterError, msg=f"{nombre}.{method}"):
+                        getattr(el, method)(0, zero)
+                    vistos += 1
+                finally:
+                    for j, c in zip(local, guardadas):
+                        el.nodes[j].coordinates = c
+        self.assertGreater(vistos, 0)
+
+
 if __name__ == '__main__':
     unittest.main()
 

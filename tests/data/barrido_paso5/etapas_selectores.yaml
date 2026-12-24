@@ -1,0 +1,46 @@
+# Base del barrido de mutaciones (ADR 0049, paso 5a): apoyos y cargas de cada
+# forma dentro de las etapas. Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15).
+#   1. 'carga': apoyos por coordenada y por grupo, cargas por coordenada, por
+#      grupo, tracción y fuerza de cuerpo. NonlinearSolver.
+#   2. 'impuesto': desplazamiento impuesto por nodo y carga por nodo.
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
+mesh_element: Quad4
+mesh_thickness: 0.1
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 4}, y: {length: 1, n: 2}}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+      arriba: "near(y, 1)"
+boundary_conditions_by_group:
+  - {group_name: izq, ux: 0.0}
+stages:
+  - name: carga
+    boundary_conditions_by_coord:
+      rodillo: {coord: y, val: 0.0, uy: 0.0, tol: 1.0e-6}
+    boundary_conditions_by_group:
+      - {group_name: izq, uy: 0.0}
+    loads:
+      point_loads_by_coord:
+        x_max: {ux: 0.01}
+      point_loads_by_group:
+        arriba: {uy: -0.001}
+      tractions_by_group:
+        der: {t: [0.01, 0.0]}
+      body_force: [0.0, -0.01]
+    solver: {type: NonlinearSolver, num_steps: 2}
+  - name: impuesto
+    boundary_conditions_by_node:
+      - {node_id: 15, ux: 0.001}
+    boundary_conditions:
+      - {node_id: 10, uy: 0.0}
+    loads:
+      point_loads_by_node:
+        - {node_id: 13, uy: -0.001}
+      point_loads:
+        - {node_id: 12, uy: -0.001}
+    solver: {type: NonlinearSolver, num_steps: 2}
+output: {file_name: m, log_level: ERROR}

@@ -70,6 +70,7 @@ from pathlib import Path
 import numpy as np
 
 from solidum.core.element_forces import ElementForces
+from solidum.core.errors import InvalidParameterError
 from solidum.core.interface_material import all_component_names
 from solidum.core.load_vector import is_follower_load
 from solidum.core.point_quantity import (
@@ -1801,7 +1802,10 @@ class _ElementProbe:
 
     # -- selección ---------------------------------------------------------
     def _select(self, sel):
-        return select_elements(self.writer.domain, sel, self.ctx)
+        elements, problems = select_elements(self.writer.domain, sel, self.ctx)
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
+        return elements
 
     def _what(self) -> str:
         if self.var in FORCE_COMPONENTS:
@@ -1820,7 +1824,7 @@ class _ElementProbe:
         if self.var in FORCE_COMPONENTS:
             try:
                 ef = el.internal_forces(np.zeros(self.writer.domain.total_dofs))
-            except Exception:  # noqa: BLE001  # captura: sondeo de si un elemento admite la columna (salida; la revisa el paso 5 del ADR 0049)
+            except Exception:  # noqa: BLE001  # captura: sondeo de si un elemento admite la columna (salida; la revisa el paso 5b del ADR 0049)
                 return False
             return ef is not None and self.var in ef.components
         if point_quantity(el).kind == JUMP:
@@ -1987,7 +1991,9 @@ class _ZoneEnergy:
     def __init__(self, writer, sel: dict, ctx: str, which: str):
         from solidum.math.batch.family import _has_own_state
         self.which = which
-        elements = select_elements(writer.domain, sel, ctx)
+        elements, problems = select_elements(writer.domain, sel, ctx)
+        if problems:
+            raise InvalidParameterError.from_problems(problems)
         bad = [el.id for el in elements if not _is_interface(el) and (
                getattr(type(el), "BATCH_KINEMATICS", None) is None
                or getattr(el, "points", None) is None or _has_own_state(type(el))

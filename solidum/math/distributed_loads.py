@@ -31,6 +31,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from solidum.core.errors import InvalidParameterError
+
 # Gauss-Legendre de 3 puntos en [-1, 1]: exacta hasta grado 5, de sobra para
 # N_k·|dx/ds| con N_k cuadrática y borde recto (grado 3).
 _EDGE_POINTS, _EDGE_WEIGHTS = np.polynomial.legendre.leggauss(3)
@@ -91,15 +93,15 @@ def field_values(value, points, n_components: int, name: str, *extra) -> np.ndar
     if not callable(value):
         arr = np.asarray(value, dtype=np.float64).reshape(-1)
         if arr.size != n_components:
-            raise ValueError(f"La carga {name} tiene {arr.size} componentes; "
-                             f"se esperaban {n_components}.")
+            raise InvalidParameterError(f"la carga {name} tiene {arr.size} componentes; "
+                                        f"se esperaban {n_components}.")
         return np.broadcast_to(arr, (n_g, n_components))
     out = np.empty((n_g, n_components))
     for g in range(n_g):
         v = np.asarray(value(points[g], *(e[g] for e in extra)), dtype=np.float64).reshape(-1)
         if v.size != n_components:
-            raise ValueError(f"El campo {name} devolvió {v.size} componentes en "
-                             f"x = {points[g]}; se esperaban {n_components}.")
+            raise InvalidParameterError(f"el campo {name} devolvió {v.size} componentes en "
+                                        f"x = {points[g]}; se esperaban {n_components}.")
         out[g] = v
     return out
 
@@ -138,7 +140,9 @@ def edge_load(X: np.ndarray, t, n_components: int = 2) -> np.ndarray:
     g = dN @ X
     ds = np.hypot(g[:, 0], g[:, 1])
     if np.any(ds <= 0.0):
-        raise ValueError("Borde degenerado: nodos coincidentes.")
+        # Un dato de la malla (clase A del ADR 0049): la lectura lo comprueba
+        # con esta misma integración (``yaml_loads.degenerate_entities``).
+        raise InvalidParameterError("borde degenerado: nodos coincidentes.")
     normal = np.column_stack([g[:, 1], -g[:, 0]]) / ds[:, None]
     values = field_values(t, N @ X, n_components, "de borde", normal)
     return ((N * (ds * w)[:, None]).T @ values).reshape(-1)
@@ -159,6 +163,6 @@ def face_load(N: np.ndarray, dN: np.ndarray, w: np.ndarray, X: np.ndarray, t,
     c = np.cross(dN[:, 0, :] @ X, dN[:, 1, :] @ X)
     dA = np.linalg.norm(c, axis=1)
     if np.any(dA <= 0.0):
-        raise ValueError("Cara degenerada: nodos coincidentes o alineados.")
+        raise InvalidParameterError("cara degenerada: nodos coincidentes o alineados.")
     values = field_values(t, N @ X, n_components, "de cara", c / dA[:, None])
     return ((N * (dA * np.asarray(w))[:, None]).T @ values).reshape(-1)

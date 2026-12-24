@@ -1,0 +1,29 @@
+# Base del barrido de mutaciones (ADR 0049, paso 5a): cargas térmicas por
+# grupo y por elemento con expresiones, temperatura impuesta por grupo y por
+# coordenada. Placa de 2 x 1 con 4 x 2 Quad4Thermal. LinearSolver
+# (conducción estacionaria).
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0}
+mesh_element: Quad4Thermal
+mesh_thickness: 0.3
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 4}, y: {length: 1, n: 2}}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+boundary_conditions_by_group:
+  - {group_name: izq, T: 100.0}
+boundary_conditions_by_coord:
+  abajo: {coord: y, val: 0.0, T: 50.0, tol: 1.0e-6}
+thermal_loads:
+  body_source:
+    - {Q: "1000.0*(1 + x)"}
+    - {Q: 500.0, elements: [1, 2]}
+  boundary_flux:
+    - {element: 8, edge: 1, q: 50.0}
+  boundary_flux_by_group:
+    der: {q: "20*(1 + y)"}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

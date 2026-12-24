@@ -7,6 +7,7 @@ import numpy as np
 from typing import NamedTuple
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
+from solidum.core.dof_names import element_dimension
 from collections.abc import Hashable
 from solidum.core.domain import Domain, coordinates_problem
 from solidum.core.errors import (FailedReference, InvalidParameterError, ModelInputError,
@@ -14,12 +15,16 @@ from solidum.core.errors import (FailedReference, InvalidParameterError, ModelIn
 from solidum.core.element import Element
 from solidum.core.load_vector import has_load
 from solidum.core.parameters import (Positive, ScalarSpec, accepted_arguments,
-                                     check_arguments, check_value, integer_id,
+                                     check_arguments, check_value, float_array, integer_id,
                                      required_argument)
 from solidum.autodiscover import initialize as _ensure_registries_initialized
 from solidum.logging import get_logger
 from solidum.math.assembly import _constraint_cycles
+from solidum.math.solvers._shared import stage_place
 from solidum.user import available_user_modules, load_user_module
+from solidum.utils.node_selection import (COORD_KEYS, COORD_LOCS, dof_targets, nodes_by_coord,
+                                          nodes_by_group, nodes_by_id, split_id_problem,
+                                          split_problem)
 from solidum.registry import (
     ConstraintRegistry,
     ElementRegistry,
@@ -78,6 +83,58 @@ class YamlValidationError(ModelInputError):
     @property
     def problems(self) -> list[str]:
         return list(self.errors)
+
+
+#: Un número escrito entre comillas (``'1.5e3'``): un texto, no un número.
+_QUOTED_NUMBER = re.compile(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*")
+
+
+class ModelFileNotFoundError(YamlValidationError, FileNotFoundError):
+    """El archivo del modelo no existe (ADR 0049, punto 10): un error del
+    dato, con la marca de entrada (código 2). Conserva ``FileNotFoundError``
+    (con ``errno`` y ``filename``) para los guiones que la capturan."""
+
+    # El texto es el de la marca, no el de ``OSError`` ("[Errno 2] …").
+    __str__ = BaseException.__str__
+
+    def __init__(self, path):
+        import errno
+        name = os.fspath(path)
+        YamlValidationError.__init__(self, [f"no existe el archivo del modelo '{name}'."])
+        self.errno = errno.ENOENT
+        self.strerror = os.strerror(errno.ENOENT)
+        self.filename = name
+
+
+def read_yaml_file(path) -> object:
+    """Lee y carga el YAML de ``path`` con el cargador de Solidum. Un archivo
+    que no existe, que no se puede leer, que no está en UTF-8 o que no es un
+    YAML válido es un error del dato (ADR 0049, punto 10), con la línea y la
+    columna donde está el problema."""
+    name = os.path.basename(os.fspath(path))
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+    except FileNotFoundError:
+        raise ModelFileNotFoundError(path) from None
+    except OSError as exc:  # captura: un directorio o sin permiso de lectura: dato inválido
+        raise YamlValidationError([f"{name}: no se puede leer el archivo ({exc.strerror})."]) from None
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        line = raw.count(b'\n', 0, exc.start) + 1
+        raise YamlValidationError([
+            f"{name}, línea {line}: el archivo no está en UTF-8 (byte {raw[exc.start]:#04x} "
+            f"no válido); guárdelo con la codificación UTF-8."]) from None
+    try:
+        return yaml.load(text, Loader=_SolidumLoader)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, 'problem_mark', None)
+        where = f"{name}, línea {mark.line + 1}, columna {mark.column + 1}" if mark else name
+        problem = getattr(exc, 'problem', None) or str(exc).splitlines()[0]
+        context = getattr(exc, 'context', None)
+        extra = f" ({context})" if context else ""
+        raise YamlValidationError([f"{where}: no es un YAML válido: {problem}{extra}."]) from None
 
 
 from solidum.core.element import BATCH_FORMULATIONS, TOTAL_LAGRANGIAN  # noqa: E402
@@ -358,19 +415,38 @@ def solver_kwargs(solver_cls, cfg: dict) -> tuple[dict, list[str]]:
 class YamlParser:
     """Lector automatizado de modelos estructurales desde archivos YAML."""
 
-    # Claves de control de una entrada ``*_by_coord`` (el resto son DOFs).
-    _COORD_KEYS = ('tol', 'coord', 'val', 'loc')
-    _COORD_LOCS = ('x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max')
+    # Bloques del YAML que seleccionan nodos (ADR 0049, punto 8): bloque → tipo
+    # de selector. El orden de cada tabla es el de aplicación, del que depende
+    # la suma de las cargas y de las masas (resultados bit a bit): apoyos y
+    # cargas, por nodo, por coordenada y por grupo; masas, por nodo, por grupo
+    # y por coordenada.
+    _BC_BLOCKS = {'boundary_conditions': 'id', 'boundary_conditions_by_node': 'id',
+                  'boundary_conditions_by_coord': 'coord',
+                  'boundary_conditions_by_group': 'group'}
+    _POINT_LOAD_BLOCKS = {'point_loads': 'id', 'point_loads_by_node': 'id',
+                          'point_loads_by_coord': 'coord', 'point_loads_by_group': 'group'}
+    _NODAL_MASS_BLOCKS = {'nodal_masses': 'id', 'nodal_masses_by_group': 'group',
+                          'nodal_masses_by_coord': 'coord'}
+    _NODE_BLOCKS = {**_BC_BLOCKS, **_POINT_LOAD_BLOCKS, **_NODAL_MASS_BLOCKS}
+    # Claves de selector de cada tipo; las demás claves de una entrada son
+    # grados de libertad.
+    _SELECTOR_KEYS = {'id': ('node_id',), 'coord': COORD_KEYS, 'group': ('group_name',)}
+    # Toda clave de selector de nodos del archivo (también las de la historia):
+    # en una entrada de otro tipo es un error, no un grado de libertad
+    # (revisión del plan del paso 5, T11).
+    _ANY_SELECTOR_KEY = frozenset({'node_id', 'node', 'nodes', 'group_name', 'group', 'at',
+                                   *COORD_KEYS})
+    _SELECTOR_FORM = {
+        'id': "{node_id: <id>, <dof>: <valor>}",
+        'coord': "{loc: x_min, <dof>: <valor>} o {coord: x, val: <valor>, <dof>: <valor>}",
+        'group': "{group_name: <grupo>, <dof>: <valor>}",
+    }
     # Secciones de primer nivel propias del lector. Las de las familias de
     # material las declara cada registro (``Registry.YAML_SECTION``).
     _TOP_LEVEL_KEYS = frozenset({
         'nodes', 'elements', 'mesh', 'mesh_element', 'mesh_material', 'mesh_thickness',
         'mesh_quadrature', 'mesh_kinematics', 'mesh_physical_groups',
-        'boundary_conditions', 'boundary_conditions_by_node',
-        'boundary_conditions_by_coord', 'boundary_conditions_by_group',
-        'point_loads', 'point_loads_by_node', 'point_loads_by_coord',
-        'point_loads_by_group', 'linear_constraints', 'nodal_masses', 'nodal_masses_by_group',
-        'nodal_masses_by_coord', 'body_force', 'gravity',
+        *_NODE_BLOCKS, 'linear_constraints', 'body_force', 'gravity',
         'tractions', 'tractions_by_group', 'line_loads',
         'thermal_loads', 'solver', 'output', 'user_modules', 'stages', 'constraints',
         'interfaces',
@@ -381,14 +457,10 @@ class YamlParser:
     _DISTRIBUTED_LOAD_KEYS = ('body_force', 'gravity', 'tractions', 'tractions_by_group',
                               'line_loads')
     # Bloques de carga: los del nivel raíz y los de ``loads`` de cada etapa.
-    _LOAD_KEYS = frozenset({
-        'point_loads', 'point_loads_by_node', 'point_loads_by_coord', 'point_loads_by_group',
-        *_DISTRIBUTED_LOAD_KEYS, 'thermal_loads',
-    })
+    _LOAD_KEYS = frozenset({*_POINT_LOAD_BLOCKS, *_DISTRIBUTED_LOAD_KEYS, 'thermal_loads'})
     # Bloques de apoyos y desplazamientos impuestos: los del nivel raíz y los
-    # de cada etapa estática (ADR 0026 §7).
-    _BC_KEYS = ('boundary_conditions', 'boundary_conditions_by_node',
-                'boundary_conditions_by_coord', 'boundary_conditions_by_group')
+    # de cada etapa estática (ADR 0026 §7), de la tabla de los selectores.
+    _BC_KEYS = tuple(_BC_BLOCKS)
     # Claves de una etapa (``stages``, ADR 0026 y 0029).
     _STAGE_KEYS = frozenset({'name', 'loads', 'solver', *_BC_KEYS})
     # Niveles que admite ``output.log_level`` (política del ADR 0025).
@@ -406,10 +478,10 @@ class YamlParser:
         self.thermal_body_sources = []  # Etapa 8 — fuente volumétrica Q
         self.thermal_boundary_fluxes = []  # Etapa 8 — flujo prescrito q̄
         self.solver_config = {}
-        self.point_loads = {}
-        self.point_loads_by_coord = {}
-        self.point_loads_by_group = {}
-        self.point_loads_by_node = []
+        # Cargas puntuales resueltas al leer (ADR 0049, punto 8): ternas
+        # ``(nodo, dof, valor)`` en el orden en que se suman (nodos, no
+        # índices: la numeración de los grados de libertad es posterior).
+        self.point_load_targets = []
         self.body_force = None  # np.ndarray (2,) o (3,), campo b(x) o None
         self.gravity = None     # np.ndarray (2,) o (3,) o None (ADR 0008)
         # Cargas distribuidas resueltas tras construir la malla (ADR 0023):
@@ -420,6 +492,7 @@ class YamlParser:
         self.line_loads = []
         self._stage_parsers = None
         self._stage_prescribed = {}     # apoyos resueltos de cada etapa (fase v)
+        self._stage_bc_targets = {}     # sus ternas (nodo, dof, valor), en orden
         self.thermal_source_loads = []
         self.thermal_flux_loads = []
         self.output_config = {}
@@ -439,8 +512,7 @@ class YamlParser:
 
     def parse(self) -> Domain:
         _log.info(f"Leyendo modelo desde: {self.filepath} ...")
-        with open(self.filepath, 'r', encoding='utf-8') as f:
-            data = yaml.load(f, Loader=_SolidumLoader)
+        data = read_yaml_file(self.filepath)
 
         if not isinstance(data, dict) or not data:
             raise YamlValidationError(["El archivo YAML está vacío o no tiene formato de mapa clave-valor."])
@@ -464,9 +536,8 @@ class YamlParser:
         ("interfaces y restricciones", ("_parse_interfaces", "_parse_constraints",
                                         "_check_kinematic_compatibility")),
         ("selectores, cargas, etapas y salida", (
-            "_parse_boundary_conditions", "_parse_linear_constraints", "_parse_nodal_masses",
-            "_parse_point_loads_config", "_parse_thermal_loads_config", "_parse_body_force",
-            "_parse_distributed_loads", "_parse_stages_and_output")),
+            "_parse_node_selectors", "_parse_linear_constraints", "_parse_thermal_loads_config",
+            "_parse_body_force", "_parse_distributed_loads", "_parse_stages_and_output")),
     )
 
     def _read_form(self, data: dict) -> None:
@@ -531,7 +602,7 @@ class YamlParser:
         out = []
         for i, (stage, plan, sp) in enumerate(zip(self.stages, self.stage_plan(),
                                                   self._stage_parsers)):
-            out.append((f"stages[{i}] ({stage['name']!r})", stage['solver'], sp, plan))
+            out.append((stage_place(i, stage['name']), stage['solver'], sp, plan))
         return out
 
     def _check_solvers(self, assembler) -> None:
@@ -778,17 +849,16 @@ class YamlParser:
             ]
             # Al leer, no a media corrida: grupo, nodo o DOF inexistente en
             # los apoyos de una etapa, etapa que no los admite, esclavo de una
-            # restricción lineal.
+            # restricción lineal; y las cargas de cada etapa (ADR 0044 §4;
+            # ADR 0049, paso 5a), con el prefijo de su etapa. Los apoyos y las
+            # cargas son independientes: sus errores salen juntos (revisión del plan del paso 5, T13).
             errors = (self._stage_boundary_condition_errors()
                       + self._stage_branch_name_errors())
-            if errors:
-                raise YamlValidationError(errors)
-            # Las cargas distribuidas de cada etapa, también al leer (ADR 0044
-            # §4), con el prefijo de su etapa en los mensajes.
-            self._stage_parsers, errors = [], []
+            self._stage_parsers = []
             for i, st in enumerate(self.stages):
                 try:
-                    self._stage_parsers.append(self._build_stage_parser(st, f"stages[{i}].loads."))
+                    self._stage_parsers.append(self._build_stage_parser(
+                        st, f"{stage_place(i, st['name'])}.loads."))
                 except YamlValidationError as exc:
                     errors.extend(exc.errors)
             if errors:
@@ -815,13 +885,22 @@ class YamlParser:
         return self._build_stage_parser(stage, "")
 
     def _build_stage_parser(self, stage: dict, prefix: str) -> "YamlParser":
+        """Lector de las cargas de una etapa, con ``prefix``
+        (``stages[i].loads.``) delante de sus problemas, que salen juntos."""
         import copy
         sp = copy.copy(self)
         loads = stage['loads']
-        sp._parse_point_loads_config(loads)
-        sp._parse_thermal_loads_config(loads)
-        sp._parse_body_force(loads)
-        sp._parse_distributed_loads(loads, prefix)
+        errors = []
+        for parse in (lambda: sp._parse_point_loads_config(loads, prefix),
+                      lambda: sp._parse_thermal_loads_config(loads, prefix),
+                      lambda: sp._parse_body_force(loads, prefix),
+                      lambda: sp._parse_distributed_loads(loads, prefix)):
+            try:
+                parse()
+            except YamlValidationError as exc:
+                errors.extend(exc.errors)
+        if errors:
+            raise YamlValidationError(errors)
         sp.solver_config = stage['solver']
         sp.stages = None
         sp._stage_parsers = None
@@ -831,10 +910,24 @@ class YamlParser:
         """Aplica al dominio los apoyos y desplazamientos impuestos de una etapa
         (ADR 0026 §7). El valor es el total al final de la etapa: el solver lo
         hace crecer desde el que había al empezarla. Lo no declarado sigue como
-        estaba, así que lo que impone una etapa sigue en las siguientes."""
-        for node, dof, value in self._boundary_condition_targets(
-                stage.get('boundary_conditions') or {}, f"{where}."):
+        estaba, así que lo que impone una etapa sigue en las siguientes. Los
+        destinos se resolvieron al leer (fase v), en el orden de aplicación."""
+        for node, dof, value in self._stage_targets(stage, where):
             node.fix_dof(dof, value)
+
+    def _stage_targets(self, stage: dict, where: str) -> list:
+        """Ternas ``(nodo, dof, valor)`` de los apoyos de ``stage``: las que
+        resolvió la lectura o, para una etapa que no viene de ella, resueltas
+        ahora (``YamlValidationError`` si tienen problemas)."""
+        for i, st in enumerate(self.stages or []):
+            if st is stage and i in self._stage_bc_targets:
+                return self._stage_bc_targets[i]
+        targets, problems = self._resolve_node_blocks(
+            stage.get('boundary_conditions') or {}, self._BC_BLOCKS, f"{where}.",
+            additive=False, what="el apoyo")
+        if problems:
+            raise YamlValidationError(problems)
+        return targets
 
     def restore_root_boundary_conditions(self) -> None:
         """Devuelve el dominio a los apoyos del nivel raíz: cada análisis por
@@ -880,7 +973,7 @@ class YamlParser:
         errors, seen = [], {}           # clave → (nombre de archivo, nombre de la etapa)
         for i in self.branch_stages():
             stage = self.stages[i]
-            where = f"stages[{i}] ({stage['name']!r})"
+            where = stage_place(i, stage['name'])
             name = branch_file_name(stage['name'])
             if not name:
                 errors.append(f"{where}: una perturbación (un análisis lineal sobre una etapa) "
@@ -944,12 +1037,13 @@ class YamlParser:
         pendiente); un grado de libertad esclavo de una restricción lineal."""
         errors = []
         self._stage_prescribed = {}
+        self._stage_bc_targets = {}
         slaves = {(s['slave'][0], s['slave'][1])
                   for s in getattr(self.domain, 'linear_constraints', [])}
         for i, (stage, (cls, kind, perturbation, _)) in enumerate(zip(self.stages, self.stage_plan())):
             if not stage['boundary_conditions']:
                 continue
-            where = f"stages[{i}] ({stage['name']!r}, {cls.__name__})"
+            where = f"{stage_place(i, stage['name'])}: {cls.__name__}"
             if kind != 'static' or perturbation:
                 if not perturbation:
                     what = f"un análisis {kind!r}"
@@ -963,14 +1057,16 @@ class YamlParser:
                     f"Cambiarlos en ella es una decisión física pendiente (cómo varía el "
                     f"valor impuesto en el tiempo, o sobre qué estado se linealiza). "
                     f"Declárelos en el nivel raíz o en una etapa estática anterior.")
-            try:
-                targets = list(self._boundary_condition_targets(
-                    stage['boundary_conditions'], f"stages[{i}]."))
-            except (ValueError, YamlValidationError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-                errors.append(str(exc))
+            targets, problems = self._resolve_node_blocks(
+                stage['boundary_conditions'], self._BC_BLOCKS, f"{stage_place(i, stage['name'])}.",
+                additive=False, what="el apoyo")
+            if problems:
+                errors.extend(problems)
                 continue
             # Destinos resueltos de la etapa: la fase (vi) acumula los apoyos
-            # sin tocar el dominio (revisión del plan del paso 4, K1).
+            # sin tocar el dominio (revisión del plan del paso 4, K1), y el
+            # cálculo los aplica sin volver a resolverlos.
+            self._stage_bc_targets[i] = targets
             self._stage_prescribed[i] = {(n.id, d) for n, d, _ in targets}
             tied = sorted({(n.id, d) for n, d, _ in targets if (n.id, d) in slaves})
             if tied:
@@ -991,8 +1087,7 @@ class YamlParser:
         grado de libertad esté libre."""
         pairs = set()
         for i, stage in enumerate(self.stages or []):
-            for node, dof, _ in self._boundary_condition_targets(
-                    stage.get('boundary_conditions') or {}, f"stages[{i}]."):
+            for node, dof, _ in self._stage_targets(stage, stage_place(i, stage['name'])):
                 pairs.add((node.id, dof))
         return pairs
 
@@ -1250,19 +1345,9 @@ class YamlParser:
         # --- Archivo de malla inexistente ---
         errors.extend(self._mesh_file_problems(data))
 
-        # --- Boundary conditions (por nodo) ---
-        errors.extend(self._validate_bc_node_refs(data, known_node_ids))
-
-        # --- Cargas puntuales (por nodo) ---
-        for load in (data.get('point_loads', []) or []) + (data.get('point_loads_by_node', []) or []):
-            if not isinstance(load, dict):
-                errors.append("point_loads: cada entrada debe ser un diccionario.")
-                continue
-            nid = load.get('node_id')
-            if nid is None:
-                errors.append("point_loads: una entrada no tiene 'node_id'.")
-            elif known_node_ids and nid not in known_node_ids:
-                errors.append(f"point_loads: 'node_id={nid}' no existe en el bloque 'nodes'.")
+        # --- Apoyos, cargas puntuales y masas de nudo: forma de los bloques que
+        # seleccionan nodos (ADR 0049, punto 8) ---
+        errors.extend(self._node_blocks_problems(data, self._NODE_BLOCKS, "", known_node_ids))
 
         # --- Restricciones afines lineales (MPC, ADR 0004 fase 2) ---
         # Forma y tipos aquí; lo que exige el modelo construido (DOF
@@ -1277,9 +1362,6 @@ class YamlParser:
         # --- Interfaces de espesor nulo (ADR 0043 §6) ---
         errors.extend(self._validate_interfaces_shape(
             data.get('interfaces'), known_ids.get('interface_materials', set()), has_mesh))
-
-        # --- Masas de nudo (ADR 0024) ---
-        errors.extend(self._validate_nodal_masses_shape(data, known_node_ids))
 
         # --- Salida: nivel de registro ---
         output = data.get('output')
@@ -1303,27 +1385,150 @@ class YamlParser:
 
         return errors
 
-    @staticmethod
-    def _validate_bc_node_refs(data: dict, known_node_ids: set, prefix: str = "") -> list:
-        """Forma de los apoyos por nodo del nivel raíz o de una etapa: cada
-        entrada con un ``node_id`` del bloque ``nodes`` (con malla externa los
-        ids se comprueban al aplicarlos)."""
-        errors = []
-        for key in ('boundary_conditions', 'boundary_conditions_by_node'):
-            block = data.get(key) or []
-            if not isinstance(block, list):
-                errors.append(f"{prefix}{key}: debe ser una lista de entradas "
-                              f"{{node_id, <dof>: valor}}.")
-                continue
-            for bc in block:
-                if not isinstance(bc, dict):
+    def _node_block_entries(self, raw, block: str, prefix: str) -> tuple[list, list]:
+        """``([(lugar, entrada)], problemas)`` de un bloque que selecciona
+        nodos (:attr:`_NODE_BLOCKS`), del nivel raíz o de una etapa (``prefix``).
+        Por coordenada y por grupo se admite también la forma de mapa:
+        ``{x_min: {...}}`` (la clave es ``loc`` si es un extremo) y
+        ``{<grupo>: {...}}`` (la clave es el grupo). Una sola conversión para
+        todos los bloques."""
+        kind = self._NODE_BLOCKS[block]
+        name = f"{prefix}{block}"
+        form = self._SELECTOR_FORM[kind]
+        if raw is None or (isinstance(raw, (list, dict)) and not raw):
+            return [], []
+        entries, problems = [], []
+        if isinstance(raw, dict) and kind != 'id':
+            for key, spec in raw.items():
+                where = f"{name}[{key!r}]"
+                if not isinstance(spec, dict):
+                    problems.append(f"{where}: se esperaba un diccionario {{<dof>: <valor>}} "
+                                    f"(se recibió {spec!r}).")
                     continue
-                nid = bc.get('node_id')
-                if nid is None:
-                    errors.append(f"{prefix}{key}: una entrada no tiene 'node_id'.")
-                elif known_node_ids and nid not in known_node_ids:
-                    errors.append(f"{prefix}{key}: 'node_id={nid}' no existe en el bloque 'nodes'.")
+                if kind == 'group':
+                    if 'group_name' in spec:
+                        problems.append(f"{where}: en la forma de diccionario el grupo es la "
+                                        f"clave; quite 'group_name'.")
+                        continue
+                    entries.append((where, {'group_name': key, **spec}))
+                elif key in COORD_LOCS:
+                    if any(k in spec for k in ('loc', 'coord', 'val')):
+                        problems.append(f"{where}: la clave ya es el extremo 'loc={key}'; "
+                                        f"quite 'loc', 'coord' y 'val'.")
+                        continue
+                    entries.append((where, {**spec, 'loc': key}))
+                else:
+                    entries.append((where, dict(spec)))
+            return entries, problems
+        if not isinstance(raw, list):
+            alt = " o un diccionario" if kind != 'id' else ""
+            return [], [f"{name}: debe ser una lista de entradas {form}{alt} (se recibió {raw!r})."]
+        for i, entry in enumerate(raw):
+            where = f"{name}[{i}]"
+            if not isinstance(entry, dict):
+                problems.append(f"{where}: cada entrada debe ser un diccionario de la forma "
+                                f"{form} (se recibió {entry!r}).")
+                continue
+            entries.append((where, entry))
+        return entries, problems
+
+    def _node_blocks_problems(self, data: dict, blocks: dict, prefix: str,
+                              known_node_ids: set) -> list:
+        """Fase (i): forma de los bloques que seleccionan nodos (apoyos,
+        cargas puntuales, masas), del nivel raíz o de una etapa (``prefix``),
+        sin el modelo: la clave del selector de su tipo y ninguna de otro tipo
+        (revisión del plan del paso 5, T11), ids enteros (y existentes, con
+        nodos en el archivo), y cada grado de libertad con un número finito
+        (no negativo y mecánico en las masas). Lo que necesita el modelo
+        construido (el nodo, el grupo, el grado de libertad del nodo) lo
+        resuelve la fase (v)."""
+        errors = []
+        for block in blocks:
+            if block not in data:
+                continue
+            entries, problems = self._node_block_entries(data[block], block, prefix)
+            errors.extend(problems)
+            kind = self._NODE_BLOCKS[block]
+            for where, entry in entries:
+                errors.extend(self._node_entry_problems(entry, block, kind, where,
+                                                        known_node_ids))
         return errors
+
+    def _node_entry_problems(self, entry: dict, block: str, kind: str, where: str,
+                             known_node_ids: set) -> list:
+        """Problemas de forma de una entrada de un bloque de nodos."""
+        problems = []
+        form = self._SELECTOR_FORM[kind]
+        own = self._SELECTOR_KEYS[kind]
+        foreign = sorted(str(k) for k in entry if k in self._ANY_SELECTOR_KEY and k not in own)
+        if foreign:
+            problems.append(f"{where}: {foreign} no son claves de '{block}'; la forma de una "
+                            f"entrada es {form}.")
+        if kind == 'id':
+            if 'node_id' not in entry:
+                problems.append(f"{where}: falta el campo obligatorio 'node_id'.")
+            elif (problem := _normalize_id(entry, 'node_id', f"{where}: 'node_id'")):
+                problems.append(problem)
+            elif known_node_ids and entry['node_id'] not in known_node_ids:
+                problems.append(f"{where}: 'node_id={entry['node_id']}' no existe en el bloque "
+                                f"'nodes'.")
+        elif kind == 'group':
+            group = entry.get('group_name')
+            if 'group_name' not in entry:
+                problems.append(f"{where}: falta el campo obligatorio 'group_name'.")
+            elif isinstance(group, bool) or not isinstance(group, (str, int)):
+                problems.append(f"{where}: 'group_name' debe ser el nombre de un grupo (se "
+                                f"recibió {group!r}).")
+        else:
+            problems.extend(self._coord_selector_problems(entry, where))
+        values = {k: v for k, v in entry.items() if k not in self._ANY_SELECTOR_KEY}
+        mass = block in self._NODAL_MASS_BLOCKS
+        if not values:
+            what = "ninguna masa" if mass else "ningún grado de libertad"
+            problems.append(f"{where}: no declara {what}; la forma de una entrada es {form}.")
+        for dof, value in values.items():
+            if not isinstance(dof, str):
+                problems.append(f"{where}: {dof!r} no es el nombre de un grado de libertad.")
+            elif mass and dof not in _MECHANICAL_DOFS:
+                problems.append(f"{where}: '{dof}' no es un grado de libertad mecánico; "
+                                f"admitidos: ux, uy, uz (masa) y rx, ry, rz (inercia "
+                                f"rotacional).")
+            elif not self._is_finite_number(value) or (mass and float(value) < 0.0):
+                need = "un número finito no negativo" if mass else "un número finito"
+                hint = ""
+                if isinstance(value, str) and _QUOTED_NUMBER.fullmatch(value):
+                    hint = " Escríbalo sin comillas: entre comillas es un texto."
+                elif isinstance(value, str) and block in self._POINT_LOAD_BLOCKS:
+                    hint = " Las cargas puntuales no admiten expresiones."
+                problems.append(f"{where}.{dof}: debe ser {need} (se recibió {value!r}).{hint}")
+        return problems
+
+    def _coord_selector_problems(self, entry: dict, where: str) -> list:
+        """Selector por coordenada: ``loc`` (un extremo del modelo) o el par
+        ``coord``/``val``, no los dos; ``tol``, un número finito positivo."""
+        problems = []
+        has_loc = 'loc' in entry
+        has_pair = 'coord' in entry or 'val' in entry
+        if has_loc and has_pair:
+            problems.append(f"{where}: declare 'loc' o el par 'coord'/'val', no los dos.")
+        elif has_loc:
+            loc = entry['loc']
+            if not isinstance(loc, str) or loc not in COORD_LOCS:
+                problems.append(f"{where}: 'loc={loc!r}' no válido; use uno de "
+                                f"{list(COORD_LOCS)}.")
+        elif 'coord' in entry and 'val' in entry:
+            coord = entry['coord']
+            if not isinstance(coord, str) or coord not in ('x', 'y', 'z'):
+                problems.append(f"{where}: 'coord={coord!r}' no válido; use x, y o z.")
+            if not self._is_finite_number(entry['val']):
+                problems.append(f"{where}: 'val' debe ser un número finito (se recibió "
+                                f"{entry['val']!r}).")
+        else:
+            problems.append(f"{where}: necesita 'loc' o el par 'coord'/'val'.")
+        if 'tol' in entry and not (self._is_finite_number(entry['tol']) and entry['tol'] > 0):
+            problems.append(f"{where}: 'tol' debe ser un número finito positivo (se recibió "
+                            f"{entry['tol']!r}).")
+        return problems
 
     def _validate_stages(self, data: dict, known_node_ids: set) -> list:
         """``stages``: lista de etapas ``{name, loads, solver}``. Con etapas, el
@@ -1373,7 +1578,11 @@ class YamlParser:
                 if bad:
                     errors.append(f"{ctx}.loads: bloques desconocidos {bad}; se admiten "
                                   f"{sorted(self._LOAD_KEYS)}.")
-            errors.extend(self._validate_bc_node_refs(st, known_node_ids, f"{ctx}."))
+            errors.extend(self._node_blocks_problems(st, self._BC_BLOCKS, f"{ctx}.",
+                                                    known_node_ids))
+            if isinstance(loads, dict):
+                errors.extend(self._node_blocks_problems(loads, self._POINT_LOAD_BLOCKS,
+                                                        f"{ctx}.loads.", known_node_ids))
             if not st.get('solver'):
                 errors.append(f"{ctx}: falta el bloque 'solver'.")
             else:
@@ -1865,134 +2074,109 @@ class YamlParser:
                 'explicit_element': 'element' in props, 'kinematics': kinematics,
                 'where': ctx, 'unresolved': unresolved}
 
-    def _parse_boundary_conditions(self, data: dict):
-        for node, dof, value in self._boundary_condition_targets(data):
+    def _parse_node_selectors(self, data: dict) -> None:
+        """Fase (v): apoyos, cargas puntuales y masas de nudo del nivel raíz,
+        por el resolutor de selectores (ADR 0049, punto 8). Los tres son
+        independientes y sus problemas salen juntos (revisión del plan del
+        paso 5, T13); con alguno no se aplica nada. Los apoyos van al dominio
+        (``fix_dof``, el último gana: por nodo, por coordenada, por grupo), las
+        masas también (se suman en el orden de :attr:`_NODAL_MASS_BLOCKS`) y
+        las cargas puntuales quedan como ternas en el orden en que se suman
+        (:meth:`get_external_forces`)."""
+        bcs, problems = self._resolve_node_blocks(data, self._BC_BLOCKS, "", additive=False,
+                                                  what="el apoyo")
+        loads, more = self._resolve_node_blocks(data, self._POINT_LOAD_BLOCKS, "",
+                                                additive=True, what="la carga")
+        problems += more
+        masses, more = self._resolve_nodal_masses(data)
+        problems += more
+        if problems:
+            raise YamlValidationError(problems)
+        for node, dof, value in bcs:
             node.fix_dof(dof, value)
+        self.point_load_targets = loads
+        for node_id, values in masses:
+            self.domain.add_nodal_mass(node_id, **values)
 
-    def _boundary_condition_targets(self, data: dict, prefix: str = ""):
-        """Ternas ``(nodo, dof, valor)`` de los bloques ``boundary_conditions*``
-        de ``data`` (el nivel raíz o una etapa, con ``prefix`` = ``stages[i].``
-        en los mensajes), sin aplicarlas."""
-        bcs_data = data.get('boundary_conditions', []) or []
-        bcs_by_node = data.get('boundary_conditions_by_node', []) or []
+    def _entry_nodes(self, entry: dict, kind: str, where: str) -> tuple[list, list]:
+        """Nodos del selector de una entrada (ya con su forma comprobada)."""
+        if kind == 'id':
+            return nodes_by_id(self.domain, entry['node_id'], where)
+        if kind == 'coord':
+            return nodes_by_coord(self.domain, entry, where)
+        return nodes_by_group(self.domain, entry['group_name'], where)
 
-        def checked(node, dof, value, ctx):
-            if dof not in node.dofs:
-                raise ValueError(f"{ctx}: el DOF '{dof}' no existe en el nodo {node.id} "
-                                 f"(DOFs del nodo: {sorted(node.dofs)}).")
-            return node, dof, float(value)
+    def _resolve_node_blocks(self, data: dict, blocks: dict, prefix: str, *,
+                             additive: bool, what: str) -> tuple[list, list]:
+        """Ternas ``(nodo, dof, valor)`` de los ``blocks`` de ``data`` (el
+        nivel raíz o una etapa, con ``prefix``), en el orden de la tabla y,
+        dentro de cada entrada, nodo a nodo. ``additive``: quien las usa suma
+        lo declarado en cada nodo (cargas y masas), así que seleccionar las dos
+        copias de un nodo separado por una interfaz es un error (revisión del plan del paso 5, T4)."""
+        targets, problems = [], []
+        for block, kind in blocks.items():
+            entries, more = self._node_block_entries(data.get(block), block, prefix)
+            problems += more
+            for where, entry in entries:
+                # Forma y resolución en una sola función: lo que no viene de la
+                # lectura (una etapa de un guion) también se comprueba (revisión
+                # del diff del paso 5a, V3).
+                more = self._node_entry_problems(entry, block, kind, where, set())
+                if more:
+                    problems += more
+                    continue
+                nodes, more = self._entry_nodes(entry, kind, where)
+                if not more:
+                    split = split_problem(self.domain, nodes, where, by_id=kind == 'id',
+                                          additive=additive, what=what)
+                    more = [split] if split else []
+                if not more:
+                    values = {k: v for k, v in entry.items() if k not in self._ANY_SELECTOR_KEY}
+                    found, more = dof_targets(nodes, values, where)
+                    targets += found
+                problems += more
+        return targets, problems
 
-        for bc in bcs_data + bcs_by_node:
-            ctx = f"{prefix}boundary_conditions"
-            node_id = bc.get('node_id')
-            if node_id is None:
-                raise ValueError(f"{ctx}: falta 'node_id' en una condición de frontera.")
-            node = self.domain.get_node(node_id)
-            if not node:
-                raise ValueError(f"{ctx}: el nodo {node_id} no existe en la malla.")
-            split_error = self._split_node_error(node_id, ctx)
-            if split_error:
-                raise YamlValidationError([split_error])
-            for dof, value in bc.items():
-                if dof != 'node_id':
-                    yield checked(node, dof, value, ctx)
+    def _resolve_nodal_masses(self, data: dict) -> tuple[list, list]:
+        """Masas concentradas en nudos (ADR 0024).
 
-        ctx = f"{prefix}boundary_conditions_by_coord"
-        for spec in self._normalize_coord_specs(data.get('boundary_conditions_by_coord', [])):
-            for node in self._nodes_by_coord(spec, context=ctx):
-                for dof, value in spec.items():
-                    if dof not in self._COORD_KEYS:
-                        yield checked(node, dof, value, ctx)
+        Sintaxis YAML::
 
-        bcs_group = data.get('boundary_conditions_by_group', [])
-        if isinstance(bcs_group, dict):
-            bcs_group = [{'group_name': k, **v} for k, v in bcs_group.items()]
+            nodal_masses:
+              - {node_id: 5, ux: 12.0e3, uy: 12.0e3}       # masa [kg]
+              - {node_id: 9, ux: 12.0e3, rz: 4.0e3}        # rz: inercia [kg·m²]
+            nodal_masses_by_group:                          # cada nodo del grupo
+              - {group_name: piso_1, ux: 1.5e3, uy: 1.5e3}
+            nodal_masses_by_coord:                          # cada nodo que casa
+              - {loc: y_max, ux: 800.0}
+              - {coord: y, val: 3.0, ux: 800.0}
 
-        ctx = f"{prefix}boundary_conditions_by_group"
-        for bcs in bcs_group or []:
-            for node_id in self._group_node_ids(bcs.get('group_name'), ctx):
-                node = self.domain.get_node(node_id)
-                for dof, value in bcs.items():
-                    if dof != 'group_name':
-                        yield checked(node, dof, value, ctx)
-
-    # ------------------------------------------------------------------
-    # Selección de nodos por coordenada y por grupo físico
-    # ------------------------------------------------------------------
-
-    def _normalize_coord_specs(self, raw) -> list:
-        """Forma lista de entradas ``*_by_coord``. La forma dict
-        ``{x_min: {...}, ...}`` se convierte a lista inyectando ``loc``."""
-        if isinstance(raw, dict):
-            out = []
-            for k, v in raw.items():
-                v = dict(v)
-                if k in self._COORD_LOCS:
-                    v['loc'] = k
-                out.append(v)
-            return out
-        return list(raw or [])
-
-    def _nodes_by_coord(self, spec: dict, context: str) -> list:
-        """Nodos (con DOFs) cuya coordenada casa con ``spec``: ``loc`` en
-        ``x_min … z_max`` o ``coord``/``val``. Válido en 2D y 3D; antes
-        desempaquetaba ``x, y = node.coordinates`` y reventaba con nodos 3D.
-        Falla si ninguna coordenada casa (un selector que no selecciona nada
-        es casi siempre un error de modelo)."""
-        # Los nodos que crea Solidum (una barra embebida, ADR 0032) no son
-        # seleccionables: un apoyo o una carga por coordenada es del sólido.
-        generated = self.domain.generated_nodes
-        nodes = [n for n in self.domain.nodes.values() if n.dofs and n.id not in generated]
-        axes = {'x': 0, 'y': 1, 'z': 2}
-
-        def comp(n, ax):
-            c = n.coordinates
-            return float(c[ax]) if ax < len(c) else 0.0
-
-        tol = float(spec.get('tol', 1e-6))
-        loc, coord = spec.get('loc'), spec.get('coord')
-        if loc is not None:
-            if loc not in self._COORD_LOCS:
-                raise ValueError(f"{context}: 'loc={loc}' no válido; use uno de {self._COORD_LOCS}.")
-            ax = axes[loc[0]]
-            vals = [comp(n, ax) for n in nodes]
-            if not vals:
-                return []
-            target = min(vals) if loc.endswith('min') else max(vals)
-        elif coord is not None and 'val' in spec:
-            if coord not in axes:
-                raise ValueError(f"{context}: 'coord={coord}' no válido; use x, y o z.")
-            ax = axes[coord]
-            target = float(spec['val'])
-        else:
-            raise ValueError(f"{context}: cada entrada necesita 'loc' o el par 'coord'/'val'.")
-        matched = [n for n in nodes if abs(comp(n, ax) - target) < tol]
-        if not matched:
-            raise ValueError(f"{context}: ningún nodo casa con {spec}.")
-        return matched
-
-    def _group_node_ids(self, group_name, context: str) -> list:
-        groups = getattr(self.domain, 'physical_groups', None)
-        if not groups:
-            raise ValueError(
-                f"{context}: el modelo no tiene grupos físicos (sólo los aporta una "
-                f"malla gmsh vía 'mesh')."
-            )
-        if group_name not in groups:
-            raise ValueError(
-                f"{context}: grupo físico {group_name!r} inexistente. "
-                f"Disponibles: {sorted(groups)}."
-            )
-        return groups[group_name]
-
-    @staticmethod
-    def _add_nodal_load(F_ext, node, dof, value, context: str) -> None:
-        if dof not in node.dofs:
-            raise ValueError(
-                f"{context}: el DOF '{dof}' no existe en el nodo {node.id} "
-                f"(DOFs del nodo: {sorted(node.dofs)})."
-            )
-        F_ext[node.dofs[dof]] += float(value)
+        Con ``*_by_group`` y ``*_by_coord``, **cada** nodo seleccionado recibe
+        la masa indicada (como ``point_loads_by_group``), no una parte de
+        ella. Varias entradas sobre el mismo nodo se suman. Devuelve
+        ``([(id del nodo, {dof: masa})], problemas)`` en el orden de suma."""
+        targets, problems = [], []
+        for block, kind in self._NODAL_MASS_BLOCKS.items():
+            entries, more = self._node_block_entries(data.get(block), block, "")
+            problems += more
+            for where, entry in entries:
+                more = self._node_entry_problems(entry, block, kind, where, set())
+                if more:
+                    problems += more
+                    continue
+                masses = {k: float(v) for k, v in entry.items() if k not in self._ANY_SELECTOR_KEY}
+                nodes, more = self._entry_nodes(entry, kind, where)
+                if not more:
+                    split = split_problem(self.domain, nodes, where, by_id=kind == 'id',
+                                          additive=True, what="la masa")
+                    more = [split] if split else []
+                if not more:
+                    _, more = dof_targets(nodes, masses, where)
+                if more:
+                    problems += more
+                    continue
+                targets.extend((node.id, masses) for node in nodes)
+        return targets, problems
 
     @staticmethod
     def _validate_constraints_shape(block) -> list:
@@ -2120,29 +2304,8 @@ class YamlParser:
 
     def _split_node_error(self, node_id, ctx: str) -> str | None:
         """Error de una referencia por id a un nodo duplicado por ``split``:
-        no dice de qué lado es."""
-        ids = self._split_copies(node_id)
-        if ids is None:
-            return None
-        return (f"{ctx}: el nodo {node_id} se duplicó al separar una interfaz (nodos {list(ids)} "
-                f"en la misma posición, uno por lado); una referencia por id no dice a qué lado "
-                f"se aplica. Los grupos <nombre>_a y <nombre>_b de la interfaz tienen los nodos "
-                f"de cada lado.")
-
-    def _split_selection_error(self, node_ids, ctx: str, what: str) -> str | None:
-        """Error de una carga o una masa por grupo o por coordenada que toma
-        varias copias de un nodo duplicado: cada copia la recibiría entera y
-        en ese punto el modelo tendría el doble (o más) de lo declarado."""
-        if not getattr(self.domain, 'split_nodes', None):
-            return None
-        chosen = set(node_ids)
-        for original, ids in sorted(self.domain.split_nodes.items()):
-            if len(chosen & set(ids)) > 1:
-                return (f"{ctx}: selecciona {len(chosen & set(ids))} copias del nodo {original} "
-                        f"(nodos {list(ids)}, duplicado al separar una interfaz) y cada una "
-                        f"recibiría {what} entera. Los grupos <nombre>_a y <nombre>_b de la "
-                        f"interfaz tienen los nodos de cada lado.")
-        return None
+        no dice de qué lado es (el texto del resolutor de selectores)."""
+        return split_id_problem(self.domain, node_id, ctx)
 
     def _parse_constraints(self, data: dict) -> None:
         """Aplica los generadores de restricciones del bloque ``constraints``
@@ -2255,11 +2418,11 @@ class YamlParser:
                 f"{ctx}: 'dof' debe ser el nombre de un grado de libertad ('ux', 'T'…), "
                 f"se encontró {ref['dof']!r}."
             )
-        node = ref['node']
-        if isinstance(node, (list, dict, set)):
-            errors.append(f"{ctx}: 'node' debe ser un id de nodo, se encontró {node!r}.")
-        elif known_node_ids and node not in known_node_ids:
-            errors.append(f"{ctx}: 'node={node}' no existe en el bloque 'nodes'.")
+        # La regla única del id (un booleano no es un id; 3.0 vale 3).
+        if (problem := _normalize_id(ref, 'node', f"{ctx}: 'node'")):
+            errors.append(problem)
+        elif known_node_ids and ref['node'] not in known_node_ids:
+            errors.append(f"{ctx}: 'node={ref['node']}' no existe en el bloque 'nodes'.")
         return errors
 
     def _parse_linear_constraints(self, data: dict):
@@ -2322,145 +2485,6 @@ class YamlParser:
                 slave=slave, masters=masters, coefficients=coefficients, g=g,
             )
 
-    # Selectores de nodos de las masas de nudo: bloque → (claves que no son
-    # masas, forma de una entrada).
-    _NODAL_MASS_BLOCKS = {
-        'nodal_masses': (('node_id',),
-                         "'- {node_id: <id>, ux: <masa>, uy: <masa>, rz: <inercia>}'"),
-        'nodal_masses_by_group': (('group_name',),
-                                  "'- {group_name: <grupo>, ux: <masa>, uy: <masa>}'"),
-        'nodal_masses_by_coord': (_COORD_KEYS,
-                                  "'- {loc: y_max, ux: <masa>}' o "
-                                  "'- {coord: y, val: <valor>, ux: <masa>}'"),
-    }
-
-    def _nodal_mass_entries(self, data: dict, block: str) -> list:
-        """Entradas de un bloque de masas de nudo en forma de lista. Las de
-        ``*_by_group`` y ``*_by_coord`` admiten también la forma dict, como
-        las cargas puntuales."""
-        raw = data.get(block)
-        if block == 'nodal_masses_by_group' and isinstance(raw, dict):
-            return [{'group_name': k, **(v if isinstance(v, dict) else {})}
-                    for k, v in raw.items()]
-        if block == 'nodal_masses_by_coord' and isinstance(raw, dict):
-            return self._normalize_coord_specs(raw)
-        return raw
-
-    def _validate_nodal_masses_shape(self, data: dict, known_node_ids: set) -> list:
-        """Errores de forma, de nombres y de valores de los bloques de masas
-        de nudo (ADR 0024): ``nodal_masses`` (por nodo), ``nodal_masses_by_group``
-        (cada nodo de un grupo físico) y ``nodal_masses_by_coord`` (cada nodo
-        que casa con una coordenada). Que los nodos existan, que el grupo o la
-        coordenada seleccione alguno y que cada nodo tenga el grado de libertad
-        nombrado lo comprueba :meth:`_parse_nodal_masses` sobre el modelo
-        construido."""
-        errors = []
-        for block, (selector_keys, forma) in self._NODAL_MASS_BLOCKS.items():
-            entries = self._nodal_mass_entries(data, block)
-            if entries is None:
-                continue
-            if not isinstance(entries, list):
-                errors.append(f"'{block}' debe ser una lista de entradas de la forma {forma}; "
-                              f"se encontró {type(entries).__name__}.")
-                continue
-            for i, entry in enumerate(entries):
-                ctx = f"{block}[{i}]"
-                if not isinstance(entry, dict):
-                    errors.append(f"{ctx}: cada entrada debe ser un diccionario de la forma {forma}.")
-                    continue
-                if block == 'nodal_masses':
-                    if 'node_id' not in entry:
-                        errors.append(f"{ctx}: falta el campo obligatorio 'node_id'.")
-                    elif known_node_ids and entry['node_id'] not in known_node_ids:
-                        errors.append(f"{ctx}: 'node_id={entry['node_id']}' no existe en el "
-                                      f"bloque 'nodes'.")
-                elif block == 'nodal_masses_by_group' and 'group_name' not in entry:
-                    errors.append(f"{ctx}: falta el campo obligatorio 'group_name'.")
-                elif (block == 'nodal_masses_by_coord' and 'loc' not in entry
-                      and not ('coord' in entry and 'val' in entry)):
-                    errors.append(f"{ctx}: necesita 'loc' o el par 'coord'/'val'.")
-                dofs = {k: v for k, v in entry.items() if k not in selector_keys}
-                if not dofs:
-                    errors.append(f"{ctx}: no declara ninguna masa; la forma es {forma}.")
-                for dof, value in dofs.items():
-                    if dof not in _MECHANICAL_DOFS:
-                        errors.append(
-                            f"{ctx}: '{dof}' no es un grado de libertad mecánico; admitidos: "
-                            f"ux, uy, uz (masa) y rx, ry, rz (inercia rotacional)."
-                        )
-                    elif not self._is_finite_number(value) or float(value) < 0.0:
-                        errors.append(f"{ctx}.{dof}: debe ser un número finito no negativo, "
-                                      f"se encontró {value!r}.")
-        return errors
-
-    def _parse_nodal_masses(self, data: dict):
-        """Masas concentradas en nudos (ADR 0024).
-
-        Sintaxis YAML::
-
-            nodal_masses:
-              - {node_id: 5, ux: 12.0e3, uy: 12.0e3}       # masa [kg]
-              - {node_id: 9, ux: 12.0e3, rz: 4.0e3}        # rz: inercia [kg·m²]
-            nodal_masses_by_group:                          # cada nodo del grupo
-              - {group_name: piso_1, ux: 1.5e3, uy: 1.5e3}
-            nodal_masses_by_coord:                          # cada nodo que casa
-              - {loc: y_max, ux: 800.0}
-              - {coord: y, val: 3.0, ux: 800.0}
-
-        Con ``*_by_group`` y ``*_by_coord``, **cada** nodo seleccionado recibe
-        la masa indicada (como ``point_loads_by_group``), no una parte de
-        ella. Varias entradas sobre el mismo nodo se suman.
-
-        Se ejecuta con los elementos ya construidos (también desde una malla
-        gmsh) y comprueba lo que la forma no puede decir: que el nodo exista,
-        que el grupo o la coordenada seleccione nodos y que cada nodo tenga el
-        grado de libertad nombrado. Todos los errores juntos.
-        """
-        targets, errors = [], []
-        for block, (selector_keys, _forma) in self._NODAL_MASS_BLOCKS.items():
-            for i, entry in enumerate(self._nodal_mass_entries(data, block) or []):
-                ctx = f"{block}[{i}]"
-                masses = {k: float(v) for k, v in entry.items() if k not in selector_keys}
-                try:
-                    if block == 'nodal_masses':
-                        node = self.domain.get_node(entry['node_id'])
-                        if node is None:
-                            raise ValueError(f"{ctx}: no hay ningún nodo {entry['node_id']} "
-                                             f"en el modelo.")
-                        nodes = [node]
-                    elif block == 'nodal_masses_by_group':
-                        nodes = [self.domain.get_node(nid)
-                                 for nid in self._group_node_ids(entry['group_name'], ctx)]
-                    else:
-                        nodes = self._nodes_by_coord(entry, context=ctx)
-                except ValueError as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-                    errors.append(str(exc))
-                    continue
-                split_error = (self._split_node_error(entry['node_id'], ctx)
-                               if block == 'nodal_masses' else
-                               self._split_selection_error([n.id for n in nodes], ctx, "la masa"))
-                if split_error:
-                    errors.append(split_error)
-                    continue
-                # Un error por entrada, no por nodo: un grupo puede tener cientos.
-                bad = [n for n in nodes if any(dof not in n.dofs for dof in masses)]
-                if bad:
-                    missing = sorted({d for n in bad for d in masses if d not in n.dofs})
-                    names = ", ".join(repr(d) for d in missing)
-                    if len(bad) == 1:
-                        errors.append(f"{ctx}: el nodo {bad[0].id} no tiene el grado de "
-                                      f"libertad {names} (tiene {sorted(bad[0].dofs)}).")
-                    else:
-                        errors.append(f"{ctx}: {len(bad)} nodos no tienen el grado de libertad "
-                                      f"{names} (el nodo {bad[0].id} tiene "
-                                      f"{sorted(bad[0].dofs)}).")
-                    continue
-                targets.extend((node.id, masses) for node in nodes)
-        if errors:
-            raise YamlValidationError(errors)
-        for node_id, masses in targets:
-            self.domain.add_nodal_mass(node_id, **masses)
-
     @staticmethod
     def _dof_label(ref: tuple) -> str:
         return f"(nodo {ref[0]}, '{ref[1]}')"
@@ -2512,7 +2536,7 @@ class YamlParser:
             )
         return errors
 
-    def _parse_thermal_loads_config(self, data: dict):
+    def _parse_thermal_loads_config(self, data: dict, prefix: str = ""):
         """Bloque ``thermal_loads`` (Etapa 8), con dos sub-bloques opcionales.
 
         Sección propia y no dentro de ``point_loads`` porque una fuente
@@ -2520,7 +2544,13 @@ class YamlParser:
         sobre el elemento y su borde/cara, exactamente como el peso propio no
         vive en ``point_loads``.
         """
-        cfg = data.get('thermal_loads', {}) or {}
+        cfg = data.get('thermal_loads')
+        if cfg is None:
+            cfg = {}
+        elif not isinstance(cfg, dict):
+            raise YamlValidationError([
+                f"{prefix}thermal_loads: debe ser un diccionario con los bloques "
+                f"{sorted(self._THERMAL_LOAD_KEYS)} (se recibió {cfg!r})."])
         self.thermal_body_sources = cfg.get('body_source', []) or []
         if isinstance(self.thermal_body_sources, dict):
             self.thermal_body_sources = [self.thermal_body_sources]
@@ -2565,53 +2595,18 @@ class YamlParser:
         if errors:
             raise YamlValidationError(errors)
 
-    def _parse_point_loads_config(self, data: dict):
-        self.point_loads = data.get('point_loads', [])
-        self.point_loads_by_node = data.get('point_loads_by_node', [])
+    def _parse_point_loads_config(self, data: dict, prefix: str = "") -> None:
+        """Cargas puntuales de ``data`` (las de una etapa, con ``prefix``
+        ``stages[i].loads.``), resueltas al leer en ternas ``(nodo, dof,
+        valor)`` en el orden en que se suman (:meth:`get_external_forces`).
+        Las del nivel raíz las resuelve :meth:`_parse_node_selectors`."""
+        targets, problems = self._resolve_node_blocks(data, self._POINT_LOAD_BLOCKS, prefix,
+                                                      additive=True, what="la carga")
+        if problems:
+            raise YamlValidationError(problems)
+        self.point_load_targets = targets
 
-        # La forma dict conserva la clave como ``loc`` (antes se perdía y el
-        # selector no casaba con ningún nodo en silencio).
-        self.point_loads_by_coord = self._normalize_coord_specs(data.get('point_loads_by_coord', []))
-
-        p_loads_group = data.get('point_loads_by_group', [])
-        if isinstance(p_loads_group, dict):
-            self.point_loads_by_group = [{'group_name': k, **v} for k, v in p_loads_group.items()]
-        else:
-            self.point_loads_by_group = p_loads_group
-        if getattr(self.domain, 'split_nodes', None):
-            self._check_split_point_loads()
-
-    def _check_split_point_loads(self) -> None:
-        """Cargas puntuales sobre nodos duplicados por ``split`` (ADR 0043
-        §6): por id, ambiguas; por grupo o por coordenada, cada copia
-        recibiría la carga entera."""
-        errors = []
-        for i, load in enumerate((self.point_loads or []) + (self.point_loads_by_node or [])):
-            error = self._split_node_error(load.get('node_id'), f"point_loads[{i}]")
-            if error:
-                errors.append(error)
-        for i, spec in enumerate(self.point_loads_by_coord or []):
-            ctx = f"point_loads_by_coord[{i}]"
-            try:
-                ids = [n.id for n in self._nodes_by_coord(spec, context=ctx)]
-            except ValueError:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-                continue                    # el error de siempre, al construir F_ext
-            error = self._split_selection_error(ids, ctx, "la carga")
-            if error:
-                errors.append(error)
-        for i, loads in enumerate(self.point_loads_by_group or []):
-            ctx = f"point_loads_by_group[{i}]"
-            try:
-                ids = self._group_node_ids(loads.get('group_name'), ctx)
-            except ValueError:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-                continue
-            error = self._split_selection_error(ids, ctx, "la carga")
-            if error:
-                errors.append(error)
-        if errors:
-            raise YamlValidationError(errors)
-
-    def _parse_body_force(self, data: dict):
+    def _parse_body_force(self, data: dict, prefix: str = ""):
         """Lee `body_force` y/o `gravity` del YAML (ADR 0008).
 
         Formas aceptadas — exclusivas entre sí::
@@ -2644,11 +2639,26 @@ class YamlParser:
             from solidum.utils.expressions import ExpressionError, load_field
             if len(bf) not in (2, 3):
                 raise YamlValidationError(
-                    [f"body_force: longitud {len(bf)}, esperado 2 ó 3 componentes."])
+                    [f"{prefix}body_force: longitud {len(bf)}, esperado 2 ó 3 componentes."])
             try:
-                self.body_force = load_field(list(bf), len(bf), normal=False, context='body_force')
+                self.body_force = load_field(list(bf), len(bf), normal=False,
+                                             context=f'{prefix}body_force')
             except ExpressionError as exc:
                 raise YamlValidationError([str(exc)]) from None
+            # Un campo b(x) llega sin recortar a cada elemento, que espera
+            # tantas componentes como su dimensión (``assemble_body_load``): se
+            # comprueba al leer, sin evaluarlo.
+            other = [el for el in self.domain.elements.values()
+                     if getattr(el, 'compute_body_load', None) is not None
+                     and element_dimension(el) != len(bf)]
+            if other:
+                kinds = ", ".join(sorted({type(el).__name__ for el in other}))
+                raise YamlValidationError([
+                    f"{prefix}body_force: la expresión tiene {len(bf)} componentes y los "
+                    f"elementos {[el.id for el in other][:10]} ({kinds}) son de "
+                    f"{5 - len(bf)} dimensiones; un campo b(x) debe tener tantas componentes "
+                    f"como la dimensión de los elementos (un vector constante de 3 "
+                    f"componentes sí se recorta en los elementos 2D)."])
         else:
             self.body_force = self._coerce_vector(bf, 'body_force') if bf is not None else None
         self.gravity = self._coerce_vector(gv, 'gravity') if gv is not None else None
@@ -2657,11 +2667,9 @@ class YamlParser:
     def _coerce_vector(value, name: str) -> np.ndarray:
         """Convierte una secuencia YAML a np.ndarray (2,) ó (3,)."""
         try:
-            arr = np.asarray(value, dtype=float).ravel()
-        except (TypeError, ValueError) as exc:  # captura: fase de selectores y cargas; la estrecha el paso 5 del ADR 0049
-            raise YamlValidationError(
-                [f"{name}: no se pudo interpretar como vector numérico: {value!r} ({exc})."]
-            )
+            arr = float_array(value, name).ravel()
+        except InvalidParameterError as exc:
+            raise YamlValidationError(exc.problems) from None
         if arr.size not in (2, 3):
             raise YamlValidationError(
                 [f"{name}: longitud {arr.size}, esperado 2 ó 3 componentes."]
@@ -2676,30 +2684,10 @@ class YamlParser:
         fija más la presión, que el análisis evalúa sobre la cara deformada.
         No es un arreglo: se combina con las demás cargas con ``+``."""
         F_ext = np.zeros(self.domain.total_dofs)
-        
-        for load in (self.point_loads or []) + (self.point_loads_by_node or []):
-            node_id = load.get('node_id')
-            if node_id is None:
-                raise ValueError("point_loads: una entrada no tiene 'node_id'.")
-            node = self.domain.get_node(node_id)
-            if node is None:
-                raise ValueError(f"point_loads: el nodo {node_id} no existe en el modelo.")
-            for dof, value in load.items():
-                if dof != 'node_id':
-                    self._add_nodal_load(F_ext, node, dof, value, 'point_loads')
-
-        for spec in self.point_loads_by_coord:
-            for node in self._nodes_by_coord(spec, context='point_loads_by_coord'):
-                for dof, value in spec.items():
-                    if dof not in self._COORD_KEYS:
-                        self._add_nodal_load(F_ext, node, dof, value, 'point_loads_by_coord')
-
-        for loads in self.point_loads_by_group or []:
-            for node_id in self._group_node_ids(loads.get('group_name'), 'point_loads_by_group'):
-                node = self.domain.get_node(node_id)
-                for dof, value in loads.items():
-                    if dof != 'group_name':
-                        self._add_nodal_load(F_ext, node, dof, value, 'point_loads_by_group')
+        # Cargas puntuales resueltas al leer, una a una y en su orden (por
+        # nodo, por coordenada, por grupo): la misma suma que antes, bit a bit.
+        for node, dof, value in self.point_load_targets:
+            F_ext[node.dofs[dof]] += value
 
         # Tracciones y presiones muertas (ADR 0023): integradas sobre la
         # geometría real del borde o de la cara. Las seguidoras (ADR 0047),

@@ -8,6 +8,7 @@ import scipy.sparse as sp
 
 from solidum.bc.constraints import ConstraintSet, reduce_matrix
 from solidum.constants import BATCH_ASSEMBLY_DEFAULT, BATCH_PARALLEL_DEFAULT
+from solidum.core.dof_names import element_dimension
 from solidum.core.domain import Domain
 from solidum.core.element import Element
 from solidum.core.errors import InadmissibleIterateError, InvalidParameterError
@@ -1859,7 +1860,7 @@ class Assembler:
     def _vector_for_element(element, v3: np.ndarray) -> np.ndarray:
         """Componentes 2D ó 3D de un vector de R³ según la dimensión del
         elemento (``'uz' in DOF_NAMES`` ⇒ 3D)."""
-        return v3 if 'uz' in element.DOF_NAMES else v3[:2]
+        return v3 if element_dimension(element) == 3 else v3[:2]
 
     def _iterate_body_force(self, load_for_element: Callable,
                             samples_for_element: Callable | None = None) -> LoadVector:

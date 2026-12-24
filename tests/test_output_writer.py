@@ -146,10 +146,13 @@ def test_los_comandos_escriben_utf8_cuando_la_salida_no_es_una_consola(tmp_path)
                        capture_output=True, timeout=300)
     assert r.returncode == 0, r.stderr.decode("utf-8", errors="replace")
     assert "Análisis completado" in r.stdout.decode("utf-8")   # estricto: falla con cp1252
-    r = subprocess.run([sys.executable, "-m", "solidum.post", "no_existe.yaml"], cwd=tmp_path,
+    # Un YAML mal escrito: dato inválido (código 2), con la línea y la columna
+    # (ADR 0049, punto 10); el texto lleva acentos.
+    (tmp_path / "malo.yaml").write_text("output: [1, 2\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "solidum.post", "malo.yaml"], cwd=tmp_path,
                        env=env, capture_output=True, timeout=300)
-    assert r.returncode == 1
-    assert "No se encontró el archivo" in r.stderr.decode("utf-8")
+    assert r.returncode == 2
+    assert "malo.yaml, línea 2" in r.stderr.decode("utf-8")
 
 
 @pytest.mark.parametrize("bloque,mensaje", [

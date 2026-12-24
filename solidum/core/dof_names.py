@@ -24,6 +24,14 @@ MECHANICAL_ORDER: tuple[str, ...] = TRANSLATIONS + ROTATIONS
 TEMPERATURE: str = "T"
 
 
+def element_dimension(element) -> int:
+    """Dimensión espacial de un elemento mecánico: 3 si declara ``uz`` en
+    ``DOF_NAMES``, 2 en otro caso. Una sola regla para las cargas de cuerpo y
+    de línea, las de contorno y la salida (revisión del diff del paso 5a del
+    ADR 0049, V4)."""
+    return 3 if TRANSLATIONS[2] in getattr(element, "DOF_NAMES", ()) else 2
+
+
 def translation_dims(nodes) -> int:
     """Dimensión del espacio de traslaciones de un conjunto de nodos: 3 si
     alguno tiene ``uz``, 2 en otro caso."""

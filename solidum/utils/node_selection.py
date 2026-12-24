@@ -1,0 +1,154 @@
+"""Selectores de nodos del archivo de entrada (ADR 0049, punto 8).
+
+Un solo resolutor para los apoyos, las cargas puntuales y las masas de nudo,
+en el nivel raíz y en las etapas. Cada tipo de selector tiene **su** regla, la
+misma en todos los bloques que lo usan:
+
+- **por id** (``node_id``): el nodo de ese número;
+- **por coordenada** (``loc`` o el par ``coord``/``val``, con ``tol``): los
+  nodos con grados de libertad, salvo los que crea Solidum (los de una barra
+  embebida, ADR 0032), cuya coordenada en ese eje dista del valor menos que
+  ``tol`` (absoluta; 1e-6 por omisión); ``loc`` toma el extremo del modelo en
+  su eje (``x_min``, ``y_max``…);
+- **por grupo** (``group_name``): los nodos del grupo, de la malla de Gmsh o
+  de los ``groups`` de una malla por bloques.
+
+No se unifican la coordenada con el ``near`` de las mallas por bloques ni con
+el punto (``at``) de la historia: son selectores distintos (un plano frente a
+un punto; una tolerancia absoluta declarada frente a una relativa a la caja
+del modelo), y unificarlos cambiaría qué nodos se seleccionan en el borde de la
+tolerancia.
+
+Las funciones devuelven ``(resultado, problemas)`` y nunca lanzan: quien las
+usa acumula los problemas de todo el archivo y los informa juntos.
+"""
+from __future__ import annotations
+
+#: Extremos del modelo que admite ``loc``.
+COORD_LOCS = ('x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max')
+#: Claves de control de una entrada por coordenada (el resto son grados de
+#: libertad).
+COORD_KEYS = ('tol', 'coord', 'val', 'loc')
+_AXES = {'x': 0, 'y': 1, 'z': 2}
+#: Tolerancia por omisión de la selección por coordenada.
+DEFAULT_TOL = 1e-6
+
+
+def missing_group_problem(where: str, name, available) -> str:
+    """Texto de un grupo que el modelo no tiene: uno solo para los nodos, las
+    celdas de contorno y los elementos."""
+    if not available:
+        return (f"{where}: el modelo no tiene grupos (los dan los grupos físicos de una malla "
+                f"de Gmsh o los 'groups' de una malla por bloques); no existe el grupo {name!r}.")
+    return f"{where}: no existe el grupo {name!r}; los grupos del modelo son {sorted(available)}."
+
+
+def nodes_by_id(domain, node_id, where: str) -> tuple[list, list]:
+    """El nodo ``node_id``."""
+    node = domain.get_node(node_id)
+    if node is None:
+        return [], [f"{where}: no hay ningún nodo {node_id} en el modelo."]
+    return [node], []
+
+
+def nodes_by_coord(domain, spec: dict, where: str) -> tuple[list, list]:
+    """Nodos que casan con una entrada por coordenada (``loc`` o
+    ``coord``/``val``, con ``tol``). Válido en 2D y 3D: la coordenada que un
+    nodo 2D no tiene vale 0."""
+    generated = domain.generated_nodes
+    nodes = [n for n in domain.nodes.values() if n.dofs and n.id not in generated]
+
+    def comp(n, ax):
+        c = n.coordinates
+        return float(c[ax]) if ax < len(c) else 0.0
+
+    tol = float(spec.get('tol', DEFAULT_TOL))
+    loc, coord = spec.get('loc'), spec.get('coord')
+    if loc is not None:
+        if loc not in COORD_LOCS:
+            return [], [f"{where}: 'loc={loc}' no válido; use uno de {list(COORD_LOCS)}."]
+        ax = _AXES[loc[0]]
+        vals = [comp(n, ax) for n in nodes]
+        if not vals:
+            return [], [f"{where}: ningún nodo casa con {spec}: el modelo no tiene nodos con "
+                        f"grados de libertad."]
+        target = min(vals) if loc.endswith('min') else max(vals)
+    elif coord is not None and 'val' in spec:
+        if coord not in _AXES:
+            return [], [f"{where}: 'coord={coord}' no válido; use x, y o z."]
+        ax = _AXES[coord]
+        target = float(spec['val'])
+    else:
+        return [], [f"{where}: cada entrada necesita 'loc' o el par 'coord'/'val'."]
+    matched = [n for n in nodes if abs(comp(n, ax) - target) < tol]
+    if not matched:
+        return [], [f"{where}: ningún nodo casa con {spec}."]
+    return matched, []
+
+
+def nodes_by_group(domain, group_name, where: str) -> tuple[list, list]:
+    """Nodos del grupo ``group_name``, en el orden del grupo."""
+    groups = getattr(domain, 'physical_groups', None) or {}
+    if group_name not in groups:
+        return [], [missing_group_problem(where, group_name, groups)]
+    return [domain.get_node(nid) for nid in groups[group_name]], []
+
+
+def split_id_problem(domain, node_id, where: str) -> str | None:
+    """Referencia por id a un nodo duplicado por ``split`` (ADR 0043 §6): el
+    id no dice de qué lado es. Un solo texto para los apoyos, las cargas, las
+    masas y las restricciones multipunto."""
+    copies = domain.split_copies(node_id)
+    if copies is None:
+        return None
+    return (f"{where}: el nodo {node_id} se duplicó al separar una interfaz (nodos "
+            f"{list(copies)} en la misma posición, uno por lado); una referencia por id no "
+            f"dice a qué lado se aplica. Los grupos <nombre>_a y <nombre>_b de la interfaz "
+            f"tienen los nodos de cada lado.")
+
+
+def split_problem(domain, nodes: list, where: str, *, by_id: bool, additive: bool,
+                  what: str) -> str | None:
+    """Selección de nodos duplicados por ``split`` (ADR 0043 §6). Por id, un
+    error para todo bloque: el id no dice de qué lado es. Por grupo o por
+    coordenada, error sólo si quien la usa **suma** lo declarado en cada nodo
+    (``additive``: cargas y masas), porque cada copia lo recibiría entero; un
+    apoyo o una lectura de la salida valen en las dos copias."""
+    if not getattr(domain, 'split_nodes', None):
+        return None
+    if by_id:
+        return next((p for p in (split_id_problem(domain, n.id, where) for n in nodes) if p),
+                    None)
+    if not additive:
+        return None
+    chosen = {n.id for n in nodes}
+    for original, ids in sorted(domain.split_nodes.items()):
+        if len(chosen & set(ids)) > 1:
+            return (f"{where}: selecciona {len(chosen & set(ids))} copias del nodo {original} "
+                    f"(nodos {list(ids)}, duplicado al separar una interfaz) y cada una "
+                    f"recibiría {what} entera. Los grupos <nombre>_a y <nombre>_b de la "
+                    f"interfaz tienen los nodos de cada lado.")
+    return None
+
+
+def dof_targets(nodes: list, values: dict, where: str) -> tuple[list, list]:
+    """Ternas ``(nodo, dof, valor)`` de una entrada, en el orden nodo a nodo
+    y, en cada nodo, el de sus claves. Un problema por entrada, no por nodo
+    (un grupo puede tener cientos)."""
+    empty = [n.id for n in nodes if not n.dofs]
+    if empty:
+        if len(empty) == 1:
+            return [], [f"{where}: el nodo {empty[0]} no tiene grados de libertad: ningún "
+                        f"elemento lo usa."]
+        return [], [f"{where}: {len(empty)} nodos no tienen grados de libertad (ningún "
+                    f"elemento los usa): {empty[:10]}."]
+    bad = [n for n in nodes if any(dof not in n.dofs for dof in values)]
+    if bad:
+        missing = sorted({d for n in bad for d in values if d not in n.dofs})
+        names = ", ".join(repr(d) for d in missing)
+        if len(bad) == 1:
+            return [], [f"{where}: el nodo {bad[0].id} no tiene el grado de libertad {names} "
+                        f"(tiene {sorted(bad[0].dofs)})."]
+        return [], [f"{where}: {len(bad)} nodos no tienen el grado de libertad {names} (el "
+                    f"nodo {bad[0].id} tiene {sorted(bad[0].dofs)})."]
+    return [(n, dof, float(v)) for n in nodes for dof, v in values.items()], []

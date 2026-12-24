@@ -32,9 +32,9 @@ def main(argv=None) -> int:
     ap.add_argument("modelo", help="archivo YAML del modelo")
     args = ap.parse_args(argv)
     ruta = Path(args.modelo)
-    if not ruta.is_file():
-        print(f"[!] No se encontró el archivo {ruta}", file=sys.stderr)
-        return 1
+    # Un archivo que no existe, que no se puede leer o que no es un YAML
+    # válido es un dato inválido: lo dice el lector, con código 2 (ADR 0049,
+    # punto 10).
     import solidum
     from solidum.core.errors import AnalysisStoppedError, ModelInputError
     try:

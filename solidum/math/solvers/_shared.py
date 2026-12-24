@@ -560,6 +560,14 @@ def result_kind(previous) -> str | None:
     return type(previous).__name__
 
 
+def stage_place(index: int, name) -> str:
+    """Lugar de una etapa en los mensajes: ``stages[1] ('descarga')``. Uno
+    solo para la lectura y el cálculo (revisión del diff del paso 5a del ADR
+    0049, V7); lo que sigue va detrás con un punto (``….loads.point_loads[0]``)
+    o con dos puntos y el solver (``…: NewmarkSolver: …``)."""
+    return f"stages[{index}] ({name!r})"
+
+
 def stage_continuation_problem(kind: str, previous_kind: str | None) -> str | None:
     """Texto del problema de una etapa de tipo ``kind`` (``PIPELINE_KIND``)
     que continúa una de tipo ``previous_kind`` (:func:`result_kind`), o

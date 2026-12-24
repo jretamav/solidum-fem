@@ -118,15 +118,16 @@ class Domain:
 
         Raises
         ------
-        ValueError
-            Si el nodo no existe, si no se da ningún grado de libertad, si
-            alguno no es mecánico (``T``) o si algún valor no es un número
-            finito no negativo. Todos los errores se informan juntos.
+        InvalidParameterError
+            (un ``ValueError`` con la marca de entrada, ADR 0049) si el nodo
+            no existe, si no se da ningún grado de libertad, si alguno no es
+            mecánico (``T``) o si algún valor no es un número finito no
+            negativo. Todos los errores se informan juntos.
         """
         if node_id not in self.nodes:
-            raise ValueError(f"add_nodal_mass: no hay ningún nodo {node_id} en el modelo.")
+            raise InvalidParameterError(f"add_nodal_mass: no hay ningún nodo {node_id} en el modelo.")
         if not masses:
-            raise ValueError(
+            raise InvalidParameterError(
                 "add_nodal_mass: indica al menos un grado de libertad, p. ej. "
                 f"add_nodal_mass({node_id}, ux=1000.0)."
             )
@@ -143,7 +144,7 @@ class Domain:
                     or not math.isfinite(float(value)) or float(value) < 0.0):
                 errors.append(f"{dof}={value!r}: debe ser un número finito no negativo.")
         if errors:
-            raise ValueError(
+            raise InvalidParameterError(
                 f"add_nodal_mass (nodo {node_id}):\n" + "\n".join(f"  - {e}" for e in errors)
             )
         for dof, value in masses.items():

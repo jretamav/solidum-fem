@@ -162,7 +162,7 @@ class TestErrores:
               - {{coord: x, val: 7.5, ux: 1.0}}
             """)
         text = "\n".join(errors)
-        assert "nodal_masses_by_group[0]: grupo físico 'NoExiste' inexistente" in text
+        assert "nodal_masses_by_group[0]: no existe el grupo 'NoExiste'" in text
         assert "nodal_masses_by_group[1]: " in text
         assert "nodos no tienen el grado de libertad 'rz'" in text
         assert "nodal_masses_by_coord[0]: ningún nodo casa" in text
@@ -181,5 +181,5 @@ class TestErrores:
             nodal_masses_by_group:
               piso: {ux: 1.0}
             """), encoding="utf-8")
-        with pytest.raises(YamlValidationError, match="no tiene grupos físicos"):
+        with pytest.raises(YamlValidationError, match="el modelo no tiene grupos"):
             YamlParser(str(path)).parse()

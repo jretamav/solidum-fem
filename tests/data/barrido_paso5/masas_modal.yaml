@@ -1,0 +1,27 @@
+# Base del barrido de mutaciones (ADR 0049, paso 5a): masas concentradas por
+# nodo, por grupo y por coordenada, apoyos en forma antigua y por grupo.
+# Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15). ModalSolver, 2 modos.
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25, density: 1.0}
+mesh_element: Quad4
+mesh_thickness: 0.1
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 4}, y: {length: 1, n: 2}}
+    groups:
+      izq: "near(x, 0)"
+      arriba: "near(y, 1)"
+boundary_conditions_by_group:
+  - {group_name: izq, ux: 0.0, uy: 0.0}
+boundary_conditions:
+  - {node_id: 5, uy: 0.0}
+nodal_masses:
+  - {node_id: 15, ux: 0.5, uy: 0.5}
+nodal_masses_by_group:
+  - {group_name: arriba, ux: 0.1, uy: 0.1}
+nodal_masses_by_coord:
+  - {loc: x_max, ux: 0.2}
+  - {coord: x, val: 1.0, uy: 0.05, tol: 1.0e-6}
+solver: {type: ModalSolver, n_modes: 2, lumping: lumped}
+output: {file_name: m, log_level: ERROR}

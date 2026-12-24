@@ -427,7 +427,7 @@ def test_dof_inexistente_en_una_etapa_se_informa_al_leer(tmp_path):
               - {node_id: 2, rz: 0.0}
             solver: {type: NonlinearSolver}
         """))
-    assert "stages[0].boundary_conditions" in msg and "'rz'" in msg
+    assert "stages[0] ('mal').boundary_conditions" in msg and "'rz'" in msg
 
 
 def test_grupo_inexistente_en_una_etapa_se_informa_al_leer(tmp_path):
@@ -435,7 +435,7 @@ def test_grupo_inexistente_en_una_etapa_se_informa_al_leer(tmp_path):
                              "    boundary_conditions_by_group:\n      Nada: {ux: 0.02}")
     assert texto != FRICCION
     msg = _errores_al_leer(tmp_path, texto)
-    assert "stages[2].boundary_conditions_by_group" in msg and "'Nada'" in msg
+    assert "stages[2] ('desliza').boundary_conditions_by_group" in msg and "'Nada'" in msg
 
 
 @pytest.mark.parametrize("segunda,que", [

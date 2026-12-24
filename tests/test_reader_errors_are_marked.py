@@ -60,8 +60,8 @@ PLACA = EJEMPLOS / "placa.msh"
 #: Fases de ``READ_PHASES`` que la guarda todavía no cubre, con el paso del
 #: ADR 0049 que las cubrirá. La guarda recorre todas las demás: una fase
 #: nueva queda cubierta sola, y una pendiente que ya no existe hace fallar la
-#: prueba (revisión del diff del paso 3a, H5).
-FASES_PENDIENTES = {"selectores, cargas, etapas y salida": "pasos 4 y 5"}
+#: prueba (revisión del diff del paso 3a, H5). Desde el paso 5a, ninguna.
+FASES_PENDIENTES: dict = {}
 
 
 def _fases_cubiertas() -> list:
@@ -93,7 +93,7 @@ def test_las_fases_del_lector_son_las_que_lee_parse():
     assert set(FASES_PENDIENTES) <= fases, set(FASES_PENDIENTES) - fases
     assert [f for f, _ in _fases_cubiertas()] == [
         "forma y datos", "familias", "malla", "interfaces y restricciones",
-        "solvers y plan de etapas"]
+        "selectores, cargas, etapas y salida", "solvers y plan de etapas"]
     # La fase (vi) la recorre check_model, y load_yaml la llama (K5).
     nombres = [n for _, ns in YamlParser.MODEL_PHASES for n in ns]
     for n in nombres:
@@ -117,10 +117,14 @@ def test_la_guarda_del_lector_llega_a_los_cinco_caminos():
                    "solidum.core.domain.Domain.add_node",
                    "solidum.registry.Registry.create"):
         assert nombre in alcanzadas, nombre
-    # El despacho tipado: 'GmshParser(...).parse' no arrastra 'YamlParser.parse'
-    # (y con él las fases de selectores y cargas).
+    # El despacho tipado: 'GmshParser(...).parse' no arrastra 'YamlParser.parse'.
     assert "solidum.utils.yaml_parser.YamlParser.parse" not in alcanzadas
-    assert "solidum.utils.yaml_parser.YamlParser._parse_boundary_conditions" not in alcanzadas
+    # La fase de selectores y cargas (paso 5a): el resolutor de nodos y la
+    # comprobación de los bordes de carga.
+    for nombre in ("solidum.utils.yaml_parser.YamlParser._parse_node_selectors",
+                   "solidum.utils.node_selection.nodes_by_coord",
+                   "solidum.utils.yaml_loads.degenerate_entities"):
+        assert nombre in alcanzadas, nombre
     # H9 (paso 4): lo que devuelve 'try_build(lugar, Registro.get(...), ...)' es
     # de las clases del registro; su 'apply' no arrastra el de los solvers.
     assert "solidum.math.solvers.corrector.NewtonProblem.apply" not in alcanzadas
@@ -368,6 +372,25 @@ def test_la_guarda_de_las_capturas_ve_lo_que_alcanzan_las_guardas_de_los_raise()
     for nombre in ("concrete_confinement.py", "_crack_band.py", "embedded.py", "fiber.py",
                    "response_spectrum.py", "newmark.py", "damping.py", "entry.py"):
         assert nombre in alcanzados, nombre
+
+
+#: Pasos del ADR 0049 todavía abiertos: una etiqueta ``# captura:`` que
+#: remite a otro paso («la estrecha el paso N») habla de uno ya cerrado y
+#: quedó vieja (revisión del plan del paso 5, T12). Al cerrar un paso se
+#: quita de aquí y la prueba señala sus etiquetas.
+PASOS_ABIERTOS = {"5b", "6"}
+_PASO_EN_ETIQUETA = re.compile(r"#\s*captura:.*?\bpaso (\w+) del ADR 0049")
+
+
+def test_ninguna_etiqueta_de_captura_remite_a_un_paso_cerrado():
+    viejas = []
+    for ruta in sorted(RAIZ.rglob("*.py")):
+        for n, linea in enumerate(ruta.read_text(encoding="utf-8").splitlines(), start=1):
+            m = _PASO_EN_ETIQUETA.search(linea)
+            if m and m.group(1) not in PASOS_ABIERTOS:
+                viejas.append(f"{ruta.relative_to(RAIZ.parent)}:{n}: paso {m.group(1)}")
+    assert not viejas, ("etiquetas '# captura:' que remiten a un paso cerrado del ADR 0049 "
+                        "(estrechar la captura o reescribir la razón):\n  " + "\n  ".join(viejas))
 
 
 def test_ninguna_captura_del_codigo_que_construye_el_modelo_atrapa_de_mas():

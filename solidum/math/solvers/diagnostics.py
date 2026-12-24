@@ -610,7 +610,9 @@ class MasslessDofsError(AnalysisStoppedError, SemidefiniteMassError):
         muestra = ", ".join(self.massless_dofs[:self._MAX_LISTED])
         if n_zero > self._MAX_LISTED:
             muestra += f", … (+{n_zero - self._MAX_LISTED})"
-        sin_masa = f"Grados de libertad sin masa ({n_zero}): {muestra}."
+        # Sin grados de libertad sin masa (la masa es singular sin ninguno
+        # con diagonal nula), no hay lista que dar.
+        sin_masa = f"Grados de libertad sin masa ({n_zero}): {muestra}." if n_zero else ""
         dar_masa = ("densidad en los materiales (`density`) o masas de nudo "
                     "(`Domain.add_nodal_mass`, bloque YAML `nodal_masses`)")
         if cause == "too_many_modes":
@@ -646,7 +648,7 @@ class MasslessDofsError(AnalysisStoppedError, SemidefiniteMassError):
                 f"masa es singular, o la matriz de masa no es semidefinida "
                 f"positiva (¿una densidad o masa negativa?). {sin_masa}"
             )
-        super().__init__(f"{solver}: {texto}", cause=cause, massless=massless,
+        super().__init__(f"{solver}: {texto.rstrip()}", cause=cause, massless=massless,
                          n_mass=n_mass)
 
 

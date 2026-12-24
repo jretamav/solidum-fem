@@ -1,0 +1,40 @@
+# Base del barrido de mutaciones (ADR 0049, paso 5a): selectores de apoyos y
+# cargas en el nivel raíz, cargas distribuidas y restricción multipunto.
+# Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15, fila a fila desde (0, 0)).
+# NonlinearSolver, 2 pasos. La historia de la salida la cubre el paso 5b.
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
+mesh_element: Quad4
+mesh_thickness: 0.1
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 4}, y: {length: 1, n: 2}}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+      arriba: "near(y, 1)"
+      punta: "near(x, 2) and near(y, 1)"
+boundary_conditions_by_coord:
+  x_min: {ux: 0.0, tol: 1.0e-6}
+  rodillo: {coord: y, val: 0.0, uy: 0.0, tol: 1.0e-6}
+point_loads_by_coord:
+  x_max: {ux: 0.01}
+  borde: {coord: y, val: 1.0, uy: -0.001, tol: 1.0e-6}
+point_loads_by_group:
+  punta: {uy: -0.002}
+point_loads_by_node:
+  - {node_id: 10, ux: 0.003}
+body_force: [0.0, "-0.01*(1 + 0.1*y)"]
+tractions_by_group:
+  arriba: {pressure: "0.01*(1 + x)"}
+  der: {t: [0.01, 0.0]}
+tractions:
+  - {element: 1, edge: 0, t: [0.0, -0.01]}
+linear_constraints:
+  - slave: {node: 15, dof: uy}
+    masters:
+      - {node: 14, dof: uy}
+    coefficients: [1.0]
+solver: {type: NonlinearSolver, num_steps: 2}
+output: {file_name: m, log_level: ERROR}

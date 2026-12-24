@@ -137,6 +137,7 @@ from __future__ import annotations
 import numpy as np
 
 from solidum.core.dof_names import ROTATIONS as _ROTATIONAL_DOFS
+from solidum.core.dof_names import element_dimension
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONAL_DOFS
 from solidum.core.domain import Domain
@@ -264,7 +265,7 @@ def _spatial_dim(elem) -> int:
     q = point_quantity(elem)
     if q.kind in (FLUX, JUMP):
         return int(q.dim)
-    return 3 if "uz" in elem.DOF_NAMES else 2
+    return element_dimension(elem)
 
 
 def cell_type_for(elem) -> str | None:

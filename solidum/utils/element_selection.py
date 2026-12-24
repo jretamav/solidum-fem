@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from solidum.utils.node_selection import missing_group_problem
+
 
 def pad3(c) -> list:
     """Coordenadas con tres componentes (las que faltan, cero)."""
@@ -24,69 +26,95 @@ def pad3(c) -> list:
     return c + [0.0] * (3 - len(c))
 
 
-def select_elements(dom, sel: dict, ctx: str) -> list:
-    """Elementos de un selector ``id`` | ``ids`` | ``group`` (todos sus nodos
-    en el grupo físico) | ``where`` (condición sobre el centro) |
-    ``interface`` (los elementos de la interfaz de ese nombre, ADR 0043 §7);
-    sin selector, todos."""
-    if "id" in sel:
-        ids = [sel["id"]]
-    elif "ids" in sel:
-        ids = list(sel["ids"])
+def element_ids(value, ctx: str, *, many: bool) -> tuple[list, list]:
+    """``(ids, problemas)`` de los ids de elemento de un selector: uno
+    (``many`` falso) o una lista (``many``), con la regla única del id
+    (:func:`~solidum.core.parameters.integer_id`)."""
+    from solidum.core.parameters import integer_id
+    if many and not isinstance(value, list):
+        return [], [f"{ctx}: se esperaba una lista de ids de elemento (se recibió {value!r})."]
+    if many and not value:
+        # Un selector que no selecciona nada es un error del modelo, no una
+        # carga que se aplica a ningún elemento en silencio.
+        return [], [f"{ctx}: la lista de ids de elemento está vacía."]
+    ids, problems = [], []
+    for v in (value if many else [value]):
+        ident, problem = integer_id(v)
+        if problem:
+            problems.append(f"{ctx}: el id de elemento {problem}.")
+        else:
+            ids.append(ident)
+    return ids, problems
+
+
+def select_elements(dom, sel: dict, ctx: str) -> tuple[list, list]:
+    """``(elementos, problemas)`` de un selector ``id`` | ``ids`` | ``group``
+    (todos sus nodos en el grupo físico) | ``where`` (condición sobre el
+    centro) | ``interface`` (los elementos de la interfaz de ese nombre, ADR
+    0043 §7); sin selector, todos. No lanza: quien lo usa acumula los
+    problemas (la convención del resolutor de nodos,
+    :mod:`solidum.utils.node_selection`)."""
+    if "id" in sel or "ids" in sel:
+        ids, problems = (element_ids(sel["id"], ctx, many=False) if "id" in sel
+                         else element_ids(sel["ids"], ctx, many=True))
+        if problems:
+            return [], problems
     elif "interface" in sel:
         interfaces = getattr(dom, "interfaces", None) or {}
         if sel["interface"] not in interfaces:
-            raise ValueError(f"{ctx}: interfaz {sel['interface']!r} inexistente. Disponibles (bloque "
-                             f"'interfaces'): {sorted(interfaces)}.")
+            return [], [f"{ctx}: interfaz {sel['interface']!r} inexistente. Disponibles (bloque "
+                        f"'interfaces'): {sorted(interfaces)}."]
         ids = list(interfaces[sel["interface"]])
     elif "group" in sel:
         groups = getattr(dom, "physical_groups", None) or {}
         if sel["group"] not in groups:
-            raise ValueError(f"{ctx}: grupo físico {sel['group']!r} inexistente. "
-                             f"Disponibles: {sorted(groups)}.")
+            return [], [missing_group_problem(ctx, sel["group"], groups)]
         inside = set(groups[sel["group"]])
         ids = [eid for eid, el in dom.elements.items()
                if all(nd.id in inside for nd in el.nodes)]
         if not ids:
-            raise ValueError(f"{ctx}: ningún elemento tiene todos sus nodos en el grupo "
-                             f"{sel['group']!r}.")
+            return [], [f"{ctx}: ningún elemento tiene todos sus nodos en el grupo "
+                        f"{sel['group']!r}."]
     elif "where" in sel:
-        ids = _where(dom, sel["where"], ctx)
+        ids, problems = _where(dom, sel["where"], ctx)
+        if problems:
+            return [], problems
     else:
         ids = list(dom.elements)
     missing = [i for i in ids if i not in dom.elements]
     if missing:
-        raise ValueError(f"{ctx}: elementos inexistentes {missing[:10]}.")
-    return [dom.elements[i] for i in ids]
+        return [], [f"{ctx}: elementos inexistentes {missing[:10]}."]
+    return [dom.elements[i] for i in ids], []
 
 
-def _where(dom, condition: str, ctx: str) -> list:
-    from solidum.utils.expressions import POSITION, compile_predicate
+def _where(dom, condition: str, ctx: str) -> tuple[list, list]:
+    from solidum.utils.expressions import POSITION, ExpressionError, compile_predicate
     pts = np.array([pad3(nd.coordinates) for nd in dom.nodes.values()])
     scale = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
 
     def near(a, b, tol=None):
         return abs(a - b) <= (1e-6 * scale if tol is None else tol)
-    pred = compile_predicate(condition, POSITION, {"near": near})
-    ids = [eid for eid, el in dom.elements.items()
-           if pred(*np.mean([pad3(nd.coordinates) for nd in el.nodes], axis=0))]
+    # Una condición mal escrita o que no se puede evaluar es un problema de
+    # la entrada, devuelto como los demás (revisión del diff del paso 5a, V5).
+    try:
+        pred = compile_predicate(condition, POSITION, {"near": near})
+        ids = [eid for eid, el in dom.elements.items()
+               if pred(*np.mean([pad3(nd.coordinates) for nd in el.nodes], axis=0))]
+    except ExpressionError as exc:
+        return [], [f"{ctx}.where: {exc}"]
     if not ids:
-        raise ValueError(f"{ctx}: ningún elemento tiene el centro donde {condition!r}.")
-    return ids
+        return [], [f"{ctx}: ningún elemento tiene el centro donde {condition!r}."]
+    return ids, []
 
 
-def select_by_cells(dom, group: str, accepts, ctx: str) -> list:
-    """Elementos que coinciden por sus nodos con una celda del grupo físico
-    ``group`` y cumplen ``accepts(elemento)`` (ADR 0044 §4): error si el
-    grupo no existe, si ninguna celda coincide o si una coincide con dos
-    elementos (se cargaría dos veces)."""
-    cells = getattr(dom, "physical_group_cells", None)
-    if not cells:
-        raise ValueError(f"{ctx}: el modelo no tiene grupos físicos con celdas (los aportan una "
-                         "malla gmsh vía 'mesh' o una malla por bloques).")
+def select_by_cells(dom, group: str, accepts, ctx: str) -> tuple[list, list]:
+    """``(elementos, problemas)``: los elementos que coinciden por sus nodos
+    con una celda del grupo físico ``group`` y cumplen ``accepts(elemento)``
+    (ADR 0044 §4). Problema si el grupo no existe, si ninguna celda coincide o
+    si una coincide con dos elementos (se cargaría dos veces)."""
+    cells = getattr(dom, "physical_group_cells", None) or {}
     if group not in cells:
-        raise ValueError(f"{ctx}: grupo físico {group!r} inexistente. Disponibles: "
-                         f"{sorted(cells)}.")
+        return [], [missing_group_problem(ctx, group, cells)]
     index: dict = {}
     for el in dom.elements.values():
         index.setdefault(frozenset(nd.id for nd in el.nodes), []).append(el)
@@ -102,12 +130,12 @@ def select_by_cells(dom, group: str, accepts, ctx: str) -> list:
             refused.extend(hits)
     if refused:
         kinds = sorted({type(el).__name__ for el in refused})
-        raise ValueError(f"{ctx}: los elementos {[el.id for el in refused][:10]} "
-                         f"({', '.join(kinds)}) del grupo {group!r} no admiten cargas de línea.")
+        return [], [f"{ctx}: los elementos {[el.id for el in refused][:10]} "
+                    f"({', '.join(kinds)}) del grupo {group!r} no admiten cargas de línea."]
     if double:
-        raise ValueError(f"{ctx}: {double} celda(s) del grupo {group!r} coinciden con dos "
-                         "elementos de línea a la vez.")
+        return [], [f"{ctx}: {double} celda(s) del grupo {group!r} coinciden con dos "
+                    "elementos de línea a la vez."]
     if not found:
-        raise ValueError(f"{ctx}: ninguna celda del grupo {group!r} es un elemento que admita "
-                         "cargas de línea.")
-    return found
+        return [], [f"{ctx}: ninguna celda del grupo {group!r} es un elemento que admita "
+                    "cargas de línea."]
+    return found, []

@@ -32,7 +32,7 @@ from solidum.core.load_vector import LoadVector, as_load_vector, is_load
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
                                            reject_follower_loads, reject_perturbation,
-                                           result_kind, stage_continuation_problem,
+                                           result_kind, stage_continuation_problem, stage_place,
                                            stage_support_problem, static_perturbation,
                                            warn_follower_after_linear, UnsupportedStageError)
 from solidum.math.solvers import (  # noqa: F401 — NewmarkSolver default de run_transient
@@ -656,7 +656,7 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
         for i, (stage, p) in enumerate(zip(parser.stages, plan)):
             if p.perturbation and p.kind == "static":
                 raise thermal_perturbation_error(
-                    f"stages[{i}] ({stage['name']!r}): {p.cls.__name__}")
+                    f"{stage_place(i, stage['name'])}: {p.cls.__name__}")
     names, results = [], []
     names_by_result: dict = {}       # para los mensajes de la base (Q16 (e1), (f))
     by_stage: dict = {}              # resultado de cada etapa, por su índice
@@ -664,7 +664,7 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
     expected = getattr(parser, "stage_expectations", None)
     for i, (stage, p) in enumerate(zip(parser.stages, plan)):
         previous = None if p.continues is None else by_stage[p.continues]
-        where = f"stages[{i}] ({stage['name']!r})"
+        where = stage_place(i, stage['name'])
         with stage_naming(stage['name'], names_by_result):
             try:
                 by_stage[i] = _run_yaml_stage(parser, domain, assembler, step_callback,
@@ -741,7 +741,7 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
     if stage.get("boundary_conditions"):
         # Antes de construir el solver: lo que valide sobre los grados de
         # libertad libres (p. ej. el control indirecto) ve los de la etapa.
-        parser.apply_stage_boundary_conditions(stage, f"stages[{i}]")
+        parser.apply_stage_boundary_conditions(stage, stage_place(i, stage['name']))
     sp = parser.for_stage(stage)
     solver = sp.get_solver(assembler)
     if kind == "static":

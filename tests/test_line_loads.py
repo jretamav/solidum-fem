@@ -996,7 +996,7 @@ class TestRevisionDelDiff:
         _, errors = resolve_line_loads(dom, [{"elements": {"group": "Mixto"}, "q": [0, -1.0]}])
         assert errors and "Cable2DCorot" in errors[0]
         _, errors = resolve_line_loads(dom, [{"elements": {"group": "Nada"}, "q": [0, -1.0]}])
-        assert errors and "inexistente" in errors[0]
+        assert errors and "no existe el grupo 'Nada'" in errors[0]
         loads, errors = resolve_line_loads(dom, [{"elements": {"where": "x < 1.5"}, "q": [0, -1.0]}])
         assert not errors and [el.id for el, *_ in loads] == [1]
 
@@ -1040,7 +1040,7 @@ class TestRevisionDelDiff:
             """)
         p = write(tmp_path, YAML_APOYADA.format(L=L, loads="", output="").replace(
             "solver:\n  type: LinearSolver\n", stage))
-        with pytest.raises(YamlValidationError, match=r"stages\[1\]\.loads\.tractions"):
+        with pytest.raises(YamlValidationError, match=r"stages\[1\] \('b'\)\.loads\.tractions"):
             load_yaml(p)
 
 
@@ -1145,7 +1145,7 @@ class TestYamlErrores:
             """)
         p = write(tmp_path, YAML_APOYADA.format(L=L, loads="", output="").replace(
             "solver:\n  type: LinearSolver\n", stage), "e.yaml")
-        with pytest.raises(YamlValidationError, match=r"stages\[1\]\.loads\.line_loads"):
+        with pytest.raises(YamlValidationError, match=r"stages\[1\] \('b'\)\.loads\.line_loads"):
             load_yaml(p)
 
     def test_transitorio_rechaza_fuerzas_de_marco_con_carga(self, tmp_path):

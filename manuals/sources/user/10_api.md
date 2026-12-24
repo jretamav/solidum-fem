@@ -62,7 +62,7 @@ print(res.U[tope.dofs["ux"]])
 M = modelo.assembler.assemble_mass_matrix()
 ```
 
-`modelo.solve(step_callback=f)` acepta el mismo `step_callback` que `run_yaml`: `f(step, U, λ)` en los estáticos y `f(step, U, t)` en los análisis en el tiempo. `modelo.domain` tiene los grados de libertad ya numerados y `modelo.assembler` es el ensamblador con el que `solve()` resuelve el análisis declarado (estático, modal, transitorio, armónico, espectral, térmico o por etapas). `modelo.parser` da las cargas del archivo (`get_external_forces()`, `get_body_load(assembler)`, `get_thermal_loads()`) y el solver declarado (`get_solver(assembler)`).
+`modelo.solve(step_callback=f)` acepta el mismo `step_callback` que `run_yaml`: `f(step, U, λ)` en los estáticos y `f(step, U, t)` en los análisis en el tiempo. `modelo.domain` tiene los grados de libertad ya numerados y `modelo.assembler` es el ensamblador con el que `solve()` resuelve el análisis declarado (estático, modal, transitorio, armónico, espectral, térmico o por etapas). `modelo.parser` da las cargas del archivo (`get_external_forces()`, `get_body_load(assembler)`, `get_thermal_loads()`) y el solver declarado (`get_solver(assembler)`). Las cargas puntuales, los apoyos y las masas de nudo se resuelven **al leer** el archivo (ADR 0049, paso 5a): las cargas quedan como ternas `(nodo, grado de libertad, valor)` en `modelo.parser.point_load_targets`, en el orden en que `get_external_forces()` las suma; guardan el nodo, no el índice global (la numeración es posterior). Lo que cuenta es lo leído: para otra carga, edite el YAML o arme el vector en el guion.
 
 ## Resultado de un análisis estático: `SolveResult`
 
@@ -168,7 +168,7 @@ domain.add_nodal_mass(5, ux=12.0e3, uy=12.0e3)   # masa [kg]
 domain.add_nodal_mass(5, rz=4.0e3)               # inercia rotacional [kg·m²]
 ```
 
-Equivale al bloque YAML `nodal_masses` (ADR 0024): un grado de libertad mecánico por argumento, valores finitos no negativos, y varias llamadas sobre el mismo grado de libertad se suman. Las masas quedan en `domain.nodal_masses` (`{(nodo, dof): valor}`) y el `Assembler` las suma a la diagonal de la matriz de masa. Son sólo inercia: no generan peso con la gravedad.
+Equivale al bloque YAML `nodal_masses` (ADR 0024): un grado de libertad mecánico por argumento, valores finitos no negativos, y varias llamadas sobre el mismo grado de libertad se suman. Un dato inválido (un nodo que no existe, un grado de libertad que no es mecánico, una masa negativa) es `InvalidParameterError`, la clase del dato inválido llegue por el YAML o por un guion (un `ValueError` con la marca de entrada); también `Node.fix_dof` sobre un grado de libertad que el nodo no tiene. Las masas quedan en `domain.nodal_masses` (`{(nodo, dof): valor}`) y el `Assembler` las suma a la diagonal de la matriz de masa. Son sólo inercia: no generan peso con la gravedad.
 
 ## Refuerzo embebido
 

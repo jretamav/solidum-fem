@@ -103,18 +103,18 @@ class TestByCoord3D(_Tmp):
             "boundary_conditions_by_coord:",
             "  - {coord: z, val: 5.0, ux: 0.0}",
         ])))
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(YamlValidationError, "ningún nodo casa"):
             YamlParser(path).parse()
 
 
 class TestStrictPointLoads(_Tmp):
+    """Las cargas puntuales se resuelven al leer (ADR 0049, paso 5), no al
+    formar el vector de cargas."""
 
     def test_unknown_dof_raises(self):
         path = self._write(BAR_2D + "\npoint_loads:\n  - {node_id: 2, fy: -1.0}\n")
-        parser = YamlParser(path)
-        parser.parse(); parser.domain.generate_equation_numbers()
-        with self.assertRaises(ValueError):
-            parser.get_external_forces()
+        with self.assertRaisesRegex(YamlValidationError, "no tiene el grado de libertad 'fy'"):
+            YamlParser(path).parse()
 
     def test_unknown_node_is_rejected_in_validation(self):
         path = self._write(BAR_2D + "\npoint_loads:\n  - {node_id: 99, ux: -1.0}\n")
@@ -123,10 +123,8 @@ class TestStrictPointLoads(_Tmp):
 
     def test_group_without_mesh_raises(self):
         path = self._write(BAR_2D + "\npoint_loads_by_group:\n  - {group_name: borde, ux: 1.0}\n")
-        parser = YamlParser(path)
-        parser.parse(); parser.domain.generate_equation_numbers()
-        with self.assertRaises(ValueError):
-            parser.get_external_forces()
+        with self.assertRaisesRegex(YamlValidationError, "el modelo no tiene grupos"):
+            YamlParser(path).parse()
 
 
 class TestTransientLoadsFromYaml(_Tmp):

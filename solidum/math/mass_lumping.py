@@ -75,10 +75,17 @@ def lump_hrz(
     ValueError
         Si la suma diagonal de los DOFs traslacionales no es positiva
         (matriz consistente mal construida o cuadratura insuficiente que
-        deja modos nulos espurios).
+        deja modos nulos espurios). Un elemento sin masa propia (matriz
+        consistente nula y ``total_mass`` nula, ``density: 0.0``) no es ese
+        caso: devuelve la matriz nula.
     """
     diag_M = np.diag(M_consistent).copy()
     n = len(diag_M)
+    if total_mass == 0.0 and not np.any(M_consistent):
+        # Un elemento sin masa propia (``density: 0.0``, ADR 0008): la matriz
+        # consistente es nula y la concentrada también (α·0 = 0). No es la
+        # matriz mal construida que comprueba la condición de abajo.
+        return np.zeros_like(M_consistent, dtype=float)
     if translational_dofs is None:
         translational_idx = np.arange(n)
     else:

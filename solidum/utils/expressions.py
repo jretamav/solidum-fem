@@ -223,6 +223,10 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
     if not any(isinstance(v, str) for v in items):
         arr = np.empty(len(items))
         for k, v in enumerate(items):
+            # Un booleano no es un número (decisión del usuario H12), aunque
+            # en Python float(True) valga 1.
+            if isinstance(v, (bool, np.bool_)):
+                raise ExpressionError(f"{context}: {values!r} no es un número ni una expresión.")
             try:
                 x = float(v)
             except (TypeError, ValueError):
@@ -238,6 +242,8 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
                 parts.append((compile_expression(v, names), v))
             except ExpressionError as exc:
                 raise ExpressionError(f"{context}: {exc}") from None
+        elif isinstance(v, (bool, np.bool_)):
+            raise ExpressionError(f"{context}: {v!r} no es un número ni una expresión.")
         else:
             try:
                 c = float(v)
