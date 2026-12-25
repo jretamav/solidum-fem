@@ -19980,6 +19980,10 @@ para cada \texttt{\ensuremath{\omega}} del barrido. \texttt{C = \ensuremath{\alp
   \item \texttt{frequencies\_hz} propiedad derivada.
   \item \texttt{u\_\allowbreak{}complex[ndof, n\_\allowbreak{}omega]} amplitud compleja del desplazamiento.
   \item \texttt{F\_complex[ndof]} amplitud compleja de la carga (informativa).
+  \item \texttt{singular\_\allowbreak{}mask[n\_\allowbreak{}omega]} las \ensuremath{\omega} en que \texttt{Z(\ensuremath{\omega})} es singular (resonancia exacta sin
+\end{itemize}
+  amortiguamiento, §10); \texttt{singular\_omega}, sus valores en rad/s.
+\begin{itemize}
   \item Métodos auxiliares: \texttt{.amplitude()} \ensuremath{\to} \texttt{|û|}, \texttt{.phase()} \ensuremath{\to} \texttt{arg(û)}.
 \end{itemize}
 
@@ -19994,9 +19998,11 @@ para cada \texttt{\ensuremath{\omega}} del barrido. \texttt{C = \ensuremath{\alp
 Ensamblar K, M.
 C = α·M + β·K (Rayleigh).
 Reducir por Dirichlet: K_red, M_red, C_red, F_red.
+Rechazar el mecanismo sin masa: K_red − σ·M_red singular (σ < 0) ⇒ MasslessDofsError.
 Para cada ω en el barrido:
     Z(ω) = -ω²·M_red + iω·C_red + K_red   [matriz compleja]
-    û_red(ω) = Z(ω)⁻¹ · F_red             [spsolve complejo]
+    û_red(ω) = Z(ω)⁻¹ · F_red             [LU complejo, LUSolver]
+    (Z(ω) finita, singular y α = β = 0 ⇒ û(ω) = NaN, marcada)
     û(ω) = T · û_red(ω) [expand a globales]
 
 \end{lstlisting}
@@ -20012,7 +20018,7 @@ No aplica --- un solve directo por frecuencia.
 \addcontentsline{toc}{subsubsection}{6. Criterio de convergencia}
 
 No aplica --- esquema no iterativo. La precisión depende del backend
-algebraico (\texttt{scipy.\allowbreak{}sparse.\allowbreak{}linalg.\allowbreak{}spsolve} LU complejo).
+algebraico (\texttt{LUSolver}, SuperLU, LU complejo).
 
 \phantomsection
 \subsubsection*{7. Imposición de Dirichlet y MPC}
@@ -20029,7 +20035,7 @@ el mismo operador: \texttt{Z\_\allowbreak{}red(\ensuremath{\omega}) = T\ensurema
 \addcontentsline{toc}{subsubsection}{8. Backend algebraico}
 
 Factorización LU compleja por frecuencia vía
-\texttt{scipy.\allowbreak{}sparse.\allowbreak{}linalg.\allowbreak{}spsolve(Z.\allowbreak{}tocsc(), F\_\allowbreak{}red)}. \textbf{No hay caché}: \texttt{Z}
+\texttt{LUSolver().\allowbreak{}factorize(Z).\allowbreak{}solve(F\_\allowbreak{}red)} (SuperLU). \textbf{No hay caché}: \texttt{Z}
 cambia con \texttt{\ensuremath{\omega}}. Coste dominante del análisis es `O(n\_omega \ensuremath{\cdot}
 coste\_factorizacion(Z))`.
 
@@ -20062,11 +20068,20 @@ No hay refinamiento adaptativo de la malla de frecuencia.
 \addcontentsline{toc}{subsubsection}{10. Caveats numéricos}
 
 \begin{itemize}
-  \item \textbf{Resonancia exacta sin amortiguamiento}: \texttt{Z(\ensuremath{\omega}\_n)} es singular ---
+  \item \textbf{Resonancia exacta sin amortiguamiento}: con \texttt{C} de Rayleigh y \texttt{M}
 \end{itemize}
-  \texttt{spsolve} puede fallar o devolver valores enormes. Mitigación:
-  evitar \texttt{\ensuremath{\omega}} coincidente con un modo, o añadir amortiguamiento
-  Rayleigh.
+  semidefinida, también con \texttt{K} la tangente indefinida de una etapa,
+  \texttt{Z(\ensuremath{\omega})} sólo es singular en dos casos (verificación teórica del
+  2026-12-25): (a) sin amortiguamiento alguno (\ensuremath{\alpha} = \ensuremath{\beta} = 0), una \ensuremath{\omega} que
+  coincide con una frecuencia natural; (b) un mecanismo sin masa,
+  \texttt{K\ensuremath{\varphi} = M\ensuremath{\varphi} = 0}, singular en toda \ensuremath{\omega}. En (a) la respuesta estacionaria no
+  está definida (infinita si la carga excita ese modo); el barrido sigue:
+  esa \ensuremath{\omega} queda \texttt{NaN} en \texttt{u\_complex} (grados de libertad libres) y en las
+  reacciones que dependen de ellos, marcada en \texttt{singular\_mask}, y Solidum
+  avisa (decisión del usuario del 2026-12-25). (b) detiene el análisis
+  antes del barrido con el error del modal y del transitorio
+  (\texttt{MasslessDofsError}). Muy cerca de \ensuremath{\omega}\_n, sin coincidir, la respuesta es
+  grande y finita.
 \begin{itemize}
   \item \textbf{Mal condicionamiento cerca de resonancia}: la factorización LU
 \end{itemize}
@@ -20182,6 +20197,7 @@ references:
   \item \textbf{2026-11-09} \ensuremath{\cdot} Reacciones de los apoyos (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0030-reacciones-en-los-analisis-dinamicos.md}{ADR 0030}, decisión del usuario): \texttt{R\_complex} = $(\mathbf K - \omega^2\mathbf M + i\omega\mathbf C)\hat{\mathbf u} - \hat{\mathbf F}$ en los apoyos, con la parte $i\omega\mathbf C\hat{\mathbf u}$ en \texttt{R\_\allowbreak{}damping\_\allowbreak{}complex}. Validado contra el oscilador con amortiguamiento de rigidez a 1e-10. Test: \texttt{tests/\allowbreak{}test\_\allowbreak{}dynamic\_\allowbreak{}reactions.\allowbreak{}py}.
   \item \textbf{2026-11-09} \ensuremath{\cdot} Sobre el estado de una etapa (\href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0031-analisis-lineales-sobre-el-estado-de-una-etapa.md}{ADR 0031}, decisión del usuario): con \texttt{continue\_\allowbreak{}from(previous)} o \texttt{previous=} usa la rigidez tangente del estado que dejó la etapa (P-\ensuremath{\Delta} de los corrotacionales, descarga elástica de la plasticidad, rigidez dañada) en vez de $\mathbf K(\mathbf 0)$, sin cambiar el estado. Rayleigh con esa misma rigidez. Test: \texttt{tests/\allowbreak{}test\_\allowbreak{}linearized\_\allowbreak{}stage.\allowbreak{}py}.
   \item \textbf{2026-11-27} \ensuremath{\cdot} \textbf{Q3 del usuario: el armónico avisa de las cargas distribuidas que no aplica} («si» a la recomendación; \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0044-cargas-de-linea-y-diagramas-de-fuerzas-internas.md}{ADR 0044} §4). Desde el YAML la amplitud $\hat{\mathbf F}$ son sólo las cargas nodales (\texttt{point\_loads}); si el archivo, o la etapa del armónico, declara \texttt{body\_force}, \texttt{gravity}, \texttt{tractions} o \texttt{line\_loads}, Solidum avisa de que no se aplican (\texttt{YamlParser.\allowbreak{}declared\_\allowbreak{}distributed\_\allowbreak{}loads}). Antes se ignoraban en silencio: con sólo \texttt{line\_loads} la respuesta era nula (\textit{medido}). No avisan el modal ni el espectral: las cargas no forman parte de esos análisis, y en una etapa que sigue a una estática son de ésa (un modal tras una estática con peso propio es un uso correcto). Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}line\_\allowbreak{}loads.\allowbreak{}py} \ensuremath{\cdot} \texttt{TestArmonicoAvisaDeLasCargasDistribuidas}.
+  \item \textbf{2026-12-25} \ensuremath{\cdot} \textbf{W1: la resonancia exacta sin amortiguamiento} (decisión del usuario, «tu recomendación»; \href{https://github.com/jretamav/solidum-fem/blob/main/docs/adr/0049-errores-de-entrada-al-leer-el-yaml.md}{ADR 0049}, punto 12; verificación teórica \texttt{informes/\allowbreak{}teorico/\allowbreak{}verificacion\_\allowbreak{}teorica\_\allowbreak{}w1\_\allowbreak{}armonico\_\allowbreak{}2026-12-25.\allowbreak{}md}). Con $\mathbf C$ semidefinida, $\ker\mathbf Z(\omega) = \ker(\mathbf K - \omega^2\mathbf M)\cap\ker\mathbf C$ (parte imaginaria de $\boldsymbol\phi^H\mathbf Z\boldsymbol\phi$). Con $\mathbf C = \alpha\mathbf M + \beta\mathbf K$ (\ensuremath{\alpha}, \ensuremath{\beta} \ensuremath{\ge} 0) y $\mathbf M$ semidefinida, también con $\mathbf K$ la tangente indefinida de una etapa (por el haz $(\mathbf K, \mathbf M)$, cuyos valores propios finitos son reales si no es singular), $\mathbf Z(\omega)$ sólo es singular en dos casos: (a) \ensuremath{\alpha} = \ensuremath{\beta} = 0 y \ensuremath{\omega} es una frecuencia natural; (b) un mecanismo sin masa, $\mathbf K\boldsymbol\phi = \mathbf M\boldsymbol\phi = \mathbf 0$, singular en toda \ensuremath{\omega}. En (a) la respuesta estacionaria no está definida: si $\boldsymbol\phi^T\hat{\mathbf F} \neq 0$ (para algún $\boldsymbol\phi$ real del subespacio propio, si la multiplicidad es mayor que 1) no hay solución y $|\hat{\mathbf u}|$ crece como $1/|\omega_n^2 - \omega^2|$; si $\boldsymbol\phi^T\hat{\mathbf F} = 0$ hay infinitas soluciones y el límite al acercarse a \ensuremath{\omega} es finito, así que el \texttt{NaN} es conservador. El barrido sigue; esa \ensuremath{\omega} queda \texttt{NaN} en \texttt{u\_complex} (grados de libertad libres; en los prescritos sigue siendo 0) y en las reacciones que dependen de ellos (convención acotada a esa columna, \texttt{singular\_mask}), y Solidum avisa sin recomendar cambiar el modelo. Se marca sólo con $\mathbf Z(\omega)$ finita (con datos fuera de rango la eliminación propaga \texttt{NaN} y SuperLU la declara singular: lo detiene la comprobación del resultado finito) y sin amortiguamiento; con amortiguamiento, una $\mathbf Z$ finita y singular sólo puede ser (b). (b) se rechaza antes del barrido con una factorización de $\mathbf K - \sigma\mathbf M$, \ensuremath{\sigma} \textless{} 0 (singular si y sólo si $\ker\mathbf K\cap\ker\mathbf M \neq \{\mathbf 0\}$, salvo que \ensuremath{\sigma} sea un valor propio del haz, un caso de medida nula; el bloque $\mathbf K_{00}$ de los grados de libertad sin masa daría falsos positivos con una tangente indefinida), con el error del modal y del transitorio (\texttt{MasslessDofsError}, \texttt{massless\_\allowbreak{}mechanism}). Antes, la resonancia terminaba como completado con \texttt{NaN} en silencio (\texttt{spsolve}), y con la comprobación del resultado finito se habría detenido con una causa falsa («revise las unidades»); ahora cada \ensuremath{\omega} se factoriza con \texttt{LUSolver}, que sólo declara singular un pivote exactamente nulo. Texto del aviso y del mecanismo aprobados por el usuario el 2026-12-25. Testigo: barra con $k = 4$, $m = 1$, barrido 1, 2, 3 rad/s: $\hat u = 1/3$ y $-0{,}2$ (exactos) y \texttt{NaN} en \ensuremath{\omega} = 2. Pruebas: \texttt{tests/\allowbreak{}test\_\allowbreak{}nonfinite\_\allowbreak{}result.\allowbreak{}py} (resonancia y mecanismo), \texttt{tests/\allowbreak{}test\_\allowbreak{}linalg\_\allowbreak{}superlu\_\allowbreak{}failures.\allowbreak{}py}, testigos de \texttt{p4\_armonico} en \texttt{tests/\allowbreak{}test\_\allowbreak{}yaml\_\allowbreak{}mutations.\allowbreak{}py}.
 \end{itemize}
 
 
@@ -23731,11 +23747,11 @@ Para un material \textbf{de interfaz} nuevo (ley tracción--desplazamiento relat
 
 \begin{itemize}
   \item \textbf{Propósito}: resolver \texttt{(−\ensuremath{\omega}\ensuremath{^{2}}M + i\ensuremath{\omega}C + K)\ensuremath{\cdot}û = F̂} para un barrido de frecuencias y devolver la amplitud compleja \texttt{û(\ensuremath{\omega})} en cada frecuencia. Lineal, en estado estacionario --- sin transitorio. Apropiado para FRFs, diagnóstico de resonancias y respuesta forzada periódica.
-  \item \textbf{Esquema}: ensamble único de \texttt{K}, \texttt{M}, \texttt{C = \ensuremath{\alpha}\ensuremath{\cdot}M + \ensuremath{\beta}\ensuremath{\cdot}K}; reducción de Dirichlet y MPC (\texttt{û = T\ensuremath{\cdot}û\_libre}; \texttt{g} no interviene, el problema es homogéneo); barrido \texttt{for \ensuremath{\omega} in omega: spsolve(Z(\ensuremath{\omega}), F\_\allowbreak{}red)} con \texttt{Z(\ensuremath{\omega}) = -\ensuremath{\omega}\ensuremath{^{2}}M + i\ensuremath{\omega}C + K} compleja. Factorización LU compleja por frecuencia (no se cachea --- \texttt{Z} cambia con \texttt{\ensuremath{\omega}}).
+  \item \textbf{Esquema}: ensamble único de \texttt{K}, \texttt{M}, \texttt{C = \ensuremath{\alpha}\ensuremath{\cdot}M + \ensuremath{\beta}\ensuremath{\cdot}K}; reducción de Dirichlet y MPC (\texttt{û = T\ensuremath{\cdot}û\_libre}; \texttt{g} no interviene, el problema es homogéneo); barrido \texttt{for \ensuremath{\omega} in omega: LUSolver().\allowbreak{}factorize(Z(\ensuremath{\omega})).\allowbreak{}solve(F\_\allowbreak{}red)} con \texttt{Z(\ensuremath{\omega}) = -\ensuremath{\omega}\ensuremath{^{2}}M + i\ensuremath{\omega}C + K} compleja. Factorización LU compleja por frecuencia (no se cachea --- \texttt{Z} cambia con \texttt{\ensuremath{\omega}}).
   \item \textbf{Barrido configurable}: lineal (\texttt{scale=\textquotedbl{}linear\textquotedbl{}}), logarítmico (\texttt{scale=\textquotedbl{}log\textquotedbl{}}), o vector explícito (\texttt{omega=array}). Default \texttt{n\_omega=100}.
   \item \textbf{Parámetros}: \texttt{omega} o (\texttt{omega\_min}, \texttt{omega\_max}, \texttt{n\_omega}, \texttt{scale}); \texttt{F\_amplitude} (default ceros; YAML inyecta automáticamente las \texttt{point\_loads}); \texttt{rayleigh}; \texttt{lumping}.
   \item \textbf{Cuándo usarlo}: diagnóstico de resonancias, FRFs, respuesta forzada armónica de máquinas rotantes, viento turbulento descompuesto en armónicos. Si el problema requiere no linealidad (geométrica o material), usar \texttt{NewtonNewmarkSolver} con excitación armónica.
-  \item \textbf{Caveats}: resonancia exacta sin amortiguamiento \ensuremath{\Rightarrow} \texttt{Z(\ensuremath{\omega}\_n)} singular (\texttt{spsolve} puede fallar). Mitigación: añadir Rayleigh. Cargas con fase compleja requieren construcción desde código --- YAML no soporta tipos complejos nativos.
+  \item \textbf{Caveats}: sin amortiguamiento alguno (\ensuremath{\alpha} = \ensuremath{\beta} = 0), una \ensuremath{\omega} que coincide con una frecuencia natural hace singular \texttt{Z(\ensuremath{\omega})}: la respuesta estacionaria no está definida, esa \ensuremath{\omega} queda \texttt{NaN} (marcada en \texttt{singular\_mask}) y Solidum avisa; el resto del barrido es válido. Un mecanismo sin masa (\texttt{K\ensuremath{\varphi} = M\ensuremath{\varphi} = 0}, singular en toda \ensuremath{\omega}) detiene el análisis antes del barrido (\texttt{MasslessDofsError}). Cargas con fase compleja requieren construcción desde código --- YAML no soporta tipos complejos nativos.
   \item \textbf{Despacho YAML}: \texttt{solver.\allowbreak{}type: HarmonicSolver}. Vía atributo \texttt{PIPELINE\_\allowbreak{}KIND=\textquotedbl{}harmonic\textquotedbl{}} \ensuremath{\to} \texttt{run\_harmonic}. Tercer valor del literal (después de \texttt{\textquotedbl{}static\textquotedbl{}}, \texttt{\textquotedbl{}modal\textquotedbl{}}, \texttt{\textquotedbl{}transient\textquotedbl{}}).
   \item \textbf{Spec}: \hyperref[spec:HarmonicSolver]{docs/specs/HarmonicSolver.md}.
   \item \textbf{Archivo}: \href{https://github.com/jretamav/solidum-fem/blob/main/solidum/math/solvers/harmonic.py}{solidum/math/solvers/harmonic.py}.
