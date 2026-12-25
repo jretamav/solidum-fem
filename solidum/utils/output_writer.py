@@ -73,6 +73,7 @@ from solidum.core.element_forces import COMPONENTS_OF_KIND, ElementForces
 from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.interface_material import all_component_names
 from solidum.core.load_vector import is_follower_load
+from solidum.core.nonfinite import NonFiniteOutputError, written_places
 from solidum.core.point_quantity import (
     JUMP,
     STRAIN,
@@ -1048,6 +1049,15 @@ class OutputWriter:
     #: Nombre de archivo de la rama (``None`` en la línea principal).
     branch: str | None = None
 
+    #: Estado del paso transaccional (ver ``__init__``), con sus valores de
+    #: partida también en la clase: un escritor que no pasó por el
+    #: constructor (las pruebas de ``finish_stopped``) los tiene.
+    _latest: dict | None = None
+    _previous: tuple | None = None
+    _output_failure = None
+    _failure_source = None
+    _finish_started = False
+
     def __init__(self, domain, assembler, output_config: dict, yaml_path, F_ext, *,
                  static: bool = True, staged: bool = False, stage_prescribed: set | None = None,
                  stage_distributed_loads: bool = False, distributed_loads: bool = False,
@@ -1196,6 +1206,16 @@ class OutputWriter:
         self.last = None
         self.pvd: list = []
         self.text_data: list = []
+        # Paso transaccional (ADR 0049, punto 12, paso 6a-ii): lo que escribió
+        # el último paso confirmado (para retirarlo si su VTK final no se puede
+        # escribir) y el paso confirmado antes; el error de la propia salida
+        # (``finish_stopped`` lo reconoce por identidad, no por tipo: el de una
+        # rama llega también a la línea principal; revisión del plan del paso
+        # 6a-ii, Y3) y si ``finish`` ya empezó.
+        self._latest: dict | None = None
+        self._previous: tuple | None = None
+        self._output_failure = None
+        self._finish_started = False
         self._at_pending = sorted(float(v) for v in self.freq["at"]) if isinstance(self.freq, dict) and "at" in self.freq else []
         if parent is None:
             self.columns = self._resolve_columns(cfg.get("history"))
@@ -1405,15 +1425,17 @@ class OutputWriter:
         from solidum.core.element_forces import forces_along_elements
         return forces_along_elements([self._along_entry(el, forces, U, factor)], xi)[0]
 
-    def _write_diagrams(self, name: str, U, factor) -> None:
-        """Archivo de diagramas del instante (ADR 0044 §5): una fila por
-        estación de cada elemento con fuerzas internas a lo largo de él
-        (``n`` uniformes más los ceros de cada cortante, donde su flector es
+    def _diagram_table(self, U, factor) -> "_PendingCsv":
+        """Archivo de diagramas del instante (ADR 0044 §5), sin escribirlo: una
+        fila por estación de cada elemento con fuerzas internas a lo largo de
+        él (``n`` uniformes más los ceros de cada cortante, donde su flector es
         extremo), con ``element, s, xi, x, y, z`` (posición sobre la geometría
         de referencia) y las componentes, vacías donde no aplican. Por el
         evaluador único de los diagramas (``forces_along_elements``; revisión
         del plan del paso C del ADR 0048, hallazgos 4 y 10), con los elementos
-        en grupos de la misma familia y la misma carga representada."""
+        en grupos de la misma familia y la misma carga representada. Cada
+        componente es un campo de la comprobación de lo escrito, donde el
+        elemento la tiene."""
         from solidum.core.element_forces import forces_along_elements
         forces = self.step_forces(U, factor)
         entries, rank = [], {}
@@ -1428,28 +1450,37 @@ class OutputWriter:
             entries[n].forces.kind, tuple(entries[n].element.LINE_LOAD_POINTS))])
         present = [c for c in _DIAGRAM_COMPONENTS
                    if any(c in e.forces.components for e in entries)]
-        rows = []
+        ids, s, xi, xyz, places = [], [], [], [], []
+        values = {c: [] for c in present}
+        applies = {c: [] for c in present}
         for n in order:
             el, along = entries[n].element, alongs[n]
             X = np.array([pad3(nd.coordinates) for nd in el.nodes[:2]])
             for m, x in enumerate(along.xi):
-                p = X[0] + x * (X[1] - X[0])
-                rows.append([el.id, f"{along.s[m]:.10g}", f"{x:.10g}",
-                             *(f"{v:.10g}" for v in p),
-                             *(f"{along.components[c][m] + 0.0:.10g}" if c in along.components
-                               else "" for c in present)])  # + 0.0: sin «-0»
-        path = self.base_dir / name
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["element", "s", "xi", "x", "y", "z", *present])
-            w.writerows(rows)
-        self.diagram_files.append((factor, name))
+                ids.append(el.id)
+                s.append(along.s[m])
+                xi.append(x)
+                xyz.append(X[0] + x * (X[1] - X[0]))
+                places.append(f"el elemento {el.id}, s = {along.s[m]:.6g}")
+                for c in present:
+                    has = c in along.components
+                    values[c].append(along.components[c][m] if has else np.nan)
+                    applies[c].append(has)
+        place = places.__getitem__
+        every = [True] * len(ids)
+        xyz = np.array(xyz, dtype=float).reshape(-1, 3)
+        return _PendingCsv([("element", ids, every, None, place),
+                            ("s", s, every, _g, place), ("xi", xi, every, _g, place),
+                            *((axis, xyz[:, k], every, _g, place)
+                              for k, axis in enumerate(("x", "y", "z"))),
+                            # Las componentes, vacías donde no aplican; sin «-0».
+                            *((c, values[c], applies[c], _g0, place) for c in present)])
 
-    def _write_loads(self) -> None:
-        """Archivo de cargas del modelo, ``<nombre>_cargas.csv`` (ADR 0039 §8):
-        las nominales (factor 1; con etapas, las de la última etapa estática:
-        la constante de las anteriores más la suya), las que dibuja la figura
-        ``mesh``.
+    def _loads_table(self) -> "_PendingCsv":
+        """Archivo de cargas del modelo, ``<nombre>_cargas.csv`` (ADR 0039 §8),
+        sin escribirlo: las nominales (factor 1; con etapas, las de la última
+        etapa estática: la constante de las anteriores más la suya), las que
+        dibuja la figura ``mesh``.
 
         - Filas ``node``: la fuerza y el momento aplicados en cada nodo
           (``Fx, Fy, Fz``, ``Mx, My, Mz``) descontadas las equivalentes de las
@@ -1495,45 +1526,56 @@ class OutputWriter:
                 continue
             X = np.array([pad3(nd.coordinates) for nd in el.nodes[:2]])
             for x, qk in zip(xi, q):
-                p = X[0] + x * (X[1] - X[0])
-                line_rows.append(["line", el.id, f"{x:.10g}", *(f"{v:.10g}" for v in p),
-                                  *([""] * 6), *(f"{v + 0.0:.10g}" for v in pad3(qk))])
+                line_rows.append((el.id, x, X[0] + x * (X[1] - X[0]), pad3(qk)))
         F[np.abs(F) <= _LOAD_CANCEL_RTOL * removed] = 0.0
         node_rows = []
         for node in self.domain.nodes.values():
             comps = [F[node.dofs[d]] if d in node.dofs else 0.0
                      for d in ("ux", "uy", "uz", "rx", "ry", "rz")]
             if any(comps):
-                node_rows.append(["node", node.id, "", *(f"{v:.10g}" for v in pad3(node.coordinates)),
-                                  *(f"{v + 0.0:.10g}" for v in comps), "", "", ""])
-        with open(self.base + "_cargas.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["kind", "id", "xi", "x", "y", "z", "Fx", "Fy", "Fz", "Mx", "My", "Mz",
-                        "qx", "qy", "qz"])
-            w.writerows(node_rows)
-            w.writerows(line_rows)
+                node_rows.append((node.id, pad3(node.coordinates), comps))
+        # Las filas «node» primero y después las «line»; cada columna numérica
+        # aplica en las filas de su clase (vacía en las otras).
+        n_node, n_line = len(node_rows), len(line_rows)
+        kinds = ["node"] * n_node + ["line"] * n_line
+        ids = [r[0] for r in node_rows] + [r[0] for r in line_rows]
+        places = ([f"el nodo {r[0]}" for r in node_rows]
+                  + [f"el elemento {r[0]}, ξ = {r[1]:.6g}" for r in line_rows]).__getitem__
+        is_node = [True] * n_node + [False] * n_line
+        is_line = [not v for v in is_node]
+        every = [True] * (n_node + n_line)
+        xyz = np.array([r[1] for r in node_rows] + [r[2] for r in line_rows],
+                       dtype=float).reshape(-1, 3)
+        xi_col = [0.0] * n_node + [r[1] for r in line_rows]
+        forces = np.array([r[2] for r in node_rows] + [[0.0] * 6] * n_line,
+                          dtype=float).reshape(-1, 6)
+        qs = np.array([[0.0] * 3] * n_node + [r[3] for r in line_rows], dtype=float).reshape(-1, 3)
+        return _PendingCsv([("kind", kinds, every, None, places), ("id", ids, every, None, places),
+                            ("xi", xi_col, is_line, _g, places),
+                            *((axis, xyz[:, k], every, _g, places)
+                              for k, axis in enumerate(("x", "y", "z"))),
+                            *((name, forces[:, k], is_node, _g0, places)
+                              for k, name in enumerate(("Fx", "Fy", "Fz", "Mx", "My", "Mz"))),
+                            *((name, qs[:, k], is_line, _g0, places)
+                              for k, name in enumerate(("qx", "qy", "qz")))])
 
     def _vtk_forces(self, U, factor):
-        """Fuerzas de extremo del VTK: las del instante con su carga
-        equivalente (antes, las fuerzas nodales ``K·u``), también en las
-        etapas estáticas de un análisis con alguna etapa en el tiempo. En un
-        instante en el tiempo con carga distribuida no se conoce la carga del
-        instante (ni entra la inercia repartida): ``NaN``, «no aplica», como
-        la historia, que las rechaza (ADR 0036, 0044 §5); sin carga
-        distribuida, ``internal_forces(U)``, exactas."""
+        """``(fuerzas, desconocidas)`` de extremo para el VTK: las del instante
+        con su carga equivalente (antes, las fuerzas nodales ``K·u``), también
+        en las etapas estáticas de un análisis con alguna etapa en el tiempo.
+        En un instante en el tiempo con carga distribuida no se conoce la carga
+        del instante (ni entra la inercia repartida): sus elementos van en
+        ``desconocidas`` (ids), «no aplica», como la historia, que las rechaza
+        (ADR 0036, 0044 §5), fuera de banda y no como ``NaN`` dentro de un
+        ``ElementForces`` (ADR 0049, punto 12, paso 6a-ii); sin carga
+        distribuida, ``internal_forces(U)``, exactas (``None``)."""
         if not self._force_elements:
-            return None
+            return None, frozenset()
         if self.static or (self.staged and getattr(self, "_stage_static", False)):
-            return self.step_forces(U, factor)
+            return self.step_forces(U, factor), frozenset()
         if not self._stage_distributed_loads:
-            return None
-        out = {}
-        for el in self._force_elements:
-            ef = el.internal_forces(U)
-            if ef is not None:
-                out[el.id] = ElementForces(kind=ef.kind, components={
-                    c: np.full(2, np.nan) for c in ef.components})
-        return out
+            return None, frozenset()
+        return {}, frozenset(el.id for el in self._force_elements)
 
     def _applied(self, factor: float, U) -> np.ndarray:
         """Carga aplicada del paso en el estado ``U``: ``F_const +
@@ -1692,8 +1734,14 @@ class OutputWriter:
             ruta = self.base + "_pre_proceso.vtu"
             # Modelo sin deformar: la presión seguidora, sobre la geometría
             # inicial (B3).
-            VtkExporter(self.domain).export(ruta, U=None, F_ext=_undeformed(self.F_ext, self.domain),
-                                            nodal_vars=self.n_vars, elem_vars=self.e_vars)
+            data = VtkExporter(self.domain).build(None, _undeformed(self.F_ext, self.domain),
+                                                  self.n_vars, self.e_vars)
+            if data is None:
+                return
+            places = data.places(Path(ruta).name)
+            if places:
+                self._fail(places, "los campos del modelo sin deformar (pre-proceso)", "pre")
+            data.write(ruta)
             _log.info(f"Modelo sin deformar exportado a {ruta}")
 
     def _want_vtk(self, step, factor) -> bool:
@@ -1720,14 +1768,20 @@ class OutputWriter:
 
     def step(self, step, U, factor):
         """Callback de paso convergido: ``(paso, U, factor de carga o tiempo)``.
-        En una rama, el primero escribe antes el estado base (:meth:`open_branch`)."""
+        En una rama, el primero escribe antes el estado base (:meth:`open_branch`).
+
+        Paso transaccional (ADR 0049, punto 12, paso 6a-ii): todo lo del paso
+        (VTK, nube de puntos, diagramas, fila de la historia, entrada de texto)
+        se calcula y se comprueba antes de escribir nada; con un valor no
+        finito donde aplica, :class:`~solidum.core.nonfinite.NonFiniteOutputError`
+        y no se escribe nada del paso. Tras un fallo, el escritor no admite
+        más pasos (revisión del plan del paso 6a-ii, Y9)."""
+        self._raise_if_failed()
         start, self._pending_start = self._pending_start, None
         if start is not None:
             self.step(0, *start)
-        self.n_steps += 1
-        n = self.n_steps
+        n = self.n_steps + 1
         factor = float(factor)
-        self.last = (n, np.array(U, copy=True), factor)
         self._forces_now = None            # las del instante se calculan una vez
         # También la carga aplicada (P16), atada a este instante (H1).
         self._applied_now = None
@@ -1750,62 +1804,163 @@ class OutputWriter:
         F_lin = None
         if want_vtk or self.export_text or any(c["kind"] != "displacement" for c in self.columns):
             F_lin = self._evaluate_linearized(n, U)
-        if want_vtk:
-            from solidum.utils.vtk_exporter import VtkExporter
-            name = f"{self.base_name}_{n:04d}.vtu"
-            VtkExporter(self.domain).export(str(self.base_dir / name), U, self._applied(factor, U),
-                                            self.n_vars, self.e_vars,
-                                            element_forces=self._vtk_forces(U, factor),
-                                            trial=self._read_trial)
-            self.pvd.append((factor, name))
-            if self.integration_points:
-                name = f"{self.base_name}_puntos_{n:04d}.vtu"
-                if VtkExporter(self.domain).export_integration_points(
-                        str(self.base_dir / name), U, trial=self._read_trial):
-                    self.pvd_points.append((factor, name))
-        if self._diagram_pending and factor >= self._diagram_pending[0] - 1e-12 * max(1.0, abs(factor)):
-            while self._diagram_pending and factor >= (self._diagram_pending[0]
-                                                       - 1e-12 * max(1.0, abs(factor))):
-                self._diagram_pending.pop(0)
-            self._write_diagrams(f"{self.base_name}_diagramas_{n:04d}.csv", U, factor)
-        if self.columns:
-            row = [n, *([self.stage] if self.staged else []), factor]
-            # En un integrador lineal en el tiempo, la evaluación del instante
-            # (o ninguna, si la historia sólo lee desplazamientos).
-            F_int = F_lin
-            if self._linearized:
-                pass
-            elif self._read_trial:
-                # Análisis sin estado confirmado (lineal): las magnitudes de
-                # elemento se leen del estado de prueba, en U y con la
-                # linealización de los elementos de cinemática no lineal (spec
-                # Quad4TL Q4): la evaluación que dejó el análisis, sin
-                # reensamblar si U es la confirmada (ADR 0040).
-                F_int = self.assembler.internal_forces_at(U, linearized=True)
-            elif any(c["kind"] in ("reaction", "energy") for c in self.columns):
-                # La F_int del paso confirmado, sin reensamblar (ADR 0040).
-                F_int = self.assembler.internal_forces_at(U)
-            energies = self._energies(U, F_int) if self._F_prev is not None else None
-            F_applied = self._applied(factor, U)
-            for c in self.columns:
-                if c["kind"] == "displacement":
-                    val = c["reduce"](U[c["dofs"]])
-                elif c["kind"] == "reaction":
-                    val = self._reaction(c, F_int, F_applied)
-                elif c["kind"] == "energy":
-                    val = energies[c["energy"]]
-                elif c["kind"] == "zone_energy":
-                    val = c["zone"].value(U, self._read_trial)
-                else:
-                    val = c["reduce"](c["probe"].values(U, factor, self._read_trial))
-                # Celda vacía: «no aplica» (las figuras la leen como NaN, un hueco).
-                row.append("" if val is None else f"{c['scale'] * float(val):.10g}")
+        # 1. Calcular, sin escribir. La aritmética de la salida, sin avisos de
+        # NumPy: un desbordamiento queda en los valores y lo dice la
+        # comprobación.
+        vtk_name = f"{self.base_name}_{n:04d}.vtu"
+        points_name = f"{self.base_name}_puntos_{n:04d}.vtu"
+        diagram_name = f"{self.base_name}_diagramas_{n:04d}.csv"
+        vtk = points = diagram = row = text = None
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            if want_vtk:
+                from solidum.utils.vtk_exporter import VtkExporter
+                forces, unknown = self._vtk_forces(U, factor)
+                vtk = VtkExporter(self.domain).build(U, self._applied(factor, U), self.n_vars,
+                                                     self.e_vars, element_forces=forces,
+                                                     trial=self._read_trial,
+                                                     unknown_forces=unknown)
+                if self.integration_points:
+                    points = VtkExporter(self.domain).build_integration_points(
+                        U, trial=self._read_trial)
+            if self._diagram_pending and factor >= self._diagram_pending[0] - 1e-12 * max(1.0, abs(factor)):
+                while self._diagram_pending and factor >= (self._diagram_pending[0]
+                                                           - 1e-12 * max(1.0, abs(factor))):
+                    self._diagram_pending.pop(0)
+                diagram = self._diagram_table(U, factor)
+            if self.columns:
+                row = self._history_row(n, U, factor, F_lin)
+            if self.export_text:
+                text = self._text_step(n, U, factor)
+        # 2. Comprobar todo lo del paso.
+        places = []
+        for pending, name in ((vtk, vtk_name), (points, points_name), (diagram, diagram_name),
+                              (row, self._history_label()), (text, self._text_label())):
+            if pending is not None:
+                places += pending.places(name)
+        if places:
+            self._fail(places, self._step_what(n, factor))
+        # 3. Escribir y confirmar.
+        if vtk is not None:
+            vtk.write(str(self.base_dir / vtk_name))
+            self.pvd.append((factor, vtk_name))
+        if points is not None:
+            points.write(str(self.base_dir / points_name))
+            self.pvd_points.append((factor, points_name))
+        if diagram is not None:
+            diagram.write(self.base_dir / diagram_name)
+            self.diagram_files.append((factor, diagram_name))
+        history_pos = None
+        if row is not None:
             if self._history_header_pending:
                 self._write_history_header()
-            with open(self.history_path, "a", newline="", encoding="utf-8") as f:
-                csv.writer(f).writerow(row)
-        if self.export_text:
-            self.text_data.append(self._text_step(n, U, factor))
+            history_pos = self.history_path.stat().st_size
+            row.append_to(self.history_path)
+        if text is not None:
+            self.text_data.append(text.entry)
+        # El registro del paso confirmado, con su etapa y su rótulo (factor o
+        # t) de ese momento (revisión del diff del paso 6a-ii, J4); el del
+        # anterior, entero, para volver a él si éste se retira (J6).
+        self._previous = self._latest
+        self._latest = {"n": n, "factor": factor, "stage": self._current_stage(),
+                        "timed": self._timed(),
+                        "vtk": vtk_name if vtk is not None else None,
+                        "points": points_name if points is not None else None,
+                        "diagram": diagram_name if diagram is not None else None,
+                        "history_pos": history_pos, "text": text is not None}
+        self.n_steps = n
+        self.last = (n, np.array(U, copy=True), factor)
+
+    def _history_row(self, n, U, factor, F_lin) -> "_PendingRow":
+        """La fila de la historia del paso, sin escribirla: celda vacía donde
+        la columna no aplica («no aplica»: las figuras la leen como NaN, un
+        hueco); cada columna, un campo de la comprobación de lo escrito."""
+        row = [n, *([self.stage] if self.staged else []), factor]
+        # En un integrador lineal en el tiempo, la evaluación del instante
+        # (o ninguna, si la historia sólo lee desplazamientos).
+        F_int = F_lin
+        if self._linearized:
+            pass
+        elif self._read_trial:
+            # Análisis sin estado confirmado (lineal): las magnitudes de
+            # elemento se leen del estado de prueba, en U y con la
+            # linealización de los elementos de cinemática no lineal (spec
+            # Quad4TL Q4): la evaluación que dejó el análisis, sin
+            # reensamblar si U es la confirmada (ADR 0040).
+            F_int = self.assembler.internal_forces_at(U, linearized=True)
+        elif any(c["kind"] in ("reaction", "energy") for c in self.columns):
+            # La F_int del paso confirmado, sin reensamblar (ADR 0040).
+            F_int = self.assembler.internal_forces_at(U)
+        energies = self._energies(U, F_int) if self._F_prev is not None else None
+        F_applied = self._applied(factor, U)
+        values = []
+        for c in self.columns:
+            if c["kind"] == "displacement":
+                val = c["reduce"](U[c["dofs"]])
+            elif c["kind"] == "reaction":
+                val = self._reaction(c, F_int, F_applied)
+            elif c["kind"] == "energy":
+                val = energies[c["energy"]]
+            elif c["kind"] == "zone_energy":
+                val = c["zone"].value(U, self._read_trial)
+            else:
+                val = c["reduce"](c["probe"].values(U, factor, self._read_trial))
+            values.append(None if val is None else c["scale"] * float(val))
+        return _PendingRow(row, [c["name"] for c in self.columns], values)
+
+    def _history_label(self) -> str:
+        return "" if self.history_path is None else self.history_path.name
+
+    def _text_label(self) -> str:
+        return f"{self.base_name}_text_export.txt"
+
+    def _current_stage(self):
+        """La etapa en curso (``None`` sin etapas)."""
+        return self.stage if self.staged and self.stage is not None else None
+
+    def _timed(self) -> bool:
+        """¿El instante en curso es un tiempo y no un factor de carga? Con el
+        criterio de :meth:`_vtk_forces`: una etapa estática de un análisis con
+        alguna etapa en el tiempo es de factor (revisión del diff del paso
+        6a-ii, J4)."""
+        if self._branch_static or self.static:
+            return False
+        return not (self.staged and getattr(self, "_stage_static", False))
+
+    def _step_place(self, n: int, factor: float, stage=None, timed: bool | None = None,
+                    with_stage: bool = True) -> str:
+        """El paso ``n`` para los textos: como en la columna ``step`` de la
+        historia, con la etapa (``with_stage``) o la perturbación y su factor
+        o su instante (revisión del plan del paso 6a-ii, Y13). Sin ``stage`` ni
+        ``timed``, los del instante en curso; para un paso ya confirmado, los
+        de su registro (J4)."""
+        timed = self._timed() if timed is None else timed
+        if self.branch:
+            where = f" de la perturbación de la etapa {self.stage}"
+        elif with_stage and stage is not None:
+            where = f" de la etapa {stage}"
+        else:
+            where = ""
+        value = f"t = {factor:.6g}" if timed else f"factor {factor:.6g}"
+        return f"paso {n}{where} ({value})"
+
+    def _step_what(self, n: int, factor: float) -> str:
+        # Sin la etapa: el error de un paso en una etapa ya lleva la etapa
+        # delante (``stages[1] ('carga'): …``; J4).
+        return f"los resultados del {self._step_place(n, factor, with_stage=False)}"
+
+    def _fail(self, places, what: str, source: str = "step"):
+        """Lanza el error de lo escrito y lo recuerda: ``finish_stopped`` lo
+        reconoce por identidad (revisión del plan del paso 6a-ii, Y3), y la
+        nota dice qué falló (``source``: ``"pre"``, ``"step"`` o ``"final"``;
+        revisión del diff, J5)."""
+        exc = NonFiniteOutputError(places, what)
+        self._output_failure = exc
+        self._failure_source = source
+        raise exc
+
+    def _raise_if_failed(self) -> None:
+        if self._output_failure is not None:
+            raise self._output_failure
 
     def _evaluate_linearized(self, n, U):
         """En un integrador lineal en el tiempo, evalúa los elementos en ``U``
@@ -1859,7 +2014,15 @@ class OutputWriter:
 
         Con un dato inválido (``ModelInputError``, ADR 0049 punto 2) no
         escribe nada: no hay resultado que conservar. Sólo lo registra, con
-        el aviso de que pueden quedar los archivos ya escritos paso a paso."""
+        el aviso de que pueden quedar los archivos ya escritos paso a paso.
+
+        Si lo que detuvo el análisis es la propia salida de este escritor (un
+        valor no finito en lo que iba a escribir; ADR 0049, punto 12, paso
+        6a-ii), no recalcula nada: el estado de los elementos ya es el del
+        paso que falló. Cierra con lo escrito (:meth:`_close_written`). Lo
+        reconoce por identidad y no por tipo: el error de la salida de una
+        rama llega también a la línea principal, que cierra como siempre
+        (revisión del plan del paso 6a-ii, Y3)."""
         from solidum.core.errors import ModelInputError
         if isinstance(exc, ModelInputError):
             what = (f"La perturbación de la etapa {self.stage}" if self.branch
@@ -1869,6 +2032,14 @@ class OutputWriter:
                          f"Pueden quedar en {self.base_dir} los archivos que ya se escribieron "
                          f"paso a paso (historia y VTK de los pasos calculados) y los resultados "
                          f"finales de una corrida anterior.")
+            return
+        if exc is self._output_failure:
+            self._close_written(exc)
+            return
+        if self._finish_started:
+            # El cierre normal ya falló por otra causa: no se repite, y el
+            # error sigue su curso, que lo informa (revisión del diff del paso
+            # 6a-ii, J10).
             return
         if self.last is None:
             if self.branch:
@@ -1883,18 +2054,25 @@ class OutputWriter:
         # n cuenta la primera fila de una rama (el estado base).
         where = (f"factor {factor:.6g}" if getattr(self, "_branch_static", False)
                  else f"paso {n - 1} del integrador, t = {factor:.6g}")
-        if self.branch:
-            _log.warning(f"La perturbación de la etapa {self.stage} se detuvo "
-                         f"({type(exc).__name__}); se escriben sus resultados hasta el último "
-                         f"que se calculó: {where}.")
-        else:
-            _log.warning(f"El análisis se detuvo ({type(exc).__name__}); se escriben los "
-                         f"resultados del último paso convergido: paso {n}, factor {factor:.6g}.")
         try:
             self.finish()
+        except NonFiniteOutputError as err:
+            # Lo final no se pudo escribir: lo escrito hasta el último paso
+            # completo, y la nota lo dice con lo que no se pudo escribir
+            # (revisión del diff del paso 6a-ii, J1).
+            self._close_written(exc, err)
+            return
         except Exception as err:  # noqa: BLE001  # captura: al cerrar un análisis ya detenido, un fallo de la escritura no tapa el error del análisis (se registra)
             _log.error(f"No se pudieron cerrar los resultados del análisis detenido: {err}")
             return
+        # El aviso, cuando ya se sabe que lo final se escribió (J1).
+        if self.branch:
+            _log.warning(f"La perturbación de la etapa {self.stage} se detuvo "
+                         f"({type(exc).__name__}); se escribieron sus resultados hasta el último "
+                         f"que se calculó: {where}.")
+        else:
+            _log.warning(f"El análisis se detuvo ({type(exc).__name__}); se escribieron los "
+                         f"resultados del último paso convergido: paso {n}, factor {factor:.6g}.")
         if self.branch:
             note = (f"Resultados de la perturbación de la etapa {self.stage} escritos hasta el "
                     f"último que se calculó ({where}): historia y VTK en {self.base_dir} "
@@ -1902,14 +2080,113 @@ class OutputWriter:
         else:
             note = (f"Resultados escritos hasta el último paso convergido (paso {n}, factor "
                     f"{factor:.6g}): historia, VTK final y figuras en {self.base_dir}.")
-        if hasattr(exc, "add_note"):
-            exc.add_note(note)
-        else:  # Python 3.10: PEP 678 llega en 3.11; la lista la lee python -m solidum
-            exc.__notes__ = [*getattr(exc, "__notes__", ()), note]
+        _add_note(exc, note)
+
+    def _complete(self):
+        """El registro del último paso completo, o ``None``."""
+        return self._latest
+
+    def _rollback_latest(self) -> None:
+        """Retira lo que escribió el último paso confirmado cuando su VTK, que
+        se calcula en ``finish`` (frecuencia ``last_step`` o ``every``), no se
+        puede escribir: un paso está completo sólo con todo lo suyo escrito
+        (revisión del plan del paso 6a-ii, Y1). La fila de la historia se
+        trunca, el diagrama del paso se borra y su entrada de texto sale; el
+        último completo vuelve a ser el anterior, con sus archivos (J6)."""
+        latest = self._latest
+        if latest is None or latest["vtk"] is not None:
+            return
+        if latest["history_pos"] is not None:
+            with open(self.history_path, "r+b") as f:
+                f.truncate(latest["history_pos"])
+        if latest["diagram"] is not None:
+            (self.base_dir / latest["diagram"]).unlink(missing_ok=True)
+            self.diagram_files = [d for d in self.diagram_files if d[1] != latest["diagram"]]
+        if latest["text"] and self.text_data:
+            self.text_data.pop()
+        self._latest, self._previous = self._previous, None
+
+    def _close_written(self, exc: BaseException, output_error=None) -> None:
+        """Cierra con lo ya escrito, sin recalcular nada, tras un fallo de la
+        salida (``output_error``, o ``exc`` si es él): los índices de lo
+        escrito (``.pvd``, ``_puntos.pvd``, ``_diagramas_indice.csv``) y el
+        texto de los pasos completos, o se borran los de una corrida anterior
+        si esta corrida no tiene ninguno (revisión del diff del paso 6a-ii,
+        J2); el archivo de cargas si es finito; los archivos finales como copia
+        de los del último paso completo **sólo si son de ese paso** (en una
+        corrida normal son iguales byte a byte; si no, se borra el que haya de
+        una corrida anterior); y las figuras que tienen sus archivos. Así
+        ninguna figura lee como de ésta lo de otra corrida. Anota en ``exc``
+        hasta dónde quedó escrito y, si la detención fue por otra causa, lo
+        que no se pudo escribir (J1)."""
+        import shutil
+        latest = self._latest or {}
+        finals = ((latest.get("vtk"), self.base + "_final.vtu"),
+                  (latest.get("points"), self.base + "_puntos_final.vtu"),
+                  (latest.get("diagram") if "final" in self.diagram_at else None,
+                   self.base + "_diagramas_final.csv"))
+        try:
+            for entries, target in ((self.pvd, self.base + ".pvd"),
+                                    (self.pvd_points, self.base + "_puntos.pvd")):
+                if entries:
+                    _write_pvd(target, entries)
+                else:
+                    Path(target).unlink(missing_ok=True)
+            for source, target in finals:
+                if source is not None:
+                    shutil.copyfile(self.base_dir / source, target)
+                else:
+                    Path(target).unlink(missing_ok=True)
+            if "final" in self.diagram_at and latest.get("diagram") is not None:
+                self.diagram_files.append((latest["factor"], Path(finals[2][1]).name))
+            if self.diagram_files:
+                self._write_diagram_index()
+            else:
+                Path(self.base + "_diagramas_indice.csv").unlink(missing_ok=True)
+            if self.history_path is not None and self._history_header_pending:
+                # Una rama que no escribió ninguna fila: ni la historia de otra corrida.
+                self.history_path.unlink(missing_ok=True)
+            if self._loads_file:
+                with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                    loads = self._loads_table()
+                if not loads.places(Path(self.base + "_cargas.csv").name):
+                    loads.write(self.base + "_cargas.csv")
+            if self.export_text:
+                if self.text_data:
+                    self._write_text()
+                else:
+                    Path(self.base + "_text_export.txt").unlink(missing_ok=True)
+            self._draw(skip_missing=True)
+        except Exception as err:  # noqa: BLE001  # captura: al cerrar un análisis ya detenido, un fallo de la escritura no tapa el error del análisis (se registra)
+            _log.error(f"No se pudieron cerrar los resultados del análisis detenido: {err}")
+            return
+        what = (f"de la perturbación de la etapa {self.stage} " if self.branch else "")
+        folder = Path(self.base_dir).resolve()
+        if output_error is not None and output_error is not exc:
+            _add_note(exc, f"Además, al cerrar: {output_error}")
+        if not latest:
+            if getattr(self, "_failure_source", None) == "pre":
+                note = (f"No se escribió ningún resultado {what}en {folder}: el modelo sin "
+                        f"deformar ya tenía valores no finitos.")
+            else:
+                note = (f"No se escribió ningún resultado {what}en {folder}: ya el primer paso "
+                        f"tenía valores no finitos.")
+        else:
+            place = self._step_place(latest["n"], latest["factor"], latest["stage"],
+                                     latest["timed"])
+            note = (f"Resultados {what}escritos hasta el {place}, el último completo, en "
+                    f"{folder} ({self.base_name}*); los del paso siguiente no se escribieron.")
+        _add_note(exc, note)
 
     def finish(self, U_final=None):
-        """Cierra la salida: resultado final, archivo PVD y texto."""
+        """Cierra la salida: resultado final, archivo PVD y texto. Lo final se
+        calcula y se comprueba antes de escribir nada (paso transaccional; ADR
+        0049, punto 12, paso 6a-ii): si el VTK final no se puede escribir y el
+        último paso no tenía VTK propio, se retira también lo que ese paso ya
+        escribió (:meth:`_rollback_latest`)."""
         from solidum.utils.vtk_exporter import VtkExporter
+        self._raise_if_failed()
+        self._finish_started = True
         if self.n_steps == 0 and U_final is not None:
             # Análisis sin pasos (lineal): un único estado con factor 1. El
             # solver lineal no confirma el estado: las magnitudes de elemento
@@ -1923,43 +2200,79 @@ class OutputWriter:
         # otro análisis (una etapa modal) o un step_callback (A2 del arquitecto).
         self._linearized_step = None
         self._evaluate_linearized(n, U)
+        final_name = self.base_name + "_final.vtu"
+        points_name = self.base_name + "_puntos_final.vtu"
+        diagram_name = f"{self.base_name}_diagramas_final.csv"
+        points = diagram = loads = None
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            forces, unknown = self._vtk_forces(U, factor)
+            vtk = VtkExporter(self.domain).build(U, self._applied(factor, U), self.n_vars,
+                                                 self.e_vars, element_forces=forces,
+                                                 trial=self._read_trial, unknown_forces=unknown)
+            if self.integration_points:
+                points = VtkExporter(self.domain).build_integration_points(
+                    U, trial=self._read_trial)
+            if "final" in self.diagram_at:
+                diagram = self._diagram_table(U, factor)
+            if self._loads_file:
+                loads = self._loads_table()
+        step_places = []
+        for pending, name in ((vtk, final_name), (points, points_name), (diagram, diagram_name)):
+            if pending is not None:
+                step_places += pending.places(name)
+        places = step_places + ([] if loads is None
+                                else loads.places(self.base_name + "_cargas.csv"))
+        if places:
+            if step_places:
+                self._rollback_latest()
+            self._fail(places, f"los resultados finales, los del "
+                               f"{self._step_place(n, factor, self._current_stage())},", "final")
         if self.pvd:
             # También con un solo instante: el .pvd es el índice factor → archivo
             # que usan las figuras (ADR 0039).
             _write_pvd(self.base + ".pvd", self.pvd)
         if self.pvd_points:
             _write_pvd(self.base + "_puntos.pvd", self.pvd_points)
-        VtkExporter(self.domain).export(self.base + "_final.vtu", U, self._applied(factor, U),
-                                        self.n_vars, self.e_vars,
-                                        element_forces=self._vtk_forces(U, factor),
-                                        trial=self._read_trial)
-        if self.integration_points:
-            VtkExporter(self.domain).export_integration_points(
-                self.base + "_puntos_final.vtu", U, trial=self._read_trial)
-        if "final" in self.diagram_at:
-            self._write_diagrams(f"{self.base_name}_diagramas_final.csv", U, factor)
+        if vtk is not None:
+            vtk.write(str(self.base_dir / final_name))
+        if points is not None:
+            points.write(str(self.base_dir / points_name))
+        if diagram is not None:
+            diagram.write(self.base_dir / diagram_name)
+            self.diagram_files.append((factor, diagram_name))
         if self.diagram_files:
-            # Índice factor → archivo, el que lee la figura 'diagram' (ADR 0039, 0044).
-            with open(self.base + "_diagramas_indice.csv", "w", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                w.writerow(["factor", "file"])
-                w.writerows((f"{fac:.10g}", name) for fac, name in self.diagram_files)
-        if self._loads_file:
-            self._write_loads()
+            self._write_diagram_index()
+        if loads is not None:
+            loads.write(self.base + "_cargas.csv")
         if self.export_text:
             self._write_text()
         _log.info(f"Resultados escritos en {self.base_dir} ({self.base_name}*)")
-        if self.plots:
-            from solidum.post.plots import ResultFiles, make_plots
-            try:
-                make_plots(ResultFiles(self.base_dir, self.base_name, self.history_file), self.plots)
-            except (FileNotFoundError, ValueError, ImportError, ModelInputError) as exc:  # captura: D2 (ADR 0049): lo que sólo falla al dibujar (los resultados de otra corrida en compare, el contenido de los archivos escritos), con los resultados ya escritos, sale como [ERROR] y código 0
-                # Los resultados ya están escritos: un fallo de una figura no
-                # invalida el análisis; se corrige el YAML y se regeneran con
-                # solidum-post (= python -m solidum.post).
-                _log.error(f"No se pudieron dibujar las figuras: {exc} Los resultados están "
-                           f"escritos; corrija output.plots y regenérelas con "
-                           f"'solidum-post modelo.yaml' (o 'python -m solidum.post modelo.yaml').")
+        self._draw()
+
+    def _write_diagram_index(self) -> None:
+        """Índice factor → archivo, el que lee la figura 'diagram' (ADR 0039, 0044)."""
+        with open(self.base + "_diagramas_indice.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["factor", "file"])
+            w.writerows((f"{fac:.10g}", name) for fac, name in self.diagram_files)
+
+    def _draw(self, skip_missing: bool = False) -> None:
+        """Las figuras, con los archivos ya escritos. ``skip_missing``: tras
+        un fallo de la salida, una figura cuyo archivo no se escribió se omite
+        con un aviso (revisión del plan del paso 6a-ii, Y6)."""
+        if not self.plots:
+            return
+        from solidum.post.plots import ResultFiles, make_plots
+        try:
+            make_plots(ResultFiles(self.base_dir, self.base_name, self.history_file), self.plots,
+                       skip_missing=skip_missing)
+        except (FileNotFoundError, ValueError, ImportError, ModelInputError) as exc:  # captura: D2 (ADR 0049): lo que sólo falla al dibujar (los resultados de otra corrida en compare, el contenido de los archivos escritos), con los resultados ya escritos, sale como [ERROR] y código 0
+            # Los resultados ya están escritos: un fallo de una figura no
+            # invalida el análisis; se corrige el YAML y se regeneran con
+            # solidum-post (= python -m solidum.post).
+            _log.error(f"No se pudieron dibujar las figuras: {exc} Los resultados están "
+                       f"escritos; corrija output.plots y regenérelas con "
+                       f"'solidum-post modelo.yaml' (o 'python -m solidum.post modelo.yaml').")
 
     # ------------------------------------------------------------------
     # Salida de texto estilo FEAP (trasladada de examples/ejecutar_yaml.py)
@@ -1968,12 +2281,16 @@ class OutputWriter:
         v = self.text_cfg.get(key) or []
         return list(pool) if isinstance(v, str) and v.lower() == "all" else list(v)
 
-    def _text_step(self, n, U, factor):
-        from solidum.utils.vtk_exporter import element_average_stress, von_mises
+    def _text_step(self, n, U, factor) -> "_PendingText":
+        """La entrada de texto del paso, sin escribirla, con sus campos para la
+        comprobación de lo escrito. Von Mises con NumPy: un desbordamiento da
+        ``inf``, no ``OverflowError`` (revisión del plan del paso 6a-ii, Y2)."""
+        from solidum.utils.vtk_exporter import element_average_stress, von_mises_rows
         n_vars = self.text_cfg.get("nodal_results", [])
         e_vars = self.text_cfg.get("element_results", [])
         F = self._applied(factor, U)
         nodes = {}
+        node_U, node_F, node_ids = [], [], []
         for nid in self._sel("nodes", self.domain.nodes):
             node = self.domain.nodes.get(nid)
             if node is None:
@@ -1981,18 +2298,24 @@ class OutputWriter:
             entry = {}
             if not n_vars or "Displacements" in n_vars:
                 entry["U"] = tuple(U[node.dofs[d]] if d in node.dofs else 0.0 for d in ("ux", "uy"))
+                node_U.append(entry["U"])
             if not n_vars or "External_Forces" in n_vars:
                 entry["F"] = tuple(F[node.dofs[d]] if d in node.dofs else 0.0
                                    for d in ("ux", "uy"))
+                node_F.append(entry["F"])
+            node_ids.append(nid)
             nodes[nid] = entry
         elems = {}
+        vm, state, elem_ids = [], [], []
         for eid in self._sel("elements", self.domain.elements):
             el = self.domain.elements.get(eid)
             if el is None:
                 continue
             entry = {}
             if not e_vars or "Von_Mises" in e_vars:
-                entry["Von_Mises"] = von_mises(element_average_stress(el, U, trial=self._read_trial))
+                s6 = element_average_stress(el, U, trial=self._read_trial)
+                entry["Von_Mises"] = float(von_mises_rows(np.asarray(s6).reshape(1, 6))[0])
+                vm.append(entry["Von_Mises"])
             if not e_vars or "Internal_State" in e_vars:
                 svs = (getattr(getattr(el, "state", None),
                                "vars_trial" if self._read_trial else "vars", None)
@@ -2006,8 +2329,23 @@ class OutputWriter:
                             for sv in svs if sv is not None]
                     val = sum(vals) / len(vals) if vals else 0.0
                 entry["Internal_State"] = val
+                state.append(val)
+            elem_ids.append(eid)
             elems[eid] = entry
-        return {"step": n, "factor": factor, "nodes": nodes, "elems": elems}
+
+        def rows(values, width):
+            a = np.array(values, dtype=float)
+            return a.reshape(-1, width) if width > 1 else a.reshape(-1)
+
+        node_place = (lambda k: f"el nodo {node_ids[k]}")
+        elem_place = (lambda k: f"el elemento {elem_ids[k]}")
+        fields = [(name, rows(values, width), np.ones(len(values), dtype=bool), place)
+                  for name, values, width, place in (
+                      ("Displacements", node_U, 2, node_place),
+                      ("External_Forces", node_F, 2, node_place),
+                      ("Von_Mises", vm, 1, elem_place),
+                      ("Internal_State", state, 1, elem_place)) if values]
+        return _PendingText({"step": n, "factor": factor, "nodes": nodes, "elems": elems}, fields)
 
     def _write_text(self):
         n_vars = self.text_cfg.get("nodal_results", [])
@@ -2048,6 +2386,86 @@ class OutputWriter:
                             line += f"{d['Internal_State']:14.4E}"
                         f.write(line + "\n")
         _log.info(f"Salida de texto (estilo FEAP) escrita en {ruta}")
+
+
+def _add_note(exc: BaseException, note: str) -> None:
+    """Anota ``note`` en ``exc`` (PEP 678; la lista la lee python -m solidum)."""
+    if hasattr(exc, "add_note"):
+        exc.add_note(note)
+    else:  # Python 3.10: PEP 678 llega en 3.11
+        exc.__notes__ = [*getattr(exc, "__notes__", ()), note]
+
+
+class _Pending:
+    """Lo que se va a escribir, con sus campos para la comprobación de lo
+    escrito (ADR 0049, punto 12, paso 6a-ii): ``(nombre, valores, aplica,
+    lugar)`` por campo (:func:`~solidum.core.nonfinite.written_places`)."""
+
+    def __init__(self, fields):
+        self.fields = list(fields)
+
+    def places(self, label: str) -> list:
+        return written_places((f"{name} en {label}" if label else name, values, applies, place)
+                              for name, values, applies, place in self.fields)
+
+
+def _g(v) -> str:
+    return f"{v:.10g}"
+
+
+def _g0(v) -> str:
+    """Sin «-0»."""
+    return f"{v + 0.0:.10g}"
+
+
+class _PendingCsv(_Pending):
+    """Un archivo CSV que se va a escribir, por columnas. Cada columna es
+    ``(encabezado, valores, aplica, formato, lugar)``: numérica, con su
+    formato y lo que aplica (celda vacía donde no), y se comprueba; o de
+    texto (``formato`` ``None``: los valores ya son el texto). Las filas se
+    forman al escribir desde los mismos valores que se comprobaron (revisión
+    del diff del paso 6a-ii, J7)."""
+
+    def __init__(self, columns):
+        self.columns = list(columns)
+        super().__init__([(head, np.asarray(values, dtype=float), np.asarray(applies, bool), place)
+                          for head, values, applies, fmt, place in self.columns
+                          if fmt is not None])
+
+    def write(self, path) -> None:
+        n = len(self.columns[0][1]) if self.columns else 0
+        cells = [[(str(values[i]) if fmt is None else (fmt(values[i]) if applies[i] else ""))
+                  for i in range(n)]
+                 for _, values, applies, fmt, _ in self.columns]
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow([c[0] for c in self.columns])
+            w.writerows(zip(*cells))
+
+
+class _PendingRow(_Pending):
+    """Una fila de la historia que se va a añadir: las columnas fijas y, por
+    columna de la historia, su valor (``None``: no aplica, celda vacía),
+    formado al escribir desde el mismo valor que se comprobó (J7)."""
+
+    def __init__(self, fixed, names, values):
+        self.fixed, self.values = list(fixed), list(values)
+        super().__init__((name, np.array([np.nan if v is None else v], dtype=float),
+                          np.array([v is not None]), lambda k: None)
+                         for name, v in zip(names, values))
+
+    def append_to(self, path) -> None:
+        row = [*self.fixed, *("" if v is None else _g(v) for v in self.values)]
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(row)
+
+
+class _PendingText(_Pending):
+    """La entrada de un paso de la salida de texto (se escribe al cerrar)."""
+
+    def __init__(self, entry, fields):
+        super().__init__(fields)
+        self.entry = entry
 
 
 def _write_pvd(path: str, entries: list) -> None:

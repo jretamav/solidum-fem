@@ -363,7 +363,9 @@ def test_la_nube_evalua_una_vez_el_esfuerzo_de_salida(tmp_path, monkeypatch, bat
     clase = ElementRegistry.get(cls)
     for k in {k for k in clase.__mro__ if "compute_gauss_state" in k.__dict__}:
         contar(k, "compute_gauss_state", "gauss_el")
-    contexto(vtk_exporter.VtkExporter, "export_integration_points", "nube")
+    # La construcción de la nube (el escritor la comprueba antes de escribirla;
+    # ADR 0049, punto 12, paso 6a-ii).
+    contexto(vtk_exporter.VtkExporter, "build_integration_points", "nube")
     contexto(output_writer._ElementProbe, "values", "historia")
     _run_branch(tmp_path, batch, monkeypatch, cls)
     nubes, historia = cuentas["nube"], cuentas["historia"]

@@ -160,9 +160,11 @@ class TotalLagrangianOutput:
         if self.fam.n_sigma != 3:
             return {}
         e33 = self.fam._points_out_of_plane("strain", S, rows, trial)
+        # Lo desconocido, fuera de banda (ADR 0049, punto 12, paso 6a-ii).
+        known = np.full(rows.size, e33 is not None)
         e33 = (np.full(rows.size, np.nan) if e33 is None
                else np.asarray(e33, dtype=np.float64).reshape(rows.size))
-        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS, (almansi_out_of_plane(e33), e33)))
+        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS, (almansi_out_of_plane(e33), e33, known)))
 
     def _chunks(self, elements: np.ndarray, size: int | None = None):
         size = self.chunk if size is None else size
@@ -268,7 +270,8 @@ class TotalLagrangianOutput:
         keys = _KEYS
         if nv == 3:
             keys = _KEYS + _KEYS_2D
-            out.update({k: np.zeros(P) for k in _KEYS_2D})
+            out.update({k: np.zeros(P, dtype=bool if k == _KEYS_2D[2] else np.float64)
+                        for k in _KEYS_2D})
         if P == 0:
             return out
         asked = np.unique(rows // n_gp)
@@ -423,8 +426,7 @@ class TotalLagrangianOutput:
             if fam.n_sigma == 3:
                 # E₃₃ con la regla de la salida (misma función que point_output).
                 rows = self._rows(chunk)
-                e33 = np.abs(self._out_of_plane_strains(fam.state.sig_committed[rows],
-                                                        rows)[_KEYS_2D[1]])
-                value = np.maximum(value, np.where(np.isnan(e33), 0.0, e33))
+                m = self._out_of_plane_strains(fam.state.sig_committed[rows], rows)
+                value = np.maximum(value, np.where(m[_KEYS_2D[2]], np.abs(m[_KEYS_2D[1]]), 0.0))
             worst[c0:c0 + chunk.size] = value.reshape(chunk.size, n_gp).max(axis=1)
         return {"green_lagrange": worst}

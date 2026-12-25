@@ -23,9 +23,14 @@ En 2D la componente ``zz`` la da el material para el esfuerzo del plano del
 punto, por los accesos únicos de la componente fuera del plano
 (``Element.point_out_of_plane_stress`` / ``_strain``,
 ``Family.points_out_of_plane_stress`` / ``_strain``): σ_zz la da todo
-material plano (sin ella, error); ε_zz, ``NaN`` donde no la da, nunca un 0
-falso. En un elemento que convierte su estado, Cauchy y PK2 ya vienen en seis
-componentes y las deformaciones 33, en las claves de ``point_output``
+material plano (sin ella, error); ε_zz, la del material, o desconocida donde
+no la da (esfuerzo plano con un material sin fórmula; en deformación plana
+vale 0 con cualquiera), nunca un 0 falso. Lo desconocido viaja **fuera de
+banda**, en ``PointStrains.zz_known`` (el valor lleva además ``NaN``, que no
+se usa para decidirlo): la salida no confunde así un desconocido con un
+desbordamiento (ADR 0049, punto 12, paso 6a-ii). En un elemento que convierte
+su estado, Cauchy y PK2 ya vienen en seis componentes y las deformaciones 33,
+con su máscara, en las claves de ``point_output``
 (:data:`POINT_OUTPUT_OUT_OF_PLANE_KEYS`).
 
 La regla **recibe la evaluación** (σ, ε y el esfuerzo del plano con que se
@@ -47,11 +52,12 @@ import numpy as np
 
 #: Claves de ``point_output`` que da además, en 2D, todo elemento que convierte
 #: su estado (H3, 2026-12-17): las componentes 33 de Almansi y de Green-Lagrange
-#: ``(n_g,)``, ``NaN`` donde el material no la da. Las piden la plantilla por
-#: elemento, la de las familias y :func:`point_strains_from_output`; lo exige un
-#: barrido (revisión del arquitecto de H3, hallazgo 3). ``core/element.py`` la
-#: reexporta.
-POINT_OUTPUT_OUT_OF_PLANE_KEYS = ("strain_zz", "green_lagrange_strain_zz")
+#: ``(n_g,)`` (``NaN`` donde el material no la da) y la máscara booleana
+#: ``(n_g,)`` de dónde la da (ADR 0049, punto 12, paso 6a-ii: lo desconocido,
+#: fuera de banda). Las piden la plantilla por elemento, la de las familias y
+#: :func:`point_strains_from_output`; lo exige un barrido (revisión del
+#: arquitecto de H3, hallazgo 3). ``core/element.py`` la reexporta.
+POINT_OUTPUT_OUT_OF_PLANE_KEYS = ("strain_zz", "green_lagrange_strain_zz", "strain_zz_known")
 
 #: Cada variable de salida por punto de los sólidos con su medida de
 #: :class:`PointFields` y su campo: la tabla única de los lectores (historia).
@@ -85,6 +91,10 @@ class PointStrains(NamedTuple):
     green_lagrange: np.ndarray
     #: La deformación del elemento es la del plano (Voigt de 3 componentes).
     planar: bool
+    #: ``(n,)`` booleano: el material da ``ε_zz`` en el punto (en 2D; en 3D,
+    #: siempre). ``None``: en todos. Lo desconocido viaja aquí, fuera de banda,
+    #: no en el ``NaN`` del valor (ADR 0049, punto 12, paso 6a-ii).
+    zz_known: np.ndarray | None = None
 
 
 class PointFields(NamedTuple):
@@ -247,8 +257,9 @@ def point_stresses_from_output(po: dict) -> PointStresses:
 
 def _small_strain(eps: np.ndarray, ezz) -> PointStrains:
     e6 = strain_six(eps, ezz)
-    _frozen(e6)
-    return PointStrains(e6, e6, eps.shape[1] == 3)
+    known = np.full(e6.shape[0], ezz is not None or eps.shape[1] == 6)
+    _frozen(e6, known)
+    return PointStrains(e6, e6, eps.shape[1] == 3, known)
 
 
 def element_point_strains(elem, eps, sigma, trial: bool = False) -> PointStrains:
@@ -257,12 +268,13 @@ def element_point_strains(elem, eps, sigma, trial: bool = False) -> PointStrains
     el esfuerzo del plano ``sigma`` de cada punto con las variables
     confirmadas (o, con ``trial``, las de prueba), por el acceso único
     ``Element.point_out_of_plane_strain``."""
+    from solidum.core.material import out_of_plane_strain_values
     eps = _plane_rows(eps)
     ezz = None
     if eps.shape[1] == 3:
-        values = (elem.point_out_of_plane_strain(g, np.asarray(s, dtype=float), trial)
-                  for g, s in enumerate(sigma))
-        ezz = np.array([np.nan if v is None else float(v) for v in values], dtype=float)
+        values = [elem.point_out_of_plane_strain(g, np.asarray(s, dtype=float), trial)
+                  for g, s in enumerate(sigma)]
+        ezz = out_of_plane_strain_values(getattr(elem, "material", elem), values)
     return _small_strain(eps, ezz)
 
 
@@ -277,8 +289,8 @@ def family_point_strains(fam, eps, sigma, rows, trial: bool = False) -> PointStr
         if rows.size:
             ezz = fam.points_out_of_plane_strain(np.asarray(sigma, dtype=float).reshape(-1, 3),
                                                  rows, trial)
-        ezz = (np.full(rows.size, np.nan) if ezz is None
-               else np.asarray(ezz, dtype=float).reshape(rows.size))
+        if ezz is not None:
+            ezz = np.asarray(ezz, dtype=float).reshape(rows.size)
     return _small_strain(eps, ezz)
 
 
@@ -288,7 +300,7 @@ def point_strains_from_output(po: dict) -> PointStrains:
     Green-Lagrange, en 2D con las componentes 33 de la plantilla
     (:data:`POINT_OUTPUT_OUT_OF_PLANE_KEYS`). Si faltan en 2D, error que nombra
     el contrato."""
-    strain_key, gl_key = POINT_OUTPUT_OUT_OF_PLANE_KEYS
+    strain_key, gl_key, known_key = POINT_OUTPUT_OUT_OF_PLANE_KEYS
     eps = _plane_rows(po["strain"])
     gl = _plane_rows(po["green_lagrange_strain"])
     planar = eps.shape[1] == 3
@@ -297,15 +309,19 @@ def point_strains_from_output(po: dict) -> PointStrains:
         raise ValueError(
             f"La salida point_output de un sólido 2D que convierte su estado no trae "
             f"{missing}: el contrato de Element.compute_point_output pide en 2D la componente 33 "
-            f"de las deformaciones (NaN donde el material no la da).")
+            f"de las deformaciones (NaN donde el material no la da) y la máscara de dónde la "
+            f"da.")
     e6 = strain_six(eps, po.get(strain_key))
     gl6 = strain_six(gl, po.get(gl_key))
-    _frozen(e6, gl6)
-    return PointStrains(e6, gl6, planar)
+    known = (np.asarray(po[known_key], dtype=bool).reshape(e6.shape[0]).copy() if planar
+             else np.ones(e6.shape[0], dtype=bool))
+    _frozen(e6, gl6, known)
+    return PointStrains(e6, gl6, planar, known)
 
 
 def empty_point_strains(planar: bool) -> PointStrains:
     """Ningún punto: ``(0, 6)``."""
     e6 = np.zeros((0, 6))
-    _frozen(e6)
-    return PointStrains(e6, e6, planar)
+    known = np.zeros(0, dtype=bool)
+    _frozen(e6, known)
+    return PointStrains(e6, e6, planar, known)

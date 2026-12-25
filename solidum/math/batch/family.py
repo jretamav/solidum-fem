@@ -1108,8 +1108,8 @@ class Family:
                                    trial: bool = False) -> np.ndarray | None:
         """``ε_zz`` ``(P,)`` de los puntos ``rows`` para sus esfuerzos del plano
         ``sigma``, o ``None`` si el material no la da
-        (``batch_out_of_plane_strain``; ``NaN`` en un punto donde la fórmula
-        no la da): el gemelo de ``Element.point_out_of_plane_strain``, con la
+        (``batch_out_of_plane_strain``: la da en todos los puntos o en
+        ninguno): el gemelo de ``Element.point_out_of_plane_strain``, con la
         misma linealización en una base capturada que
         :meth:`points_out_of_plane_stress`."""
         self._require_array_output("La deformación fuera del plano")

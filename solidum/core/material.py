@@ -136,14 +136,14 @@ class BatchMaterialHooks:
         fn = getattr(type(self), "out_of_plane_strain", None)
         base = getattr(Material, "out_of_plane_strain", None)
         if fn is None or fn is base:
+            if getattr(self, "hypothesis", None) == 'plane_strain':
+                return np.zeros(int(sigma.shape[0]))
             return None
         from solidum.math.batch.schema import StateSchema
         schema = StateSchema(self.STATE_SCHEMA or {})
         values = [self.out_of_plane_strain(sigma[i], schema.unpack(S[i]))
                   for i in range(int(sigma.shape[0]))]
-        if values and all(v is None for v in values):
-            return None
-        return np.array([np.nan if v is None else float(v) for v in values], dtype=np.float64)
+        return out_of_plane_strain_values(self, values)
 
     def batch_out_of_plane_strain_tangent(self, sigma: np.ndarray, S: np.ndarray) -> np.ndarray:
         """``∂ε_zz/∂σ`` de ``P`` puntos a la vez, ``(P, n_sigma)``: la versión
@@ -266,6 +266,15 @@ class Material(BatchMaterialHooks, ABC):
         que comprueba además numéricamente la afinidad declarada); sin
         declaración (``None``), un análisis de rigidez fija sobre una etapa no
         lineal da error al pedir esa salida.
+
+    hypothesis : str | None
+        Hipótesis del plano de un material 2D (``STRAIN_DIM = 3``):
+        ``'plane_stress'`` o ``'plane_strain'``; ``None`` en los demás. Todo
+        material 2D la declara, como atributo de la clase o de la instancia o
+        como propiedad (lo exige el barrido de materiales). Con ella, la base
+        da ``ε_zz = 0`` en deformación plana con cualquier material
+        (:meth:`out_of_plane_strain`; decisión del usuario del 2026-12-25,
+        ADR 0049 punto 12, paso 6a-ii).
     """
 
     STRAIN_DIM: ClassVar[int]
@@ -277,6 +286,7 @@ class Material(BatchMaterialHooks, ABC):
     STATE_ANGLES: ClassVar[tuple[str, ...]] = ()
     STATE_ANGLE_KINDS: ClassVar[dict[str, str]] = {}
     OUT_OF_PLANE_AFFINE: ClassVar[bool | None] = None
+    hypothesis: str | None = None
 
     # Densidad física del medio continuo (kg/m³, en las unidades del usuario).
     # Opcional al construir: análisis que no invocan peso propio o matriz de
@@ -463,10 +473,17 @@ class Material(BatchMaterialHooks, ABC):
         los sólidos en Lagrangiano total (decisión del usuario del 2026-11-30,
         spec ``Quad4TL`` Q10): en esfuerzo plano el espesor se supone constante
         y el aviso dice cuándo deja de valer. Con cinemática no lineal ``σ`` es
-        el PK2 y ``ε_zz`` es ``E_33``. En deformación plana vale 0. Por
-        omisión ``None``: el aviso usa sólo las del plano.
+        el PK2 y ``ε_zz`` es ``E_33``.
+
+        Por omisión: ``0`` en deformación plana, con cualquier material (es la
+        hipótesis; con cinemática no lineal, ``F_33 = 1`` y ``E_33 = 0``;
+        decisión del usuario del 2026-12-25), y ``None`` en esfuerzo plano: la
+        salida la escribe como desconocida y el aviso usa sólo las del plano.
+        Un material la da en todos sus puntos o en ninguno: ``None`` en unos y
+        un número en otros es un error de programación del material (ADR 0049,
+        punto 12, paso 6a-ii).
         """
-        return None
+        return 0.0 if self.hypothesis == 'plane_strain' else None
 
     def out_of_plane_stress(self, sigma, state_vars=None) -> float:
         """``σ_zz`` asociada a un estado Voigt 2D ``σ = [σ_xx, σ_yy, σ_xy]``.
@@ -501,6 +518,27 @@ class Material(BatchMaterialHooks, ABC):
         raise NotImplementedError(
             f"{type(self).__name__} no implementa out_of_plane_strain_tangent: declare "
             f"OUT_OF_PLANE_AFFINE = True si su out_of_plane_strain es afín en σ.")
+
+
+def out_of_plane_strain_values(material, values) -> np.ndarray | None:
+    """``ε_zz`` de varios puntos desde lo que da ``out_of_plane_strain`` en
+    cada uno: ``None`` si no la da en ninguno, el arreglo ``(P,)`` si la da en
+    todos. Un material la da en todos sus puntos o en ninguno (ADR 0049, punto
+    12, paso 6a-ii): lo desconocido es una propiedad del material, no del
+    punto, y viaja fuera de banda hasta la salida (``PointStrains.zz_known``),
+    nunca como un ``NaN`` que se confundiría con un desbordamiento. La regla
+    única de los lectores por punto (por elemento, por familias y la
+    plantilla de los sólidos que convierten su estado)."""
+    values = list(values)
+    missing = [v is None for v in values]
+    if not values or all(missing):
+        return None
+    if any(missing):
+        raise TypeError(  # clase C: un material que da ε_zz en unos puntos y no en otros (contrato de out_of_plane_strain)
+            f"{type(material).__name__}.out_of_plane_strain devuelve None en {sum(missing)} de "
+            f"{len(values)} puntos y un número en los demás: un material da ε_zz en todos sus "
+            f"puntos o en ninguno (ADR 0049, punto 12).")
+    return np.array([float(v) for v in values], dtype=np.float64)
 
 
 def virgin_response(material, state_vars=None):

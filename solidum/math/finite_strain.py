@@ -231,10 +231,13 @@ def max_principal_strains(e6, planar) -> np.ndarray:
     """La mayor deformación principal de cada fila ``(n, 6)`` (Voigt 3D del
     proyecto ``[xx, yy, zz, xy, yz, xz]``, cortante *engineering*); en las filas
     ``planar`` (2D; un booleano o uno por fila), la del tensor del plano, sin
-    ``ε_zz``. ``NaN`` en una fila con alguna componente usada que no es finita
-    (las celdas que no son de sólido). La función única de la salida (VTK por
-    celda, nube de puntos e historia; revisión del arquitecto del plan del
-    acceso a la deformación, hallazgo 9), con :func:`principal_strains`."""
+    ``ε_zz``. ``NaN`` en una fila con alguna componente usada que no es finita,
+    sin calcularla: la función no decide qué filas aplican (una celda que no es
+    de sólido, o un desbordamiento); lo dice quien escribe, con la máscara de
+    sus entradas (ADR 0049, punto 12, paso 6a-ii). La función única de la
+    salida (VTK por celda, nube de puntos e historia; revisión del arquitecto
+    del plan del acceso a la deformación, hallazgo 9), con
+    :func:`principal_strains`."""
     e6 = np.asarray(e6, dtype=float).reshape(-1, 6)
     n = e6.shape[0]
     planar = np.broadcast_to(np.asarray(planar, dtype=bool), (n,))

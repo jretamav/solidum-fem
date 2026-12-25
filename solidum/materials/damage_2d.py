@@ -209,6 +209,11 @@ class IsotropicDamage2D(Material):
         # sólo con la medida energética.
         self.IS_SYMMETRIC = self._measure_code == ENERGY
 
+    @property
+    def hypothesis(self) -> str:
+        """La de su parte elástica (``Material.hypothesis``)."""
+        return self.elastic_base.hypothesis
+
     def admissibility_scale(self, state_vars=None) -> float:
         """Esfuerzo umbral inicial ``E·κ_0`` (ADR 0006).
 

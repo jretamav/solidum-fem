@@ -563,7 +563,10 @@ class Element(ABC):
         el estado guardado y sin evaluar el material; en 2D, también
         ``{"strain_zz", "green_lagrange_strain_zz"}`` ``(n_g,)``: la
         componente 33 que da el material sobre ``S`` (``NaN`` si no la da), con
-        el mismo estado que la de los esfuerzos. Lo define todo sólido
+        el mismo estado que la de los esfuerzos, y ``"strain_zz_known"``
+        ``(n_g,)`` booleana, dónde la da: lo desconocido viaja fuera de banda,
+        no en el ``NaN`` (ADR 0049, punto 12, paso 6a-ii;
+        ``POINT_OUTPUT_OUT_OF_PLANE_KEYS``). Lo define todo sólido
         (deformación con 3 ó 6 componentes) de cinemática no lineal (lo exige
         un barrido); sin él, la salida escribiría el esfuerzo guardado (PK2)
         rotulado como Cauchy. Su linealización sobre una base capturada va en

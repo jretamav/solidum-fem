@@ -64,6 +64,8 @@ class Orthotropic2D(Material):
     SECANT_UNLOADING = True
 
     STRAIN_DIM = 3
+    #: Sólo esfuerzo plano (``Material.hypothesis``).
+    hypothesis = 'plane_stress'
     PRIMARY_STATE_VAR = None
     IS_SYMMETRIC = True
     IS_LINEAR_ELASTIC = True

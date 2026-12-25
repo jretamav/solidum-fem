@@ -345,6 +345,24 @@ NONFINITE_RESULT_WITNESSES = [
     ("p5_masas_modal", "nodal_masses_by_coord.1.uy.=1e+308"),
 ]
 
+#: Testigos de la salida no finita (ADR 0049, punto 12; paso 6a-ii): el
+#: resultado es finito, pero lo que se escribe no. Hasta el paso 6a-ii
+#: terminaban con código 0 (*medido*:
+#: ``informes/prototipos_2026-12-24/paso6_adr0049/no_finitos/``). La placa de
+#: la demostración está en ``tests/test_nonfinite_output.py``.
+NONFINITE_OUTPUT_WITNESSES = [
+    ("p5_termico_grupos", "thermal_loads.boundary_flux.0.q.=1e+308"),
+]
+
+#: Un dato de 1e308 que no lleva nada fuera de rango: el desplazamiento
+#: transversal impuesto en el extremo de una barra no le da fuerza (cinemática
+#: lineal), y el ``NaN`` de ``V_i`` y ``M_i`` en la celda de la barra es el
+#: relleno «no aplica», el mismo del modelo sin mutar (*medido* el 2026-12-25).
+#: Se clasificó como salida no finita al planear el paso 6; termina con 0.
+NONFINITE_OUTPUT_FALSE_WITNESSES = [
+    ("marco_fibras", "boundary_conditions_by_node.1.ux.=1e+308"),
+]
+
 #: Limitación conocida (deuda 38 de ``docs/STATUS.md``): una masa de 1e308 en
 #: un solo nudo deja su autovalor por debajo del recorte numérico de ω, y el
 #: modal informa un modo de cuerpo rígido que no existe (periodo infinito, la
@@ -695,6 +713,33 @@ def test_un_dato_que_lleva_el_resultado_fuera_de_rango_detiene_el_analisis(
     assert code == 3
     with pytest.raises(NonFiniteResultError, match="no son números finitos"):
         solidum.run_yaml(tmp_path / "m.yaml", write_output=True)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("model,label", NONFINITE_OUTPUT_WITNESSES,
+                         ids=[lab for _, lab in NONFINITE_OUTPUT_WITNESSES])
+def test_un_dato_que_lleva_lo_escrito_fuera_de_rango_detiene_el_analisis(
+        model, label, tmp_path):
+    """Código 3 por el comando y la marca del análisis detenido por el API con
+    salida; sin salida, el análisis termina (su resultado es finito)."""
+    import solidum
+    from solidum.core.errors import AnalysisStoppedError
+    found = {lab: data for lab, data in mutations(_load(BASES[model]))}
+    code, exc = _run(_dump(found[label]), tmp_path)
+    assert exc is None, f"{type(exc).__name__}: {exc}"
+    assert code == 3
+    with pytest.raises(AnalysisStoppedError, match="no son números finitos"):
+        solidum.run_yaml(tmp_path / "m.yaml", write_output=True)
+    solidum.run_yaml(tmp_path / "m.yaml", write_output=False)
+
+
+@pytest.mark.parametrize("model,label", NONFINITE_OUTPUT_FALSE_WITNESSES,
+                         ids=[lab for _, lab in NONFINITE_OUTPUT_FALSE_WITNESSES])
+def test_el_relleno_de_una_barra_con_un_dato_enorme_que_no_actua_termina_bien(
+        model, label, tmp_path):
+    found = {lab: data for lab, data in mutations(_load(BASES[model]))}
+    code, exc = _run(_dump(found[label]), tmp_path)
+    assert exc is None and code == 0
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")

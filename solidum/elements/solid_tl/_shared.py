@@ -253,14 +253,21 @@ class TotalLagrangianSolid:
         da el material con su fórmula de fuera del plano aplicada al PK2 del
         plano ``S`` y las variables confirmadas (o de prueba), por el acceso
         único (con una base capturada, su linealización; ``NaN`` donde el
-        material no la da); y ``strain_zz``: Almansi
-        (:func:`almansi_out_of_plane`), ``(n_g,)``. En 3D, ninguna: las dos
+        material no la da); ``strain_zz``: Almansi
+        (:func:`almansi_out_of_plane`), ``(n_g,)``; y ``strain_zz_known``,
+        dónde la da ``(n_g,)``. En 3D, ninguna: las dos
         van en el Voigt de seis componentes."""
         if S.shape[1] != 3:
             return {}
-        values = (self.point_out_of_plane_strain(g, S[g], trial) for g in range(S.shape[0]))
-        e33 = np.array([np.nan if v is None else float(v) for v in values], dtype=np.float64)
-        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS, (almansi_out_of_plane(e33), e33)))
+        from solidum.core.material import out_of_plane_strain_values
+        values = [self.point_out_of_plane_strain(g, S[g], trial) for g in range(S.shape[0])]
+        e33 = out_of_plane_strain_values(self.material, values)
+        # Lo desconocido, fuera de banda (ADR 0049, punto 12, paso 6a-ii).
+        known = np.full(S.shape[0], e33 is not None)
+        if e33 is None:
+            e33 = np.full(S.shape[0], np.nan)
+        return dict(zip(POINT_OUTPUT_OUT_OF_PLANE_KEYS,
+                        (almansi_out_of_plane(e33), e33, known)))
 
     def compute_gauss_state(self, U_global: np.ndarray) -> dict:
         """Estado en cada punto de Gauss, como el del padre: el material se
@@ -454,9 +461,10 @@ class TotalLagrangianSolid:
         if E.shape[1] == 3:
             # E₃₃ con la regla de la salida (la misma función que point_output).
             S, _, _ = self._stored(trial=False)
-            e33 = np.abs(self._out_of_plane_strain_keys(S)[POINT_OUTPUT_OUT_OF_PLANE_KEYS[1]])
-            if not np.all(np.isnan(e33)):
-                worst = max(worst, float(np.nanmax(e33)))
+            keys = self._out_of_plane_strain_keys(S)
+            known = keys[POINT_OUTPUT_OUT_OF_PLANE_KEYS[2]]
+            if known.any():
+                worst = max(worst, float(np.max(np.abs(keys[POINT_OUTPUT_OUT_OF_PLANE_KEYS[1]][known]))))
         return {"green_lagrange": worst}
 
     def green_lagrange_strains(self, U_global: np.ndarray) -> np.ndarray:

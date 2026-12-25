@@ -29,7 +29,7 @@ import numpy as np
 from solidum.core.domain import Domain
 from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.load_vector import LoadVector, as_load_vector, is_load
-from solidum.core.nonfinite import NonFiniteResultError, raise_if_nonfinite
+from solidum.core.nonfinite import NonFiniteError, raise_if_nonfinite
 from solidum.core.solver import ANALYSIS_KINDS, analysis_kind, raise_model_problems
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
@@ -715,9 +715,10 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
                 raise InvalidParameterError.from_problems(
                     [q if q.startswith(where) else f"{where}: {q}"
                      for q in error.problems]) from error
-            except NonFiniteResultError as stopped:
-                # El resultado no finito de la etapa, con la etapa delante (lo
-                # comprobó su ``run*``; revisión del plan del paso 6, Z3).
+            except NonFiniteError as stopped:
+                # El resultado no finito de la etapa, o lo que iba a escribir,
+                # con la etapa delante (lo comprobó su ``run*`` o el escritor;
+                # revisión del plan del paso 6, Z3).
                 raise stopped.located(where)
         if expected is not None:
             _check_stage_expectation(expected.get(i), assembler, by_stage[i], p.kind, where)
@@ -804,10 +805,12 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
                 r = run(domain, assembler=assembler, solver=solver, F_applied=F,
                         previous=previous)
                 branch.step(1, r.U, 1.0)
+                # El cierre, por el mismo manejo de la detención (revisión del
+                # plan del paso 6, Z2).
+                branch.finish()
             except Exception as exc:
                 branch.finish_stopped(exc)
                 raise
-            branch.finish()
             return r
         pasos = []
 
@@ -839,10 +842,10 @@ def _run_yaml_stage(parser, domain, assembler, step_callback, on_stage, open_bra
             try:
                 r = run_transient(domain, assembler=assembler, solver=solver,
                                   previous=previous, step_callback=cb)
+                branch.finish()
             except Exception as exc:
                 branch.finish_stopped(exc)
                 raise
-            branch.finish()
             return r
         if on_stage is not None:
             # Integrador lineal: sus pasos no evalúan los elementos, y la
@@ -1005,6 +1008,22 @@ def _solve_yaml_model(model: YamlModel, step_callback, write_output: bool = Fals
 
     try:
         result = _dispatch_yaml_model(model, step_callback, make_writer)
+        if "w" in holder:
+            # El cierre normal, por el mismo manejo de la detención: si lo
+            # final no se puede escribir, quedan los resultados hasta el último
+            # paso completo (revisión del plan del paso 6, Z2).
+            if model.parser.stages is not None:
+                # Con etapas, cada etapa que cambió el estado ya dio sus filas:
+                # la línea principal termina en su último estado, no en el del
+                # último resultado (que puede ser una perturbación; ADR 0048
+                # punto 10, paso C-ii).
+                holder["w"].finish()
+            else:
+                final = getattr(result, "final", result)
+                U = getattr(final, "U", None)
+                if U is not None and np.ndim(U) == 2:
+                    U = U[-1]
+                holder["w"].finish(U)
     except Exception as exc:
         # Un análisis detenido (no converge, mecanismo...) conserva lo
         # calculado: VTK final, .pvd, texto y figuras con el último paso
@@ -1013,19 +1032,6 @@ def _solve_yaml_model(model: YamlModel, step_callback, write_output: bool = Fals
         if writer is not None:
             writer.finish_stopped(exc)
         raise
-    if "w" in holder:
-        if model.parser.stages is not None:
-            # Con etapas, cada etapa que cambió el estado ya dio sus filas: la
-            # línea principal termina en su último estado, no en el del último
-            # resultado (que puede ser una perturbación; ADR 0048 punto 10,
-            # paso C-ii).
-            holder["w"].finish()
-        else:
-            final = getattr(result, "final", result)
-            U = getattr(final, "U", None)
-            if U is not None and np.ndim(U) == 2:
-                U = U[-1]
-            holder["w"].finish(U)
     return result
 
 

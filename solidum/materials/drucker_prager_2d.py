@@ -349,6 +349,8 @@ class DruckerPrager2D(Material):
     algebraico (ADR 0003) elige LU para el sistema global.
     """
     STRAIN_DIM = 3
+    #: Sólo deformación plana en esta entrega (``Material.hypothesis``).
+    hypothesis = 'plane_strain'
     PRIMARY_STATE_VAR = 'alpha'
     STATE_SCHEMA = {'eps_p': (4,), 'alpha': ()}
     # Default conservador a nivel de clase (caso no asociado). ``__init__``

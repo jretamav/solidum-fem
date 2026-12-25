@@ -1541,9 +1541,12 @@ _DRAW = {"mesh": plot_mesh, "deformed": plot_deformed, "curve": plot_curve,
          "diagram": plot_diagram}
 
 
-def make_plots(files: ResultFiles, plots: list) -> list[Path]:
+def make_plots(files: ResultFiles, plots: list, skip_missing: bool = False) -> list[Path]:
     """Dibuja las figuras de ``plots`` (``output.plots``) con los resultados de
-    ``files``; devuelve las rutas escritas."""
+    ``files``; devuelve las rutas escritas. Con ``skip_missing`` (el cierre de
+    un análisis detenido al escribir sus resultados; ADR 0049, punto 12, paso
+    6a-ii), una figura cuyo archivo de resultados no se escribió se omite con
+    un aviso en vez de detener las demás."""
     written = []
     for i, spec in enumerate(plots or []):
         out = _output_path(files, spec, i)
@@ -1553,7 +1556,14 @@ def make_plots(files: ResultFiles, plots: list) -> list[Path]:
         stage = figure_stage(spec)
         source = files if stage is None else files.branch(stage)
         draw = _DRAW[spec["type"]]
-        written.append(draw(source, spec, out, f"output.plots[{i}]")
-                       if spec["type"] in ("curve", "deformed") else draw(source, spec, out))
+        try:
+            written.append(draw(source, spec, out, f"output.plots[{i}]")
+                           if spec["type"] in ("curve", "deformed") else draw(source, spec, out))
+        except FileNotFoundError as exc:  # captura: el cierre de un análisis detenido al escribir: la figura sin su archivo se omite (las demás se dibujan)
+            if not skip_missing:
+                raise
+            _log.warning(f"output.plots[{i}] no se dibuja: su archivo de resultados no se "
+                         f"escribió ({exc}).")
+            continue
         _log.info(f"Figura escrita: {out}")
     return written

@@ -68,6 +68,9 @@ interface:
   # Si el material redefine out_of_plane_stress u out_of_plane_strain: ¿la fórmula es afín en σ con
   # las variables fijas (OUT_OF_PLANE_AFFINE = True)? Si no, su tangente (out_of_plane_*_tangent) en
   # la Formulación numérica: es la salida linealizada sobre una etapa no lineal (ADR 0048 punto 4).
+  # Un material 2D declara su hipótesis (Material.hypothesis: plane_stress o plane_strain): con
+  # ella la base da ε_zz = 0 en deformación plana; si da ε_zz, la da en todos sus puntos (ADR 0049
+  # punto 12).
 
 admission:
   # Criterio de admisión al programa principal (Reglas.md §1), primer paso de

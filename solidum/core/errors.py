@@ -215,8 +215,8 @@ class AnalysisStoppedError(Exception):
     planteado, grados de libertad sin masa, análisis que todavía no admite la
     carga o los componentes del modelo (presión seguidora, contacto, elementos
     con estado propio), control indirecto sin respuesta, solver iterativo sin
-    convergencia, resultado con valores no finitos (``NonFiniteResultError``,
-    ADR 0049 punto 12). Los errores de uso del API desde un guion no la llevan.
+    convergencia, resultado o salida con valores no finitos
+    (``NonFiniteResultError``, ``NonFiniteOutputError``; ADR 0049 punto 12). Los errores de uso del API desde un guion no la llevan.
 
     ``python -m solidum`` explica estos errores sin traza de Python y termina
     con el código 3 (ADR 0049, punto 1; antes ADR 0036, punto 6); un error

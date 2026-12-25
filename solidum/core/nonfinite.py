@@ -1,4 +1,10 @@
-"""Resultado finito (ADR 0049, punto 12; deuda 37 de ``docs/STATUS.md``).
+"""Resultado y salida finitos (ADR 0049, punto 12; deuda 37 de ``docs/STATUS.md``).
+
+Dos errores hermanos bajo :class:`NonFiniteError`: :class:`NonFiniteResultError`,
+el del resultado (paso 6a-i, abajo), y :class:`NonFiniteOutputError`, el de lo
+que se va a escribir (paso 6a-ii): un valor no finito **donde aplica**
+(:func:`written_places`; lo que no aplica lo declara quien lo produce, nunca
+``isfinite``) detiene el análisis y no se escribe nada de ese paso.
 
 Un análisis cuyo resultado tiene un valor que no es un número finito (``inf``
 o ``NaN``) y que no es una convención declarada se detiene con la marca de
@@ -80,36 +86,37 @@ _SCALARS = (float, complex, np.floating, np.complexfloating)
 _ORDERING_AXES = ("time", "frequency")
 
 
-class NonFiniteResultError(AnalysisStoppedError, RuntimeError):
-    """El resultado de un análisis tiene valores que no son números finitos y
-    que no son una convención declarada (ADR 0049, punto 12).
+class NonFiniteError(AnalysisStoppedError, RuntimeError):
+    """Base de los análisis detenidos por valores que no son números finitos
+    (ADR 0049, punto 12): en el resultado (:class:`NonFiniteResultError`) o
+    en lo que se escribe (:class:`NonFiniteOutputError`). Hermanas, no una
+    subclase de la otra: ``exc.result`` es el resultado sólo en la primera
+    (revisión del plan del paso 6a-ii, Y10).
 
     ``places`` son las magnitudes afectadas, ``(campo, cuántos, de cuántos,
     primer lugar o None)``; ``where``, la etapa (``stages[1] ('carga')``) o
-    ``None``; ``result``, el resultado tal como salió del análisis (sin
-    copiar; ``None`` tras ``pickle``)."""
+    ``None``."""
 
-    def __init__(self, places, where: str | None = None, result=None):
+    def __init__(self, places, where: str | None = None):
         self.places = list(places)
         self.where = where
-        self.result = result
         super().__init__(self._text())
 
-    def __reduce__(self):
-        # Los argumentos del constructor, no el texto (revisión del diff del
-        # paso 6a-i, W10); el resultado no viaja.
-        return (type(self), (self.places, self.where))
-
-    def located(self, where: str) -> "NonFiniteResultError":
+    def located(self, where: str) -> "NonFiniteError":
         """Antepone la etapa ``where``; devuelve ``self`` para relanzarlo."""
         if self.where is None:
             self.where = where
             self.args = (self._text(),)
         return self
 
+    def _head(self) -> str:  # pragma: no cover - cada subclase la define
+        raise NotImplementedError
+
     def _text(self) -> str:
-        head = "El resultado" if self.where is None else f"{self.where}: el resultado"
-        lines = [f"{head} tiene valores que no son números finitos:"]
+        head = self._head()
+        if self.where is not None:
+            head = f"{self.where}: {head[0].lower()}{head[1:]}"
+        lines = [head]
         for field, n, total, first in self.places[:_MAX_LISTED]:
             text = field if total <= 1 else f"{field}: {n} de {total} valores"
             if first is not None:
@@ -120,6 +127,81 @@ class NonFiniteResultError(AnalysisStoppedError, RuntimeError):
             lines.append(f"  - y {len(self.places) - _MAX_LISTED} magnitudes más.")
         lines.append(CAUSE)
         return "\n".join(lines)
+
+
+class NonFiniteResultError(NonFiniteError):
+    """El resultado de un análisis tiene valores que no son números finitos y
+    que no son una convención declarada (ADR 0049, punto 12). ``result`` es el
+    resultado tal como salió del análisis (sin copiar; ``None`` tras
+    ``pickle``)."""
+
+    def __init__(self, places, where: str | None = None, result=None):
+        self.result = result
+        super().__init__(places, where)
+
+    def __reduce__(self):
+        # Los argumentos del constructor, no el texto (revisión del diff del
+        # paso 6a-i, W10); el resultado no viaja.
+        return (type(self), (self.places, self.where))
+
+    def _head(self) -> str:
+        return "El resultado tiene valores que no son números finitos:"
+
+
+class NonFiniteOutputError(NonFiniteError):
+    """Lo que se iba a escribir tiene valores que no son números finitos en
+    lo que aplica (ADR 0049, punto 12, paso 6a-ii): no se escribe nada de ese
+    paso. ``what`` dice qué se iba a escribir, en plural («los resultados del
+    paso 3 (factor 0.5)», «los campos del modelo sin deformar (pre-proceso)»,
+    «los resultados que se iban a escribir en m.vtu»)."""
+
+    def __init__(self, places, what: str, where: str | None = None):
+        self.what = what
+        super().__init__(places, where)
+
+    def __reduce__(self):
+        return (type(self), (self.places, self.what, self.where))
+
+    def _head(self) -> str:
+        what = self.what[0].upper() + self.what[1:]
+        return (f"{what} tienen valores que no son números finitos donde debería haber un "
+                f"número, y no se escriben:")
+
+
+def written_places(fields) -> list[tuple[str, int, int, str | None]]:
+    """``(campo, cuántos, de cuántos, primer lugar)`` de cada campo escrito
+    con valores no finitos **donde aplica** (ADR 0049, punto 12, paso 6a-ii).
+
+    ``fields``: ``(nombre, valores, aplica, lugar)`` por campo, con
+    ``valores`` ``(n,)`` o ``(n, k)``, ``aplica`` ``(n,)`` booleano (la fila
+    tiene un valor que escribir; lo demás es «no aplica / desconocido», que
+    declara quien lo produce, nunca se deduce de ``isfinite``) y ``lugar(i)``
+    el texto de la fila ``i`` («el elemento 5»). Filtro con la suma sobre lo
+    que aplica, sin copiar (revisión del plan del paso 6a-ii, Y16); el primero
+    se busca sólo si el filtro falla."""
+    places = []
+    with np.errstate(all="ignore"):
+        for name, values, applies, place in fields:
+            values = np.asarray(values)
+            applies = np.asarray(applies, dtype=bool).reshape(-1)
+            if values.shape[0] != applies.shape[0]:
+                raise ValueError(  # clase C: una columna escrita con una máscara de otro tamaño (contrato de la salida)
+                    f"written_places: el campo {name!r} tiene {values.shape[0]} filas y su "
+                    f"máscara de lo que aplica {applies.shape[0]}.")
+            if values.dtype.kind not in "fc" or not applies.any():
+                continue
+            mask = applies.reshape((-1,) + (1,) * (values.ndim - 1))
+            if np.isfinite(np.sum(values, where=mask)):
+                continue
+            rows = values.reshape(values.shape[0], -1)
+            bad = ~np.isfinite(rows) & applies[:, None]
+            n = int(np.count_nonzero(bad))
+            if n == 0:  # la suma desbordó con todos finitos
+                continue
+            total = int(np.count_nonzero(applies)) * rows.shape[1]
+            first = int(np.flatnonzero(bad.any(axis=1))[0])
+            places.append((name, n, total, place(first)))
+    return places
 
 
 def raise_if_nonfinite(result, domain=None) -> None:

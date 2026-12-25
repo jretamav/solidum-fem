@@ -29,6 +29,11 @@ Un dominio sin ninguna celda soportada lanza ``ValueError``: meshio no
 puede releer un archivo sin celdas y fallar aquí es más útil que escribir
 un ``.vtu`` corrupto.
 
+Lo que se escribe es un número que aplica o «no aplica» (``NaN``), y sólo lo
+primero se comprueba antes de escribir: un valor no finito donde aplica lanza
+:class:`~solidum.core.nonfinite.NonFiniteOutputError` y no escribe el archivo
+(ADR 0049, punto 12, paso 6a-ii; ver :class:`Column` y :class:`VtkData`).
+
 Campos por celda (sólidos mecánicos)
 ------------------------------------
 ``Sigma_XX, Sigma_YY, Sigma_ZZ, Tau_XY, Tau_YZ, Tau_XZ, Von_Mises``,
@@ -52,10 +57,12 @@ de la ``PRIMARY_STATE_VAR`` del material sobre el estado committed.
 Deformación (H3, 2026-12-17): ``Epsilon_XX, Epsilon_YY, Epsilon_ZZ,
 Gamma_XY, Gamma_YZ, Gamma_XZ`` (Voigt del proyecto, cortante *engineering*) y
 ``Epsilon_Max_Principal`` (la del tensor medio; en 2D, la del plano), sólo si el
-modelo tiene sólidos (:func:`has_strain_fields`) y ``NaN`` en las demás celdas.
-En 2D, ``ε_zz`` la aporta el material por el mismo acceso que ``σ_zz``
-(``point_out_of_plane_strain``, ``Family.points_out_of_plane_strain``): 0 en
-plane strain, ``NaN`` si el material no la da. En los elementos que convierten
+modelo tiene sólidos (:func:`has_strain_fields`); no aplican (``NaN``) en las
+demás celdas. En 2D, ``ε_zz`` la aporta el material por el mismo acceso que
+``σ_zz`` (``point_out_of_plane_strain``, ``Family.points_out_of_plane_strain``):
+0 en deformación plana con cualquier material (decisión del usuario del
+2026-12-25), desconocida (``NaN``, fuera de banda en ``PointStrains.zz_known``)
+en esfuerzo plano si el material no la da. En los elementos que convierten
 su estado (TL), Almansi; en esos modelos, también Green-Lagrange (``E_*``,
 ``E_Gamma_*``, ``E_Max_Principal``) con las reglas del PK2 (ε en los demás
 sólidos). La nube de puntos lleva los mismos campos por punto.
@@ -134,6 +141,9 @@ copias.
 """
 from __future__ import annotations
 
+from pathlib import Path
+from typing import NamedTuple
+
 import numpy as np
 
 from solidum.core.dof_names import ROTATIONS as _ROTATIONAL_DOFS
@@ -141,6 +151,7 @@ from solidum.core.dof_names import element_dimension
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONAL_DOFS
 from solidum.core.domain import Domain
+from solidum.core.nonfinite import NonFiniteOutputError, written_places
 from solidum.core.point_fields import point_strains_from_output, point_stresses_from_output
 from solidum.core.point_quantity import FLUX, JUMP, has_solid_point_output, point_quantity
 from solidum.core.section import Section
@@ -384,12 +395,13 @@ def _is_interface_cell(elem) -> bool:
 # ---------------------------------------------------------------------------
 
 def von_mises(s: np.ndarray) -> float:
-    """Esfuerzo equivalente de Von Mises de ``[σxx, σyy, σzz, τxy, τyz, τxz]``."""
-    sxx, syy, szz, txy, tyz, txz = (float(v) for v in s)
-    return float(np.sqrt(
-        0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2)
-        + 3.0 * (txy * txy + tyz * tyz + txz * txz)
-    ))
+    """Esfuerzo equivalente de Von Mises de ``[σxx, σyy, σzz, τxy, τyz, τxz]``:
+    :func:`von_mises_rows` de una fila. Con NumPy y no con los ``float`` de
+    Python: un desbordamiento da ``inf``, que ve la comprobación de lo que se
+    escribe, y no ``OverflowError`` (revisión del plan del paso 6a-ii del ADR
+    0049, Y2)."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        return float(von_mises_rows(np.asarray(s, dtype=float).reshape(1, 6))[0])
 
 
 def von_mises_rows(s: np.ndarray) -> np.ndarray:
@@ -401,6 +413,134 @@ def von_mises_rows(s: np.ndarray) -> np.ndarray:
         0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2)
         + 3.0 * (txy * txy + tyz * tyz + txz * txz)
     )
+
+
+# ---------------------------------------------------------------------------
+# Lo que se escribe: columnas con lo que aplica (ADR 0049, punto 12, paso 6a-ii)
+# ---------------------------------------------------------------------------
+#
+# Cada campo escrito es una :class:`Column`: los valores y, por fila (celda,
+# nodo o punto), si la fila tiene un valor que escribir. Lo que no aplica
+# (una celda de otro tipo, una variable que el material no tiene, la ε_zz que
+# el material no da, las fuerzas de un marco que no se conocen en un instante)
+# lo declara quien lo produce y viaja así, fuera de banda, hasta aquí; se
+# escribe ``NaN`` (ParaView lo muestra como hueco). Sólo lo que aplica se
+# comprueba: un valor no finito ahí detiene el análisis
+# (:class:`~solidum.core.nonfinite.NonFiniteOutputError`) en vez de escribir
+# un archivo con infinitos. Nunca se decide qué aplica mirando ``isfinite``:
+# un desbordamiento que da ``NaN`` se confundiría con el relleno (revisión del
+# plan del paso 6, Z1: un marco con un apoyo de 1e308 escribe ``NaN``).
+
+
+class Column(NamedTuple):
+    """Un campo escrito: ``values`` ``(n,)`` o ``(n, k)`` y ``applies``
+    ``(n,)`` booleano, la fila tiene un valor que escribir."""
+    values: np.ndarray
+    applies: np.ndarray
+
+    @classmethod
+    def everywhere(cls, values) -> "Column":
+        """Todas las filas aplican."""
+        values = np.asarray(values)
+        return cls(values, np.ones(values.shape[0], dtype=bool))
+
+    @classmethod
+    def missing(cls, n: int, width: int | None = None) -> "Column":
+        """Ninguna fila aplica (``NaN``)."""
+        shape = (n,) if width is None else (n, width)
+        return cls(np.full(shape, np.nan), np.zeros(n, dtype=bool))
+
+    def written(self) -> np.ndarray:
+        """Los valores que se escriben: ``NaN`` donde no aplica. Sin copiar si
+        ya lo son."""
+        values = np.asarray(self.values, dtype=float)
+        if self.applies.all():
+            return values
+        off = values[~self.applies]
+        if np.isnan(off).all():
+            return values
+        mask = self.applies.reshape((-1,) + (1,) * (values.ndim - 1))
+        return np.where(mask, values, np.nan)
+
+
+def concat_columns(columns) -> Column:
+    """Las filas de varias :class:`Column` una tras otra."""
+    columns = list(columns)
+    return Column(np.concatenate([np.asarray(c.values) for c in columns]),
+                  np.concatenate([np.asarray(c.applies, dtype=bool) for c in columns]))
+
+
+class VtkData:
+    """Lo que :class:`VtkExporter` va a escribir en un archivo VTK, antes de
+    escribirlo: los puntos, las celdas y cada campo como :class:`Column`.
+
+    Es el único constructor del ``meshio.Mesh`` del exportador (celdas y nube
+    de puntos): un campo que no es una :class:`Column` es un error de
+    programación, para que ningún campo N+1 se salte lo que no aplica ni la
+    comprobación (revisión del plan del paso 6a-ii, Y8). :meth:`places` da lo
+    no finito donde aplica; :meth:`write` escribe."""
+
+    def __init__(self, points, cells, point_data: dict, cell_data: dict,
+                 point_place, cell_place=None):
+        for name, col in point_data.items():
+            if not isinstance(col, Column) or col.applies.shape[0] != len(points):
+                raise TypeError(  # clase C: un campo del VTK sin su máscara de lo que aplica (contrato de VtkData)
+                    f"VtkData: el campo nodal {name!r} no es una Column con una fila por punto.")
+        for name, cols in cell_data.items():
+            if (not isinstance(cols, list) or len(cols) != len(cells)
+                    or not all(isinstance(c, Column) and c.applies.shape[0] == len(conn)
+                               for c, (_, conn) in zip(cols, cells))):
+                raise TypeError(  # clase C: un campo del VTK sin su máscara de lo que aplica (contrato de VtkData)
+                    f"VtkData: el campo por celda {name!r} no es una lista de Column, una por "
+                    f"bloque de celdas y con una fila por celda.")
+        self.points = points
+        self.cells = cells
+        self.point_data = point_data
+        self.cell_data = cell_data
+        self._point_place = point_place
+        self._cell_place = cell_place
+
+    def places(self, label: str) -> list:
+        """``(campo, cuántos, de cuántos, primer lugar)`` de lo no finito donde
+        aplica; ``label`` nombra el archivo en el campo («Sigma_XX en
+        m_final.vtu»)."""
+        found = written_places((f"{name} en {label}", col.values, col.applies, self._point_place)
+                               for name, col in self.point_data.items())
+        for name, cols in self.cell_data.items():
+            n = total = offset = 0
+            first = None
+            for col in cols:
+                block = written_places([(name, col.values, col.applies,
+                                         lambda k, o=offset: self._cell_place(o + k))])
+                if block:
+                    _, nb, tb, fb = block[0]
+                    n += nb
+                    first = fb if first is None else first
+                width = int(np.prod(np.shape(col.values)[1:], dtype=int))
+                total += int(np.count_nonzero(col.applies)) * width
+                offset += col.applies.shape[0]
+            if n:
+                found.append((f"{name} en {label}", n, total, first))
+        return found
+
+    def write(self, filepath) -> None:
+        """Escribe ``filepath`` (``NaN`` donde no aplica)."""
+        if meshio is None:
+            _log.warning("La librería 'meshio' no está instalada. Omitiendo exportación VTK.")
+            return
+        point_data = {name: col.written() for name, col in self.point_data.items()}
+        cell_data = {name: [c.written() for c in cols] for name, cols in self.cell_data.items()}
+        meshio.Mesh(self.points, self.cells, point_data=point_data,
+                    cell_data=cell_data or None).write(filepath)
+
+    def checked_write(self, filepath) -> None:
+        """Comprueba y escribe ``filepath``: el camino de quien exporta desde un
+        guion, sin paso que citar (revisión del plan del paso 6a-ii, Y12)."""
+        name = Path(filepath).name
+        places = self.places(name)
+        if places:
+            raise NonFiniteOutputError(places, f"los resultados que se iban a escribir en {name}")
+        self.write(filepath)
 
 
 # ---------------------------------------------------------------------------
@@ -417,32 +557,45 @@ def von_mises_rows(s: np.ndarray) -> np.ndarray:
 # ``U`` con las variables confirmadas (:func:`_element_cell_fields`,
 # :func:`_family_cell_fields`, :func:`element_average_stress`).
 
-def _strain_fields(e6, names=STRAIN_COMPONENT_NAMES) -> dict:
-    """Campos por punto de la nube: las seis componentes (la principal se
-    calcula al final, sobre toda la nube)."""
+def _strain_fields(e6, zz_known=None, names=STRAIN_COMPONENT_NAMES) -> dict:
+    """Campos por punto de la nube: las seis componentes como :class:`Column`
+    (la principal se calcula al final, sobre toda la nube). La ``zz`` aplica
+    donde ``zz_known`` (``None``: en todos los puntos)."""
     e6 = np.asarray(e6, dtype=float)
-    return {name: e6[:, k] for k, name in enumerate(names)}
+    every = np.ones(e6.shape[0], dtype=bool)
+    known = every if zz_known is None else np.asarray(zz_known, dtype=bool).reshape(-1)
+    return {name: Column(e6[:, k], known if k == 2 else every) for k, name in enumerate(names)}
 
 
 def _element_cell_fields(elem, U: np.ndarray):
-    """``(σ medio (6,), ε medio (6,), plano)`` de un sólido suelto de
-    cinemática lineal en la celda VTK: una sola reevaluación en ``U`` desde el
-    estado confirmado (``compute_gauss_state``) para el esfuerzo y la
-    deformación, con la ``σ_zz`` y la ``ε_zz`` del material para la σ de esa
-    misma evaluación y las variables confirmadas, también en una exportación
-    de prueba (la celda es función pura de ``U``; revisiones del arquitecto
-    del plan del acceso a la deformación, hallazgo 1, y del plan del gemelo
-    del esfuerzo, hallazgo 3)."""
+    """``(σ medio (6,), ε medio (6,), plano, ε_zz conocida)`` de un sólido
+    suelto de cinemática lineal en la celda VTK: una sola reevaluación en
+    ``U`` desde el estado confirmado (``compute_gauss_state``) para el esfuerzo
+    y la deformación, con la ``σ_zz`` y la ``ε_zz`` del material para la σ de
+    esa misma evaluación y las variables confirmadas, también en una
+    exportación de prueba (la celda es función pura de ``U``; revisiones del
+    arquitecto del plan del acceso a la deformación, hallazgo 1, y del plan
+    del gemelo del esfuerzo, hallazgo 3)."""
     from solidum.core.point_fields import element_point_strains, element_point_stresses
     gs = elem.compute_gauss_state(U)
     stresses = element_point_stresses(elem, gs["stress"])
     strains = element_point_strains(elem, gs["strain"], gs["stress"])
-    return stresses.stress.mean(axis=0), strains.strain.mean(axis=0), strains.planar
+    known = strains.zz_known
+    return (stresses.stress.mean(axis=0), strains.strain.mean(axis=0), strains.planar,
+            True if known is None else bool(np.all(known)))
 
 
 def _point_average(values: np.ndarray, n_elements: int, n_gp: int) -> np.ndarray:
     """``(n_elements, k)``: la media de los ``n_gp`` puntos de cada elemento."""
     return values.reshape(n_elements, n_gp, -1).mean(axis=1)
+
+
+def _cells_known(known, n_elements: int, n_gp: int) -> np.ndarray:
+    """``(n_elements,)``: la ε_zz de cada elemento se conoce en todos sus
+    puntos (``known`` ``None``: en todos)."""
+    if known is None:
+        return np.ones(n_elements, dtype=bool)
+    return np.asarray(known, dtype=bool).reshape(n_elements, n_gp).all(axis=1)
 
 
 def element_average_stress(elem, U: np.ndarray | None, trial: bool = False) -> np.ndarray:
@@ -598,14 +751,13 @@ def state_variable_names(elements) -> tuple[list[str], set]:
 def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: list,
                        names: list[str], angles: set, trial: bool = False) -> dict:
     """Promedio sobre los puntos materiales de cada variable interna escalar,
-    por celda: ``{nombre: {tipo_de_celda: (n_celdas,)}}``, del estado
-    confirmado (o del de prueba). ``NaN`` en las celdas cuyo material no
-    tiene esa variable; los ángulos y los códigos no se promedian (no
-    figuran)."""
+    por celda: ``{nombre: {tipo_de_celda: Column}}``, del estado confirmado (o
+    del de prueba). No aplica (``NaN``) en las celdas cuyo material no tiene
+    esa variable; los ángulos y los códigos no se promedian (no figuran)."""
     wanted = [n for n in names if n not in angles]
     if not wanted:
         return {}
-    fields = {n: {ct: np.full(len(conn), np.nan) for ct, conn in conn_by_type.items()}
+    fields = {n: {ct: Column.missing(len(conn)) for ct, conn in conn_by_type.items()}
               for n in wanted}
     for fam, positions in groups.items():
         positions = [p for p in positions if slot[p] is not None]
@@ -622,7 +774,9 @@ def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: 
         for k, (name, shape) in enumerate(zip(schema.names, schema.shapes)):
             if shape != () or name not in fields or name in fam_angles:
                 continue
-            fields[name][cell_type][idx] = S[fam_rows, :, schema.offsets[k]].mean(axis=1)
+            col = fields[name][cell_type]
+            col.values[idx] = S[fam_rows, :, schema.offsets[k]].mean(axis=1)
+            col.applies[idx] = True
     for p in loose:
         if slot[p] is None:
             continue
@@ -637,67 +791,85 @@ def _state_cell_fields(elements, slot, conn_by_type: dict, groups: dict, loose: 
                 continue
             vals = [float(sv[name]) for sv in states if name in sv and _is_number(sv[name])]
             if vals:
-                fields[name][cell_type][idx] = sum(vals) / len(vals)
+                col = fields[name][cell_type]
+                col.values[idx] = sum(vals) / len(vals)
+                col.applies[idx] = True
     return fields
 
 
 def _internal_force_fields(elements, slot, conn_by_type: dict,
                            U: np.ndarray | None,
-                           element_forces: dict | None) -> dict:
+                           element_forces: dict | None,
+                           unknown_forces=frozenset()) -> dict:
     """Fuerzas internas de extremo de los elementos estructurales 1D como
-    campos por celda: ``{nombre: {tipo_de_celda: (n_celdas,)}}``.
+    campos por celda: ``{nombre: {tipo_de_celda: Column}}``.
 
     Por cada componente de :class:`~solidum.core.element_forces.ElementForces`
     (``N``, ``V``, ``M`` en los marcos 2D; ``N``, ``Vy``, ``Vz``, ``T``,
     ``My``, ``Mz`` en los 3D; ``N`` en barras y cables) hay dos campos,
     ``<comp>_i`` y ``<comp>_j``: el valor en el nodo i y en el j, en ejes
     locales y con la convención de Reglas.md §5. Las celdas que no tienen
-    esa componente (sólidos, una barra en el campo ``M_i``…) valen ``NaN``,
-    no cero: "no aplica" no es "vale cero".
+    esa componente (sólidos, una barra en el campo ``M_i``…) no aplican
+    (``NaN``), no valen cero: "no aplica" no es "vale cero".
 
     Fuente: ``element_forces`` (p. ej. ``SolveResult.element_forces``, que ya
     descuenta la carga distribuida) si se pasa; si no, ``internal_forces(U)``
     de cada elemento que lo implementa, sin carga equivalente (fuerzas
-    nodales ``K·u``: exactas sin carga distribuida sobre el elemento).
+    nodales ``K·u``: exactas sin carga distribuida sobre el elemento). Los
+    elementos de ``unknown_forces`` (ids) tienen sus campos, de las
+    componentes que declaran (``INTERNAL_FORCE_NAMES``), sin valor que
+    escribir: sus fuerzas no se conocen en el instante (en el tiempo, con
+    carga distribuida; ADR 0036, 0044 §5).
     """
     from solidum.core.element import defines_element_forces
 
-    if element_forces is None and U is None:
+    if element_forces is None and U is None and not unknown_forces:
         return {}
-    fields: dict[str, dict[str, np.ndarray]] = {}
+    fields: dict[str, dict[str, Column]] = {}
+
+    def column(name, cell_type):
+        per_type = fields.setdefault(name, {})
+        if cell_type not in per_type:
+            per_type[cell_type] = Column.missing(len(conn_by_type[cell_type]))
+        return per_type[cell_type]
+
     for p, elem in enumerate(elements):
         if slot[p] is None:
             continue
+        cell_type, idx = slot[p]
+        if elem.id in unknown_forces:
+            if defines_element_forces(elem):
+                for comp in type(elem).INTERNAL_FORCE_NAMES:
+                    for end in ("i", "j"):
+                        column(f"{comp}_{end}", cell_type)
+            continue
         if element_forces is not None:
             forces = element_forces.get(elem.id)
-        elif not defines_element_forces(elem):
+        elif U is None or not defines_element_forces(elem):
             forces = None
         else:
             forces = elem.internal_forces(U)
         if forces is None:
             continue
-        cell_type, idx = slot[p]
         for comp, values in forces.components.items():
             values = np.asarray(values, dtype=float).reshape(-1)
             for k, end in enumerate(("i", "j")):
-                name = f"{comp}_{end}"
-                per_type = fields.setdefault(name, {})
-                if cell_type not in per_type:
-                    per_type[cell_type] = np.full(len(conn_by_type[cell_type]), np.nan)
-                per_type[cell_type][idx] = values[k]
+                col = column(f"{comp}_{end}", cell_type)
+                col.values[idx] = values[k]
+                col.applies[idx] = True
     return fields
 
 
 def _interface_cell_fields(elements, slot, conn_by_type: dict, U: np.ndarray) -> dict:
     """Salto y tracción locales de los elementos de interfaz como campos por
-    celda (ADR 0043 §7): ``{nombre: {tipo_de_celda: (n_celdas,)}}`` con los
+    celda (ADR 0043 §7): ``{nombre: {tipo_de_celda: Column}}`` con los
     nombres ``Jump_<c>`` y ``Traction_<c>`` y ``<c>`` las componentes del
     elemento (``n``, ``s``; ``n``, ``s1``, ``s2``). Valor de la celda: la
     media de sus puntos de integración, del registro por punto
     (``interface_points``: salto de ``U``, tracción de la ley con el estado
-    confirmado). ``NaN`` en las celdas que no son de interfaz."""
-    jump_fields: dict[str, dict[str, np.ndarray]] = {}
-    traction_fields: dict[str, dict[str, np.ndarray]] = {}
+    confirmado). No aplican en las celdas que no son de interfaz."""
+    jump_fields: dict[str, dict[str, Column]] = {}
+    traction_fields: dict[str, dict[str, Column]] = {}
     for p, elem in enumerate(elements):
         if slot[p] is None or not _is_interface_cell(elem):
             continue
@@ -710,8 +882,9 @@ def _interface_cell_fields(elements, slot, conn_by_type: dict, U: np.ndarray) ->
                                       (traction_fields, "Traction", traction)):
                 per_type = fields.setdefault(f"{prefix}_{comp}", {})
                 if cell_type not in per_type:
-                    per_type[cell_type] = np.full(len(conn_by_type[cell_type]), np.nan)
-                per_type[cell_type][idx] = v[k]
+                    per_type[cell_type] = Column.missing(len(conn_by_type[cell_type]))
+                per_type[cell_type].values[idx] = v[k]
+                per_type[cell_type].applies[idx] = True
     return {**jump_fields, **traction_fields}
 
 
@@ -722,7 +895,9 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
     confirmado o del de prueba), ``pk2`` (PK2 medio ``(N, 6)``; ``None`` si la
     familia no convierte su estado), ``eps6`` (deformación media ``(N, 6)``:
     ε o Almansi; ``None`` en una familia térmica), ``gl6`` (Green-Lagrange
-    medio ``(N, 6)``; ``None`` si no convierte su estado) y ``planar`` (2D).
+    medio ``(N, 6)``; ``None`` si no convierte su estado), ``planar`` (2D) y
+    ``zz_known`` (``(N,)``: la ``ε_zz`` de la celda se conoce en todos sus
+    puntos; ADR 0049, punto 12, paso 6a-ii).
     Con ``U = None`` los esfuerzos, las deformaciones y el flujo son ceros
     (como en el camino por elemento). Todo por trozos de
     ``Family.output_chunk`` elementos, dentro del presupuesto de memoria
@@ -743,7 +918,7 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
     out = {"stress": np.zeros((N, 6)), "flux": np.zeros((N, 3)),
            "state": np.zeros(N) if fam.is_thermal else fam.state_average(primary, trial),
            "pk2": None, "eps6": None if fam.is_thermal else np.zeros((N, 6)), "gl6": None,
-           "planar": fam.n_sigma == 3}
+           "planar": fam.n_sigma == 3, "zz_known": np.ones(N, dtype=bool)}
     n_gp = fam.n_gp
     step = fam.output_chunk
     if fam.converts_own_state:
@@ -759,6 +934,7 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
             out["pk2"][e0:e1] = _point_average(st.pk2, e1 - e0, n_gp)
             ps = point_strains_from_output(po)
             out["eps6"][e0:e1] = _point_average(ps.strain, e1 - e0, n_gp)
+            out["zz_known"][e0:e1] = _cells_known(ps.zz_known, e1 - e0, n_gp)
             out["gl6"][e0:e1] = _point_average(ps.green_lagrange, e1 - e0, n_gp)
         return out
     if U is None:
@@ -778,6 +954,7 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
         out["stress"][e0:e1] = _point_average(st.stress, n, n_gp)
         ps = family_point_strains(fam, gs["strain"], sig, rows)
         out["eps6"][e0:e1] = _point_average(ps.strain, n, n_gp)
+        out["zz_known"][e0:e1] = _cells_known(ps.zz_known, n, n_gp)
     return out
 
 
@@ -786,7 +963,15 @@ def _family_cell_fields(fam, U: np.ndarray | None, trial: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 
 class VtkExporter:
-    """Exporta el dominio y los resultados a formato VTK para ParaView."""
+    """Exporta el dominio y los resultados a formato VTK para ParaView.
+
+    Cada exportación se construye primero (:meth:`build`,
+    :meth:`build_integration_points`: un :class:`VtkData` con cada campo y lo
+    que aplica), se comprueba (lo que aplica, finito) y sólo entonces se
+    escribe (ADR 0049, punto 12, paso 6a-ii). :meth:`export` y
+    :meth:`export_integration_points` hacen las tres cosas; el escritor de
+    resultados construye todo lo de un paso, lo comprueba junto y lo escribe
+    al final."""
 
     def __init__(self, domain: Domain):
         self.domain = domain
@@ -794,7 +979,8 @@ class VtkExporter:
     def export(self, filepath: str, U: np.ndarray | None = None,
                F_ext: np.ndarray | None = None,
                nodal_vars: list | None = None, elem_vars: list | None = None,
-               element_forces: dict | None = None, trial: bool = False):
+               element_forces: dict | None = None, trial: bool = False,
+               unknown_forces=()):
         """Escribe ``filepath`` (``.vtu``, ``.vtk``… según extensión).
 
         Parameters
@@ -818,11 +1004,44 @@ class VtkExporter:
             en el tiempo, que evalúa los elementos en ``U`` sin confirmar
             (spec ``Quad4TL`` Q13). Lo que se reevalúa en ``U`` parte siempre
             del confirmado.
+        unknown_forces
+            Ids de los elementos cuyas fuerzas de extremo no se conocen (sus
+            campos no aplican; ver :func:`_internal_force_fields`).
+
+        Un valor no finito en lo que aplica lanza
+        :class:`~solidum.core.nonfinite.NonFiniteOutputError` y no escribe el
+        archivo.
         """
+        data = self.build(U, F_ext, nodal_vars, elem_vars, element_forces, trial, unknown_forces)
+        if data is not None:
+            data.checked_write(filepath)
+
+    def export_integration_points(self, filepath: str, U: np.ndarray,
+                                  trial: bool = False) -> int:
+        """Escribe la nube de puntos de integración (:meth:`build_integration_points`)
+        tras comprobarla, y devuelve el número de puntos escritos (0: no
+        escribe el archivo)."""
+        data = self.build_integration_points(U, trial)
+        if data is None:
+            return 0
+        data.checked_write(filepath)
+        return len(data.points)
+
+    def build(self, U: np.ndarray | None = None, F_ext: np.ndarray | None = None,
+              nodal_vars: list | None = None, elem_vars: list | None = None,
+              element_forces: dict | None = None, trial: bool = False,
+              unknown_forces=()) -> VtkData | None:
+        """Lo que escribe :meth:`export`, sin escribirlo (``None`` sin
+        ``meshio``). La aritmética de la salida va sin avisos de NumPy: un
+        desbordamiento queda en los valores y lo informa la comprobación."""
         if meshio is None:
             _log.warning("La librería 'meshio' no está instalada. Omitiendo exportación VTK.")
-            return
+            return None
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            return self._build(U, F_ext, nodal_vars, elem_vars, element_forces, trial,
+                               frozenset(unknown_forces))
 
+    def _build(self, U, F_ext, nodal_vars, elem_vars, element_forces, trial, unknown_forces):
         ndof = self.domain.total_dofs
         U_eval = None if U is None else np.asarray(U, dtype=float)
         if U is None:
@@ -892,9 +1111,12 @@ class VtkExporter:
         # --- Celdas agrupadas por tipo -----------------------------------------
         elements = list(self.domain.elements.values())
         conn_by_type: dict[str, list[list[int]]] = {}
+        ids_by_type: dict[str, list[int]] = {}
         # Por celda, si es un sólido mecánico: sólo esas celdas entran en el
         # suavizado nodal de σ (un térmico superpuesto comparte tipo de celda).
         solid_by_type: dict[str, list[bool]] = {}
+        # Por celda, si es una interfaz (sin esfuerzo de sólido).
+        interface_by_type: dict[str, list[bool]] = {}
         slot: list[tuple[str, int] | None] = []      # (tipo, índice en su bloque)
         for elem in elements:
             if getattr(elem, "VTK_EXPORT", True) is False:
@@ -914,7 +1136,9 @@ class VtkExporter:
                 continue
             block = conn_by_type.setdefault(cell_type, [])
             block.append([node_map[n.id] for n in elem.nodes])
+            ids_by_type.setdefault(cell_type, []).append(elem.id)
             solid_by_type.setdefault(cell_type, []).append(_is_mechanical_solid(elem))
+            interface_by_type.setdefault(cell_type, []).append(_is_interface_cell(elem))
             slot.append((cell_type, len(block) - 1))
 
         if not conn_by_type:
@@ -925,13 +1149,20 @@ class VtkExporter:
             )
         _check_meshio_cells(conn_by_type)
 
-        state_by_type = {ct: np.zeros(len(c)) for ct, c in conn_by_type.items()}
-        stress_by_type = {ct: np.zeros((len(c), 6)) for ct, c in conn_by_type.items()}
-        flux_by_type = {ct: np.zeros((len(c), 3)) for ct, c in conn_by_type.items()}
-        # Deformación media (ε o Almansi) y su principal mayor: NaN fuera de
-        # los sólidos (H3, 2026-12-17).
-        strain_by_type = {ct: np.full((len(c), 6), np.nan) for ct, c in conn_by_type.items()}
-        planar_by_type = {ct: np.zeros(len(c), dtype=bool) for ct, c in conn_by_type.items()}
+        sizes = {ct: len(c) for ct, c in conn_by_type.items()}
+        state_by_type = {ct: np.zeros(n) for ct, n in sizes.items()}
+        stress_by_type = {ct: np.zeros((n, 6)) for ct, n in sizes.items()}
+        flux_by_type = {ct: np.zeros((n, 3)) for ct, n in sizes.items()}
+        # Lo que aplica (ADR 0049, punto 12, paso 6a-ii), por la clase de cada
+        # elemento y no por el camino que calcula su celda (revisión del diff,
+        # J11): el esfuerzo de sólido no aplica en las interfaces; la
+        # deformación, sólo en los sólidos; su ε_zz, donde el material la da
+        # (deformación plana: siempre), que dice quien la calcula.
+        stress_ok = {ct: ~np.asarray(interface_by_type[ct], dtype=bool) for ct in sizes}
+        strain_by_type = {ct: np.full((n, 6), np.nan) for ct, n in sizes.items()}
+        strain_ok = {ct: np.asarray(solid_by_type[ct], dtype=bool) for ct in sizes}
+        zz_ok = {ct: np.zeros(n, dtype=bool) for ct, n in sizes.items()}
+        planar_by_type = {ct: np.zeros(n, dtype=bool) for ct, n in sizes.items()}
 
         # --- Campos por celda: familias por arreglos, el resto por elemento ---
         groups, loose = group_by_output_family(elements)
@@ -952,11 +1183,13 @@ class VtkExporter:
             state_by_type[cell_type][idx] = fields_f["state"][fam_rows]
             if fields_f["eps6"] is not None:
                 strain_by_type[cell_type][idx] = fields_f["eps6"][fam_rows]
+                zz_ok[cell_type][idx] = fields_f["zz_known"][fam_rows]
                 planar_by_type[cell_type][idx] = fields_f["planar"]
             if fields_f["pk2"] is not None:
                 family_converted.append({"cell_type": cell_type, "idx": idx,
                                          "pk2": fields_f["pk2"][fam_rows],
-                                         "gl6": fields_f["gl6"][fam_rows]})
+                                         "gl6": fields_f["gl6"][fam_rows],
+                                         "zz": fields_f["zz_known"][fam_rows]})
         # Salida convertida de los elementos que convierten su estado (una
         # llamada por elemento para Cauchy y PK2, Almansi y Green-Lagrange, y
         # una sola conversión de cada medida; hallazgo 7 de H3).
@@ -974,6 +1207,7 @@ class VtkExporter:
                 converted_strains[p] = ps = point_strains_from_output(po)
                 stress_by_type[cell_type][idx] = st.stress.mean(axis=0)
                 strain_by_type[cell_type][idx] = ps.strain.mean(axis=0)
+                zz_ok[cell_type][idx] = _cells_known(ps.zz_known, 1, ps.strain.shape[0])[0]
                 planar_by_type[cell_type][idx] = ps.planar
             elif _is_thermal(elem):
                 flux_by_type[cell_type][idx] = _element_average_flux(elem, U_eval)
@@ -984,20 +1218,24 @@ class VtkExporter:
             elif U_eval is not None and _is_mechanical_solid(elem):
                 # Una sola evaluación para el esfuerzo y la deformación.
                 (stress_by_type[cell_type][idx], strain_by_type[cell_type][idx],
-                 planar_by_type[cell_type][idx]) = _element_cell_fields(elem, U_eval)
+                 planar_by_type[cell_type][idx], zz_ok[cell_type][idx]) = \
+                    _element_cell_fields(elem, U_eval)
             else:
                 stress_by_type[cell_type][idx] = element_average_stress(elem, U_eval)
                 if _is_mechanical_solid(elem):
                     # Sin U (pre-proceso): deformación nula, como el esfuerzo.
                     strain_by_type[cell_type][idx] = 0.0
+                    zz_ok[cell_type][idx] = True
 
         # PK2 (ADR 0046 punto 5): sólo si hay elementos que convierten su
-        # estado; σ en los demás sólidos mecánicos, NaN en las demás celdas.
-        pk2_by_type = None
+        # estado; σ en los demás sólidos mecánicos; no aplica en las demás
+        # celdas.
+        pk2_by_type = pk2_ok = None
         if any(converts_own_state(e) for e in elements):
-            pk2_by_type = {ct: np.where(np.asarray(solid_by_type[ct], dtype=bool)[:, None],
-                                        stress_by_type[ct], np.nan)
+            solid_mask = {ct: np.asarray(solid_by_type[ct], dtype=bool) for ct in conn_by_type}
+            pk2_by_type = {ct: np.where(solid_mask[ct][:, None], stress_by_type[ct], np.nan)
                            for ct in conn_by_type}
+            pk2_ok = {ct: solid_mask[ct] & stress_ok[ct] for ct in conn_by_type}
             for p, elem in enumerate(elements):
                 if slot[p] is None or not converts_own_state(elem):
                     continue
@@ -1005,129 +1243,137 @@ class VtkExporter:
                 pk2_by_type[cell_type][idx] = (
                     converted_stresses[p].pk2.mean(axis=0) if p in converted_stresses
                     else 0.0)
+                pk2_ok[cell_type][idx] = True
             # Los miembros de las familias, después (el bucle de arriba sólo
             # conoce los sueltos; revisión del arquitecto del plan del paso 3,
             # hallazgo 13).
             for fc in family_converted:
                 pk2_by_type[fc["cell_type"]][fc["idx"]] = fc["pk2"]
+                pk2_ok[fc["cell_type"]][fc["idx"]] = True
         # Green-Lagrange, con las reglas del PK2: ε en los demás sólidos (la
-        # copia de su deformación; NaN en las demás celdas), la de la plantilla
-        # en los que convierten su estado.
-        gl_by_type = None
+        # copia de su deformación; no aplica en las demás celdas), la de la
+        # plantilla en los que convierten su estado.
+        gl_by_type = gl_ok = gl_zz_ok = None
         if pk2_by_type is not None:
             gl_by_type = {ct: strain_by_type[ct].copy() for ct in conn_by_type}
+            gl_ok = {ct: strain_ok[ct].copy() for ct in conn_by_type}
+            gl_zz_ok = {ct: zz_ok[ct].copy() for ct in conn_by_type}
             for p, elem in enumerate(elements):
                 if slot[p] is None or not converts_own_state(elem):
                     continue
                 cell_type, idx = slot[p]
-                gl_by_type[cell_type][idx] = (
-                    converted_strains[p].green_lagrange.mean(axis=0) if p in converted_strains
-                    else 0.0)
+                if p in converted_strains:
+                    ps = converted_strains[p]
+                    gl_by_type[cell_type][idx] = ps.green_lagrange.mean(axis=0)
+                    gl_zz_ok[cell_type][idx] = _cells_known(ps.zz_known, 1,
+                                                            ps.strain.shape[0])[0]
+                else:
+                    gl_by_type[cell_type][idx] = 0.0
+                    gl_zz_ok[cell_type][idx] = True
+                gl_ok[cell_type][idx] = True
             for fc in family_converted:
                 gl_by_type[fc["cell_type"]][fc["idx"]] = fc["gl6"]
-        # La principal mayor, de la deformación media de cada celda (como
-        # Von_Mises), en una llamada por tipo de celda.
-        strain_max_by_type = {ct: max_principal_strains(strain_by_type[ct], planar_by_type[ct])
-                              for ct in conn_by_type}
-        gl_max_by_type = None if gl_by_type is None else {
-            ct: max_principal_strains(gl_by_type[ct], planar_by_type[ct]) for ct in conn_by_type}
+                gl_ok[fc["cell_type"]][fc["idx"]] = True
+                gl_zz_ok[fc["cell_type"]][fc["idx"]] = fc["zz"]
+
         # Las deformaciones se escriben sólo si el modelo tiene sólidos.
         has_solids = has_strain_fields(elements)
 
+        def strain_columns(e6_by_type, ok, zz, names, principal, ct):
+            """Las seis componentes y la principal mayor de la deformación
+            media de las celdas de tipo ``ct`` (la principal, como
+            Von_Mises, de la media de cada celda; en 2D, la del plano, que no
+            usa la ε_zz)."""
+            e6, rows_ok, rows_zz = e6_by_type[ct], ok[ct], zz[ct]
+            planar = planar_by_type[ct]
+            out = {name: Column(e6[:, k], rows_ok & rows_zz if k == 2 else rows_ok)
+                   for k, name in enumerate(names)}
+            out[principal] = Column(max_principal_strains(e6, planar),
+                                    rows_ok & (planar | rows_zz))
+            return out
+
         cells = []
-        state_arrays, flux_arrays = [], []
-        stress_arrays = {name: [] for name in STRESS_COMPONENT_NAMES}
-        pk2_arrays = {name: [] for name in PK2_COMPONENT_NAMES}
-        vm_arrays, vm_pk2_arrays = [], []
-        strain_arrays = {name: [] for name in (*STRAIN_COMPONENT_NAMES, STRAIN_PRINCIPAL_NAME)}
-        gl_arrays = {name: [] for name in (*GREEN_LAGRANGE_COMPONENT_NAMES,
-                                           GREEN_LAGRANGE_PRINCIPAL_NAME)}
+        cell_data: dict[str, list[Column]] = {}
+
+        def add(name, column):
+            cell_data.setdefault(name, []).append(column)
+
         for cell_type, conn in conn_by_type.items():
-            for k, name in enumerate(STRAIN_COMPONENT_NAMES):
-                strain_arrays[name].append(strain_by_type[cell_type][:, k])
-            strain_arrays[STRAIN_PRINCIPAL_NAME].append(strain_max_by_type[cell_type])
-            if gl_by_type is not None:
-                for k, name in enumerate(GREEN_LAGRANGE_COMPONENT_NAMES):
-                    gl_arrays[name].append(gl_by_type[cell_type][:, k])
-                gl_arrays[GREEN_LAGRANGE_PRINCIPAL_NAME].append(gl_max_by_type[cell_type])
             cells.append((cell_type, np.array(conn, dtype=int)))
-            state_arrays.append(state_by_type[cell_type])
+            add("Internal_State", Column.everywhere(state_by_type[cell_type]))
             s = stress_by_type[cell_type]
             for k, name in enumerate(STRESS_COMPONENT_NAMES):
-                stress_arrays[name].append(s[:, k])
-            vm_arrays.append(von_mises_rows(s))
+                add(name, Column(s[:, k], stress_ok[cell_type]))
+            add("Von_Mises", Column(von_mises_rows(s), stress_ok[cell_type]))
+            for name, column in strain_columns(strain_by_type, strain_ok, zz_ok,
+                                               STRAIN_COMPONENT_NAMES, STRAIN_PRINCIPAL_NAME,
+                                               cell_type).items():
+                add(name, column)
             if pk2_by_type is not None:
                 s2 = pk2_by_type[cell_type]
                 for k, name in enumerate(PK2_COMPONENT_NAMES):
-                    pk2_arrays[name].append(s2[:, k])
-                vm_pk2_arrays.append(von_mises_rows(s2))
-            flux_arrays.append(flux_by_type[cell_type])
+                    add(name, Column(s2[:, k], pk2_ok[cell_type]))
+                add("Von_Mises_S", Column(von_mises_rows(s2), pk2_ok[cell_type]))
+                for name, column in strain_columns(gl_by_type, gl_ok, gl_zz_ok,
+                                                   GREEN_LAGRANGE_COMPONENT_NAMES,
+                                                   GREEN_LAGRANGE_PRINCIPAL_NAME,
+                                                   cell_type).items():
+                    add(name, column)
+            add("Flux", Column.everywhere(flux_by_type[cell_type]))
+
+        # Lo que se escribe según el modelo y el filtro.
+        keep = {"Internal_State", *STRESS_COMPONENT_NAMES, "Von_Mises"}
+        if has_solids:
+            keep |= {*STRAIN_COMPONENT_NAMES, STRAIN_PRINCIPAL_NAME}
+        if pk2_by_type is not None:
+            keep |= {*PK2_COMPONENT_NAMES, "Von_Mises_S", *GREEN_LAGRANGE_COMPONENT_NAMES,
+                     GREEN_LAGRANGE_PRINCIPAL_NAME}
+        if any_temperature:
+            keep.add("Flux")
+        cell_data = {name: cols for name, cols in cell_data.items()
+                     if name in keep and want_cell(name)}
 
         # --- Campos nodales -------------------------------------------------
-        point_data = {}
+        point_data: dict[str, Column] = {}
         if want_nodal("Displacements"):
-            point_data["Displacements"] = displacements
+            point_data["Displacements"] = Column.everywhere(displacements)
         if any_rotational and want_nodal("Rotations"):
-            point_data["Rotations"] = rotations
+            point_data["Rotations"] = Column.everywhere(rotations)
         if any_temperature and want_nodal("Temperature"):
-            point_data["Temperature"] = temperature
+            point_data["Temperature"] = Column.everywhere(temperature)
         if want_nodal("Supports"):
-            point_data["Supports"] = supports
+            point_data["Supports"] = Column.everywhere(supports)
         if any_rotational and want_nodal("Supports_Rot"):
-            point_data["Supports_Rot"] = supports_rot
+            point_data["Supports_Rot"] = Column.everywhere(supports_rot)
         if want_nodal("External_Forces"):
-            point_data["External_Forces"] = forces
+            point_data["External_Forces"] = Column.everywhere(forces)
         if nodal_masses and want_nodal("Nodal_Mass"):
-            point_data["Nodal_Mass"] = node_mass
+            point_data["Nodal_Mass"] = Column.everywhere(node_mass)
         if nodal_masses and any_rotational and want_nodal("Nodal_Inertia"):
-            point_data["Nodal_Inertia"] = node_inertia
+            point_data["Nodal_Inertia"] = Column.everywhere(node_inertia)
 
         # Suavizado nodal de orden 0: media simple de los sólidos mecánicos
-        # adyacentes.
+        # adyacentes (0 en un nodo sin ninguno).
         nodal = _smooth_stress_to_nodes(n_nodes, conn_by_type, stress_by_type,
                                         solid_by_type)
         if nodal is not None:
             for k, name in enumerate(STRESS_COMPONENT_NAMES):
                 if want_nodal(f"{name}_nodal"):
-                    point_data[f"{name}_nodal"] = nodal[:, k]
+                    point_data[f"{name}_nodal"] = Column.everywhere(nodal[:, k])
             if want_nodal("Von_Mises_nodal"):
-                point_data["Von_Mises_nodal"] = von_mises_rows(nodal)
+                point_data["Von_Mises_nodal"] = Column.everywhere(von_mises_rows(nodal))
 
-        # --- Campos por celda -----------------------------------------------
-        cell_data = {}
-        if want_cell("Internal_State"):
-            cell_data["Internal_State"] = state_arrays
-        for name in STRESS_COMPONENT_NAMES:
-            if want_cell(name):
-                cell_data[name] = stress_arrays[name]
-        if want_cell("Von_Mises"):
-            cell_data["Von_Mises"] = vm_arrays
-        if has_solids:
-            for name, arrays in strain_arrays.items():
-                if want_cell(name):
-                    cell_data[name] = arrays
-        if pk2_by_type is not None:
-            for name in PK2_COMPONENT_NAMES:
-                if want_cell(name):
-                    cell_data[name] = pk2_arrays[name]
-            if want_cell("Von_Mises_S"):
-                cell_data["Von_Mises_S"] = vm_pk2_arrays
-            for name, arrays in gl_arrays.items():
-                if want_cell(name):
-                    cell_data[name] = arrays
-        if any_temperature and want_cell("Flux"):
-            cell_data["Flux"] = flux_arrays
+        # --- Campos por celda de los elementos estructurales, las interfaces y
+        # las variables internas -----------------------------------------------
         force_fields = _internal_force_fields(elements, slot, conn_by_type,
-                                              U_eval, element_forces)
+                                              U_eval, element_forces, unknown_forces)
         # Salto y tracción de las interfaces; sin U (pre-proceso), los de
         # U = 0: el salto normal es la holgura inicial.
         interface_fields = _interface_cell_fields(elements, slot, conn_by_type, U)
         for name, per_type in {**force_fields, **interface_fields}.items():
             if want_cell(name):
-                cell_data[name] = [
-                    per_type.get(ct, np.full(len(conn), np.nan))
-                    for ct, conn in conn_by_type.items()
-                ]
+                cell_data[name] = [per_type.get(ct, Column.missing(len(conn)))
+                                   for ct, conn in conn_by_type.items()]
         # Variables internas escalares de los materiales, por su nombre.
         state_names, angle_names = state_variable_names(elements)
         if any(want_cell(n) for n in state_names):
@@ -1136,8 +1382,6 @@ class VtkExporter:
             for name, per_type in state_fields.items():
                 if want_cell(name) and name not in cell_data:
                     cell_data[name] = [per_type[ct] for ct in conn_by_type]
-        if not cell_data:
-            cell_data = None
 
         # El dibujo lee sólo los archivos (ADR 0039): el VTK declara qué
         # elementos son de cinemática no lineal; con alguno, la deformada se
@@ -1149,16 +1393,17 @@ class VtkExporter:
             for p, elem in enumerate(elements):
                 if slot[p] is not None and getattr(elem, "GEOMETRICALLY_NONLINEAR", False):
                     flags[slot[p][0]][slot[p][1]] = 1.0
-            cell_data = dict(cell_data or {})
-            cell_data[GEOMETRICALLY_NONLINEAR_FIELD] = [flags[ct] for ct in conn_by_type]
-        mesh = meshio.Mesh(points, cells, point_data=point_data, cell_data=cell_data)
-        mesh.write(filepath)
+            cell_data[GEOMETRICALLY_NONLINEAR_FIELD] = [Column.everywhere(flags[ct])
+                                                        for ct in conn_by_type]
+        cell_ids = np.concatenate([np.asarray(ids_by_type[ct]) for ct in conn_by_type])
+        return VtkData(points, cells, point_data, cell_data,
+                       lambda k: f"el nodo {node_ids[k]}",
+                       lambda k: f"el elemento {cell_ids[k]}")
 
-    def export_integration_points(self, filepath: str, U: np.ndarray,
-                                  trial: bool = False) -> int:
-        """Escribe los valores en cada punto de integración de los sólidos
-        mecánicos y de las interfaces como una nube de puntos (celdas
-        ``vertex``).
+    def build_integration_points(self, U: np.ndarray, trial: bool = False) -> VtkData | None:
+        """Los valores en cada punto de integración de los sólidos mecánicos y
+        de las interfaces como una nube de puntos (celdas ``vertex``), sin
+        escribirlos (``None``: ningún punto, o sin ``meshio``).
 
         Por punto: ``Displacements`` (``N(ξ)·u_e``, para deformar la nube en
         ParaView; en una interfaz, el de la cara A, donde está el punto),
@@ -1170,27 +1415,26 @@ class VtkExporter:
         y la tracción locales ``Jump_<c>`` y ``Traction_<c>`` (interfaces,
         ADR 0043 §7) y **todas** las variables internas escalares del
         material, también los ángulos (``STATE_ANGLES``) y los códigos
-        (``STATE_CODES``), con su nombre; ``NaN`` donde el elemento no tiene
-        esa magnitud. Las posiciones son las de la geometría de referencia.
-        Los valores son los del estado con que el análisis equilibró el paso:
-        el confirmado (``trial=True``: el de prueba, en un análisis lineal que
-        no confirma estado), los mismos que lee la historia (ADR 0038); el
-        salto sale de ``U``.
-
-        Devuelve el número de puntos escritos (0: no escribe el archivo).
+        (``STATE_CODES``), con su nombre; no aplican (``NaN``) donde el
+        elemento no tiene esa magnitud. Las posiciones son las de la geometría
+        de referencia. Los valores son los del estado con que el análisis
+        equilibró el paso: el confirmado (``trial=True``: el de prueba, en un
+        análisis lineal que no confirma estado), los mismos que lee la
+        historia (ADR 0038); el salto sale de ``U``.
         """
         if meshio is None:
             _log.warning("La librería 'meshio' no está instalada. Omitiendo exportación VTK.")
-            return 0
-        U = np.asarray(U, dtype=float)
+            return None
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            return self._build_points(np.asarray(U, dtype=float), trial)
+
+    def _build_points(self, U, trial):
         exported = [e for e in self.domain.elements.values()
                     if getattr(e, "VTK_EXPORT", True) is not False]
         elements = [e for e in exported if _is_mechanical_solid(e)]
         interfaces = [e for e in exported if _is_interface_cell(e)]
         names, _ = state_variable_names(elements + interfaces)
-        # (posiciones, desplazamientos, σ (n, 6), ids, punto, {var: (n,)}, {campo: (n,)},
-        #  deformación del plano)
-        blocks = []
+        blocks: list[_PointBlock] = []
         groups, loose = group_by_output_family(elements)
         for fam, positions in groups.items():
             if fam.is_thermal:
@@ -1208,53 +1452,58 @@ class VtkExporter:
             blocks.append(blk)
         blocks.extend(_interface_points(el, U, trial, names) for el in interfaces)
         if not blocks:
-            return 0
-        if any(PK2_COMPONENT_NAMES[0] in b[6] for b in blocks):
+            return None
+        if any(PK2_COMPONENT_NAMES[0] in b.fields for b in blocks):
             # Modelo con elementos que convierten su estado (ADR 0046 punto 5):
             # PK2, Green-Lagrange y ángulos de la deformada también en los
             # demás puntos, donde coinciden con σ, con ε y con el ángulo del
-            # material (NaN en las interfaces, sin esfuerzo ni deformación de
-            # sólido).
-            angle_names = sorted({f for b in blocks for f in b[6] if f.endswith("_current")})
+            # material (no aplican en las interfaces, sin esfuerzo ni
+            # deformación de sólido).
+            angle_names = sorted({f for b in blocks for f in b.fields if f.endswith("_current")})
             for b in blocks:
-                if PK2_COMPONENT_NAMES[0] in b[6]:
+                if PK2_COMPONENT_NAMES[0] in b.fields:
                     continue
                 for k, comp in enumerate(PK2_COMPONENT_NAMES):
-                    b[6][comp] = b[2][:, k]
-                b[6]["Von_Mises_S"] = von_mises_rows(b[2])
-                if STRAIN_COMPONENT_NAMES[0] in b[6]:
+                    b.fields[comp] = Column(b.sig.values[:, k], b.sig.applies)
+                b.fields["Von_Mises_S"] = Column(von_mises_rows(b.sig.values), b.sig.applies)
+                if STRAIN_COMPONENT_NAMES[0] in b.fields:
                     for src, dst in zip(STRAIN_COMPONENT_NAMES, GREEN_LAGRANGE_COMPONENT_NAMES):
-                        b[6][dst] = b[6][src]
+                        b.fields[dst] = b.fields[src]
                 for f in angle_names:
                     base = f[: -len("_current")]
-                    if base in b[5]:
-                        b[6][f] = b[5][base]
-        pos = np.vstack([_pad_columns(b[0]) for b in blocks])
+                    if base in b.values:
+                        b.fields[f] = b.values[base]
+        pos = np.vstack([_pad_columns(b.X) for b in blocks])
         n = pos.shape[0]
-        sig = np.vstack([b[2] for b in blocks])
-        point_data = {"Displacements": np.vstack([_pad_columns(b[1]) for b in blocks]),
-                      "Element_Id": np.concatenate([b[3] for b in blocks]).astype(float),
-                      "Point": np.concatenate([b[4] for b in blocks]).astype(float)}
+        sig = concat_columns(b.sig for b in blocks)
+        ids = np.concatenate([b.ids for b in blocks])
+        point = np.concatenate([b.point for b in blocks])
+        point_data = {"Displacements": Column.everywhere(np.vstack([_pad_columns(b.disp)
+                                                                    for b in blocks])),
+                      "Element_Id": Column.everywhere(ids.astype(float)),
+                      "Point": Column.everywhere(point.astype(float))}
         for k, comp in enumerate(STRESS_COMPONENT_NAMES):
-            point_data[comp] = sig[:, k]
-        point_data["Von_Mises"] = von_mises_rows(sig)
-        extra = list(dict.fromkeys(f for b in blocks for f in b[6]))
+            point_data[comp] = Column(sig.values[:, k], sig.applies)
+        point_data["Von_Mises"] = Column(von_mises_rows(sig.values), sig.applies)
+        extra = list(dict.fromkeys(f for b in blocks for f in b.fields))
         for field in extra:
-            point_data[field] = np.concatenate([b[6].get(field, np.full(len(b[3]), np.nan))
-                                                for b in blocks])
+            point_data[field] = concat_columns(b.fields.get(field, Column.missing(len(b.ids)))
+                                               for b in blocks)
         # La principal mayor de cada deformación, sobre toda la nube en una
-        # llamada (en 2D, la del plano: la bandera de PointStrains).
-        planar = np.concatenate([np.full(len(b[3]), b[7], dtype=bool) for b in blocks])
+        # llamada (en 2D, la del plano, que no usa la ε_zz: la bandera de
+        # PointStrains).
+        planar = np.concatenate([np.full(len(b.ids), b.planar, dtype=bool) for b in blocks])
         for comps, principal in ((STRAIN_COMPONENT_NAMES, STRAIN_PRINCIPAL_NAME),
                                  (GREEN_LAGRANGE_COMPONENT_NAMES, GREEN_LAGRANGE_PRINCIPAL_NAME)):
             if comps[0] in point_data:
-                e6 = np.column_stack([point_data[c] for c in comps])
-                point_data[principal] = max_principal_strains(e6, planar)
+                e6 = np.column_stack([point_data[c].values for c in comps])
+                applies = point_data[comps[0]].applies & (planar | point_data[comps[2]].applies)
+                point_data[principal] = Column(max_principal_strains(e6, planar), applies)
         for name in names:
-            point_data.setdefault(name, np.concatenate([b[5][name] for b in blocks]))
+            point_data.setdefault(name, concat_columns(b.values[name] for b in blocks))
         cells = [("vertex", np.arange(n, dtype=int).reshape(-1, 1))]
-        meshio.Mesh(pos, cells, point_data=point_data).write(filepath)
-        return n
+        return VtkData(pos, cells, point_data, {},
+                       lambda k: f"el punto {int(point[k])} del elemento {int(ids[k])}")
 
 
 def _pad_columns(a: np.ndarray) -> np.ndarray:
@@ -1265,10 +1514,40 @@ def _pad_columns(a: np.ndarray) -> np.ndarray:
     return out
 
 
-def _interface_points(elem, U: np.ndarray, trial: bool, names: list[str]):
+class _PointBlock(NamedTuple):
+    """Los puntos de un elemento (o de los miembros de una familia) en la nube:
+    posiciones, desplazamientos, esfuerzo ``(n, 6)``, ids, número del punto,
+    variables internas y campos adicionales (:class:`Column`) y si la
+    deformación es la del plano."""
+    X: np.ndarray
+    disp: np.ndarray
+    sig: Column
+    ids: np.ndarray
+    point: np.ndarray
+    values: dict
+    fields: dict
+    planar: bool
+
+
+def _state_columns(states, n_gp: int, names: list[str]) -> dict:
+    """``{variable: Column}`` de los estados (dicts) de ``n_gp`` puntos: aplica
+    donde el estado del punto tiene esa variable escalar."""
+    values = {}
+    for name in names:
+        col = Column.missing(n_gp)
+        for g in range(n_gp):
+            sv = states[g] if states is not None else None
+            if isinstance(sv, dict) and name in sv and _is_number(sv[name]):
+                col.values[g] = float(sv[name])
+                col.applies[g] = True
+        values[name] = col
+    return values
+
+
+def _interface_points(elem, U: np.ndarray, trial: bool, names: list[str]) -> _PointBlock:
     """Bloque de la nube de puntos de un elemento de interfaz: salto de
     ``U``, tracción y variables de la ley del estado confirmado (o de
-    prueba), sin esfuerzo de sólido (``NaN``)."""
+    prueba), sin esfuerzo de sólido (no aplica)."""
     u_e = np.asarray(elem.get_local_displacements(U), dtype=float)
     X = np.asarray(elem.positions, dtype=float)
     n_gp = X.shape[0]
@@ -1284,17 +1563,10 @@ def _interface_points(elem, U: np.ndarray, trial: bool, names: list[str]):
     comps = elem.jump_components()
     for prefix, v in (("Jump", jumps), ("Traction", tractions)):
         for k, comp in enumerate(comps):
-            fields[f"{prefix}_{comp}"] = v[:, k]
-    values = {}
-    for name in names:
-        col = np.full(n_gp, np.nan)
-        for g in range(n_gp):
-            sv = states[g] if states is not None else None
-            if isinstance(sv, dict) and name in sv and _is_number(sv[name]):
-                col[g] = float(sv[name])
-        values[name] = col
-    return (X, disp, np.full((n_gp, 6), np.nan), np.full(n_gp, elem.id),
-            np.arange(1, n_gp + 1), values, fields, False)
+            fields[f"{prefix}_{comp}"] = Column.everywhere(v[:, k])
+    return _PointBlock(X, disp, Column.missing(n_gp, 6), np.full(n_gp, elem.id),
+                       np.arange(1, n_gp + 1), _state_columns(states, n_gp, names), fields,
+                       False)
 
 
 def _gauss_displacements(Nf: np.ndarray, u_nodes: np.ndarray) -> np.ndarray:
@@ -1302,7 +1574,8 @@ def _gauss_displacements(Nf: np.ndarray, u_nodes: np.ndarray) -> np.ndarray:
     return np.einsum("gn,...nd->...gd", Nf, u_nodes)
 
 
-def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[str]):
+def _family_points(fam, members: list, U: np.ndarray, trial: bool,
+                   names: list[str]) -> _PointBlock | None:
     """Bloque de la nube de puntos con los elementos ``members`` de una
     familia, por arreglos, con sus campos adicionales: en una familia que
     convierte su estado (TL; ADR 0046, paso 3), Cauchy en lugar del esfuerzo
@@ -1336,32 +1609,32 @@ def _family_points(fam, members: list, U: np.ndarray, trial: bool, names: list[s
         # de memoria.
         fields_pf = fam.output_point_fields(U, rows, trial, stresses=True, strains=True)
         stresses, strains = fields_pf.stress_measures, fields_pf.strain_measures
-    sig = stresses.stress
     ids = np.repeat([e.id for e in members], n_gp)
     point = np.tile(np.arange(1, n_gp + 1), len(members))
     schema = fam.schema
     values = {}
     for name in names:
-        col = np.full(len(rows), np.nan)
+        col = Column.missing(len(rows))
         if name in schema.names:
             k = schema.names.index(name)
             if schema.shapes[k] == ():
-                col = S[:, schema.offsets[k]].astype(float)
+                col = Column.everywhere(S[:, schema.offsets[k]].astype(float))
         values[name] = col
     if converted is None:
-        fields, planar = _strain_fields(strains.strain), strains.planar
+        fields, planar = _strain_fields(strains.strain, strains.zz_known), strains.planar
     else:
         fields, planar = _converted_fields(converted, stresses, values, members[0].materials())
-    return X, disp, sig, ids, point, values, fields, planar
+    return _PointBlock(X, disp, Column.everywhere(stresses.stress), ids, point, values, fields,
+                       planar)
 
 
-def _converted_points(elem, blk, U: np.ndarray, trial: bool):
+def _converted_points(elem, blk: _PointBlock, U: np.ndarray, trial: bool) -> _PointBlock:
     """Bloque de un elemento que convierte su estado (ADR 0046 punto 5): Cauchy
     en lugar del esfuerzo guardado, y los campos de :func:`_converted_fields`."""
     out = elem.point_output(U, trial=trial)
     stresses = point_stresses_from_output(out)
-    return (blk[0], blk[1], stresses.stress, *blk[3:6],
-            *_converted_fields(out, stresses, blk[5], elem.materials()))
+    fields, planar = _converted_fields(out, stresses, blk.values, elem.materials())
+    return blk._replace(sig=Column.everywhere(stresses.stress), fields=fields, planar=planar)
 
 
 def _converted_fields(out: dict, stresses, values: dict, materials) -> tuple[dict, bool]:
@@ -1371,24 +1644,41 @@ def _converted_fields(out: dict, stresses, values: dict, materials) -> tuple[dic
     Almansi (``Epsilon_*``, ``Gamma_*`` y su principal), PK2 (``S_*``,
     ``Von_Mises_S``), Green-Lagrange (``E_*`` y su principal) y el ángulo de
     cada ``STATE_ANGLES`` de sus materiales en la configuración deformada
-    (``<ángulo>_current``; decisión del usuario del 2026-11-30, Q11)."""
-    from solidum.math.finite_strain import current_angle
+    (``<ángulo>_current``; decisión del usuario del 2026-11-30, Q11), que
+    aplica donde aplica el ángulo guardado."""
     strains = point_strains_from_output(out)
-    fields = _strain_fields(strains.strain)
+    fields = _strain_fields(strains.strain, strains.zz_known)
     pk2 = stresses.pk2
-    fields.update({comp: pk2[:, k] for k, comp in enumerate(PK2_COMPONENT_NAMES)})
-    fields["Von_Mises_S"] = von_mises_rows(pk2)
-    fields.update(_strain_fields(strains.green_lagrange, GREEN_LAGRANGE_COMPONENT_NAMES))
+    fields.update({comp: Column.everywhere(pk2[:, k]) for k, comp in enumerate(PK2_COMPONENT_NAMES)})
+    fields["Von_Mises_S"] = Column.everywhere(von_mises_rows(pk2))
+    fields.update(_strain_fields(strains.green_lagrange, strains.zz_known,
+                                 GREEN_LAGRANGE_COMPONENT_NAMES))
     for material in materials:
         kinds = getattr(material, "STATE_ANGLE_KINDS", {}) or {}
         for name in getattr(material, "STATE_ANGLES", ()):
             if name in values:
                 # Cada ángulo declara su tipo (lo exige el barrido de materiales).
-                fields[f"{name}_current"] = current_angle(out["F"], values[name], kinds[name])
+                fields[f"{name}_current"] = _current_angle_column(out["F"], values[name],
+                                                                  kinds[name])
     return fields, strains.planar
 
 
-def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
+def _current_angle_column(F, angle: Column, kind: str) -> Column:
+    """El ángulo en la deformada de ``angle`` donde aplica; sólo en los
+    puntos con ``F`` y ángulo finitos (un desbordamiento queda ``NaN`` donde
+    aplica y lo informa la comprobación, sin invertir una ``F`` no finita)."""
+    from solidum.math.finite_strain import current_angle
+    F = np.asarray(F, dtype=float)
+    theta = np.asarray(angle.values, dtype=float)
+    out = np.full(theta.shape[0], np.nan)
+    ok = (angle.applies & np.isfinite(theta)
+          & np.isfinite(F.reshape(F.shape[0], -1)).all(axis=1))
+    if ok.any():
+        out[ok] = current_angle(F[ok], theta[ok], kind)
+    return Column(out, angle.applies)
+
+
+def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]) -> _PointBlock | None:
     """Bloque de la nube de puntos de un elemento sin familia, con sus campos
     de deformación (los de un elemento que convierte su estado los pone
     :func:`_converted_points`)."""
@@ -1422,17 +1712,11 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]):
         # linealizado en U (ADR 0048, paso C).
         fields_pf = elem.output_point_fields(U, trial, stresses=True, strains=True)
         sig = fields_pf.stress_measures.stress
-        fields, planar = _strain_fields(fields_pf.strain_measures.strain), fields_pf.strain_measures.planar
-    values = {}
-    for name in names:
-        col = np.full(n_gp, np.nan)
-        for g in range(n_gp):
-            sv = states[g] if states is not None else None
-            if isinstance(sv, dict) and name in sv and _is_number(sv[name]):
-                col[g] = float(sv[name])
-        values[name] = col
-    return (X, disp, sig, np.full(n_gp, elem.id), np.arange(1, n_gp + 1), values, fields,
-            planar)
+        strains = fields_pf.strain_measures
+        fields, planar = _strain_fields(strains.strain, strains.zz_known), strains.planar
+    return _PointBlock(X, disp, Column.everywhere(sig), np.full(n_gp, elem.id),
+                       np.arange(1, n_gp + 1), _state_columns(states, n_gp, names), fields,
+                       planar)
 
 
 def _smooth_stress_to_nodes(n_nodes: int, conn_by_type: dict, stress_by_type: dict,
