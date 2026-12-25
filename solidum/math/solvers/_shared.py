@@ -29,7 +29,7 @@ from solidum.core.solver import ANALYSIS_KINDS, Solver, analysis_kind
 from solidum.logging import get_logger
 from solidum.math.convergence import roundoff_vector
 from solidum.math.linalg import IterativeNotConvergedError
-from solidum.math.linalg.eigen import massless_dofs
+from solidum.math.linalg.eigen import factorize_massless_block, massless_dofs
 from solidum.math.solvers.diagnostics import MasslessDofsError, SingularMassError, Termination
 
 
@@ -1457,10 +1457,9 @@ def initial_acceleration(M_solver, M_red, K_red, rhs, solver_name: str, *,
     if mass.size == 0:
         raise fail("no_mass")
     K_red = sp.csr_matrix(K_red)
-    try:
-        lu_zz = spla.splu(K_red[zero][:, zero].tocsc())
-    except RuntimeError as exc:
-        raise fail("massless_mechanism") from exc
+    lu_zz = factorize_massless_block(K_red, zero)
+    if lu_zz is None:
+        raise fail("massless_mechanism")
     try:
         a_m = M_solver.solve(M_red[mass][:, mass].tocsr(), rhs[mass])
     except IterativeNotConvergedError:

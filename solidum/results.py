@@ -61,6 +61,22 @@ if TYPE_CHECKING:
     from solidum.math.assembly import Assembler
 
 
+def _unstable(result) -> np.ndarray | bool:
+    """Máscara de los modos con autovalor negativo (el estado es inestable en
+    ellos): su frecuencia y su periodo son ``NaN`` por convención."""
+    if result.eigenvalues is None:
+        return False
+    return np.asarray(result.eigenvalues) < 0.0
+
+
+def _singular_columns(result) -> np.ndarray | bool:
+    """Máscara, por columna (eje de la frecuencia), de las ω del armónico en
+    que ``Z(ω)`` es singular: su respuesta es ``NaN`` por convención."""
+    if result.singular_mask is None:
+        return False
+    return np.asarray(result.singular_mask, dtype=bool)[None, :]
+
+
 @dataclass(frozen=True)
 class ModalResult:
     """Resultado de un análisis modal (ADR 0009 fase 1). Inmutable (shallow).
@@ -139,6 +155,18 @@ class ModalResult:
     total_mass: dict = field(default_factory=dict)
     participating_mass: dict = field(default_factory=dict)
     eigenvalues: np.ndarray | None = None
+
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_CONVENTIONS = {
+        "frequencies_rad": lambda r, v: np.isnan(v) & _unstable(r),
+        "frequencies_hz": lambda r, v: np.isnan(v) & _unstable(r),
+        "periods": lambda r, v: ((np.isposinf(v) & (np.asarray(r.frequencies_hz) == 0.0))
+                                 | (np.isnan(v) & _unstable(r))),
+    }
+    NONFINITE_AXES = {"frequencies_rad": ("mode",), "frequencies_hz": ("mode",),
+                      "periods": ("mode",), "eigenvalues": ("mode",),
+                      "modes": ("dof", "mode"), "participation_factors": ("mode",),
+                      "effective_masses": ("mode",)}
 
     @property
     def unstable_modes(self) -> np.ndarray:
@@ -295,6 +323,13 @@ class TransientResult:
     equivalent_loads: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
     perturbation: bool = False
     lumping: str | None = None
+
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_OPAQUE = {"linearization": "estado interno de la base (ADR 0048)"}
+    NONFINITE_AXES = {"t_history": ("time",), "u_history": ("dof", "time"),
+                      "udot_history": ("dof", "time"), "uddot_history": ("dof", "time"),
+                      "F_constant": ("dof",), "R_history": ("reaction", "time"),
+                      "R_damping_history": ("reaction", "time")}
 
     def _reactions(self, damping: bool) -> np.ndarray:
         if self.R_history is None:
@@ -468,6 +503,10 @@ class ThermalTransientResult:
     termination: str | None = None
     F_constant: np.ndarray | None = None
 
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_AXES = {"t_history": ("time",), "T_history": ("dof", "time"),
+                      "F_constant": ("dof",)}
+
     @property
     def T_final(self) -> np.ndarray:
         """Campo de temperatura en el último instante almacenado."""
@@ -535,6 +574,18 @@ class HarmonicResult:
         que la del transitorio (decisión del usuario del 2026-11-09).
     R_damping_complex
         Su parte de amortiguamiento, ``iω·C·û`` en los apoyos.
+    singular_mask
+        Máscara booleana de las frecuencias del barrido en que ``Z(ω) = K −
+        ω²·M + iω·C`` es singular, shape ``(n_omega,)``; ``None`` equivale a
+        ninguna. La pone el solver cuando ``Z(ω)`` es finita, el análisis no
+        tiene amortiguamiento (α = β = 0) y SuperLU halla un pivote
+        exactamente nulo: la ω coincide con una frecuencia natural y la
+        respuesta estacionaria no está definida (infinita si la carga excita
+        ese modo). En esas columnas son ``NaN``, por convención (decisión
+        del usuario del 2026-12-25), ``u_complex`` en los grados de libertad
+        libres (en los prescritos sigue siendo 0) y las reacciones que
+        dependen de ellos; el resto del barrido es válido. Las frecuencias,
+        en :attr:`singular_omega`.
     """
 
     omega: np.ndarray
@@ -545,6 +596,26 @@ class HarmonicResult:
     reaction_labels: tuple = ()
     R_complex: np.ndarray | None = None
     R_damping_complex: np.ndarray | None = None
+    singular_mask: np.ndarray | None = None
+
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_CONVENTIONS = {
+        "u_complex": lambda r, v: np.isnan(v) & _singular_columns(r),
+        "R_complex": lambda r, v: np.isnan(v) & _singular_columns(r),
+        "R_damping_complex": lambda r, v: np.isnan(v) & _singular_columns(r),
+    }
+    NONFINITE_AXES = {"omega": ("frequency",), "u_complex": ("dof", "frequency"),
+                      "F_complex": ("dof",), "R_complex": ("reaction", "frequency"),
+                      "R_damping_complex": ("reaction", "frequency"),
+                      "singular_mask": ("frequency",)}
+
+    @property
+    def singular_omega(self) -> np.ndarray:
+        """Frecuencias del barrido (rad/s) en que ``Z(ω)`` es singular
+        (:attr:`singular_mask`); vacío si ninguna."""
+        if self.singular_mask is None:
+            return self.omega[:0]
+        return self.omega[np.asarray(self.singular_mask, dtype=bool)]
 
     def total_reaction(self, dof_name: str, *, damping: bool = True) -> np.ndarray:
         """Suma compleja de las reacciones de los apoyos en ``dof_name`` para
@@ -649,6 +720,12 @@ class ResponseSpectrumResult:
     reaction_labels: tuple = ()
     R_per_mode: np.ndarray | None = None
     R_combined: np.ndarray | None = None
+
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_AXES = {"u_combined": ("dof",), "u_per_mode": ("dof", "mode"),
+                      "frequencies_rad": ("mode",), "participation_factors": ("mode",),
+                      "effective_masses": ("mode",), "direction": ("dof",),
+                      "R_per_mode": ("reaction", "mode"), "R_combined": ("reaction",)}
 
     def total_reaction(self, dof_name: str) -> float:
         """Máximo de la suma de las reacciones de todos los apoyos en
@@ -933,6 +1010,13 @@ class SolveResult:
     _equivalent_loads_version: int | None = field(default=None, repr=False)
     # La carga evaluada (ADR 0047, punto 8); sin presión seguidora, F_applied.
     applied_forces: np.ndarray | None = field(default=None, repr=False)
+
+    # Resultado finito (ADR 0049, punto 12; ``solidum/core/nonfinite.py``).
+    NONFINITE_OPAQUE = {"perturbation_base": "resultado de la etapa base, ya comprobado",
+                        "linearization": "estado interno de la base (ADR 0048)"}
+    NONFINITE_AXES = {"U": ("dof",), "F_applied": ("dof",), "R": ("dof",),
+                      "constraint_forces": ("dof",), "F_constant": ("dof",),
+                      "applied_forces": ("dof",)}
 
     def __post_init__(self):
         if self.applied_forces is None and not is_follower_load(self.F_applied):

@@ -29,6 +29,7 @@ import numpy as np
 from solidum.core.domain import Domain
 from solidum.core.errors import InvalidParameterError, ModelInputError
 from solidum.core.load_vector import LoadVector, as_load_vector, is_load
+from solidum.core.nonfinite import NonFiniteResultError, raise_if_nonfinite
 from solidum.core.solver import ANALYSIS_KINDS, analysis_kind, raise_model_problems
 from solidum.math.assembly import Assembler
 from solidum.math.solvers._shared import (applied_load, fixed_stiffness, follower_mode,
@@ -175,8 +176,7 @@ def run(
         # cambia ni comitea; reacciones y fuerzas internas lineales.
         from solidum.math.solvers.perturbation import linear_perturbation
         result = linear_perturbation(domain, assembler, solver, F_applied, previous)
-        domain.last_result = result
-        return result
+        return _deliver(domain, result)
 
     stage_kwargs = None
     mode = follower_mode(solver)
@@ -251,6 +251,17 @@ def run(
     # variables internas (ADR 0048 punto 7): su commit de salida va arriba.
     if not linear:
         assembler.commit_all_states()
+    return _deliver(domain, result)
+
+
+def _deliver(domain, result):
+    """El resultado de un análisis, comprobado y guardado en
+    ``domain.last_result``: la única salida de los ``run*`` (revisión del plan
+    del paso 6 del ADR 0049, Z3). Un valor no finito que no es una convención
+    del resultado detiene el análisis (:class:`NonFiniteResultError`, ADR 0049
+    punto 12): antes terminaba como completado con reacciones o frecuencias
+    infinitas."""
+    raise_if_nonfinite(result, domain)
     domain.last_result = result
     return result
 
@@ -323,8 +334,7 @@ def run_modal(
         _require_stage_assembler(previous, assembler_given, 'run_modal')
         solver.continue_from(previous)
     result = solver.solve()
-    domain.last_result = result
-    return result
+    return _deliver(domain, result)
 
 
 def run_transient(
@@ -411,8 +421,7 @@ def run_transient(
     if previous is not None:
         solver.continue_from(previous)
     result = _solve_with_progress(solver, step_callback)
-    domain.last_result = result
-    return result
+    return _deliver(domain, result)
 
 
 def _solve_with_progress(solver, step_callback):
@@ -505,8 +514,7 @@ def run_thermal_transient(
     if previous is not None:
         solver.continue_from(previous)
     result = _solve_with_progress(solver, step_callback)
-    domain.last_result = result
-    return result
+    return _deliver(domain, result)
 
 
 def run_harmonic(
@@ -566,8 +574,7 @@ def run_harmonic(
         _require_stage_assembler(previous, assembler_given, 'run_harmonic')
         solver.continue_from(previous)
     result = solver.solve()
-    domain.last_result = result
-    return result
+    return _deliver(domain, result)
 
 
 def run_response_spectrum(
@@ -628,8 +635,7 @@ def run_response_spectrum(
         _require_stage_assembler(previous, assembler_given, 'run_response_spectrum')
         solver.continue_from(previous)
     result = solver.solve()
-    domain.last_result = result
-    return result
+    return _deliver(domain, result)
 
 
 def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
@@ -709,6 +715,10 @@ def _run_yaml_stages(parser, domain, assembler, step_callback, on_stage=None,
                 raise InvalidParameterError.from_problems(
                     [q if q.startswith(where) else f"{where}: {q}"
                      for q in error.problems]) from error
+            except NonFiniteResultError as stopped:
+                # El resultado no finito de la etapa, con la etapa delante (lo
+                # comprobó su ``run*``; revisión del plan del paso 6, Z3).
+                raise stopped.located(where)
         if expected is not None:
             _check_stage_expectation(expected.get(i), assembler, by_stage[i], p.kind, where)
         names.append(stage['name'])

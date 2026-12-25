@@ -244,6 +244,11 @@ class FollowerPressure:
     # ``__weakref__``: el ensamblador guarda el veredicto de simetría de cada
     # presión en una caché débil (ADR 0047, punto 5).
     __slots__ = ("layout", "p", "__weakref__")
+    #: Sus números, para la comprobación del resultado finito (ADR 0049, punto
+    #: 12): la presión de cada punto.
+    FINITE_FIELDS = ("p",)
+    FINITE_FIELDS_SKIPPED = {"layout": "la disposición de las caras (índices y geometría "
+                                       "de referencia del modelo, no un resultado)"}
 
     def __init__(self, layout: FollowerLayout, p):
         p = tuple(np.asarray(v, dtype=np.float64) for v in p)
@@ -316,6 +321,8 @@ class FollowerLoad:
     """
 
     __slots__ = ("fixed", "follower")
+    #: Sus números, para la comprobación del resultado finito (ADR 0049, punto 12).
+    FINITE_FIELDS = ("fixed", "follower")
 
     def __init__(self, fixed, follower: FollowerPressure):
         if isinstance(fixed, FollowerLoad):

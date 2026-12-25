@@ -6,14 +6,15 @@ declarado y escribe junto al YAML lo que pide su bloque ``output`` (ADR 0036):
 VTK según ``results.frequency``, la historia ``history`` en CSV y la salida de
 texto. Equivale a ``solidum.run_yaml(ruta, write_output=True)``.
 
-Códigos de salida (ADR 0036 punto 6, ADR 0049 punto 2): 0 si el análisis
+Códigos de salida (ADR 0049 puntos 1 y 2; antes ADR 0036 punto 6): 0 si el análisis
 termina; 2 si el modelo tiene datos inválidos (todo ``ModelInputError``: los
 errores del archivo, juntos, y el parámetro inválido de un componente), sin
 escribir los resultados finales; 3 si el análisis se detiene con una explicación para el
 usuario (no converge, mecanismo, sistema mal planteado, grados de libertad
 sin masa, análisis que todavía no admite la carga o los componentes del
-modelo, control indirecto sin respuesta, solver iterativo sin convergencia:
-todo ``AnalysisStoppedError``), con los resultados del último paso
+modelo, control indirecto sin respuesta, solver iterativo sin convergencia, un
+resultado con valores que no son números finitos (ADR 0049, punto 12): todo
+``AnalysisStoppedError``), con los resultados del último paso
 convergido. Un error sin ninguna de las dos marcas es un fallo de Solidum y
 sale con su traza (código 1).
 """

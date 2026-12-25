@@ -65,7 +65,8 @@ import scipy.sparse.linalg as spla
 
 from solidum.constants import BACKWARD_ERROR_RTOL, SUSPECT_PIVOT_RTOL
 from solidum.core.errors import InvalidParameterError
-from solidum.math.linalg.base import normwise_backward_error, out_of_memory_error, pivot_ratios
+from solidum.math.linalg.base import (normwise_backward_error, out_of_memory_error, pivot_ratios,
+                                      superlu_failure)
 
 try:
     from solidum.math.linalg.pardiso import PardisoLDLT as _PardisoLDLT
@@ -191,9 +192,10 @@ class LDLTSolver:
         except MemoryError:
             raise out_of_memory_error(A.shape[0], "SuperLU, inercia") from None
         except RuntimeError as exc:
-            if "memory" in str(exc).lower():
+            failure = superlu_failure(exc)
+            if failure == "memory":
                 raise out_of_memory_error(A.shape[0], "SuperLU, inercia") from exc
-            if "singular" in str(exc).lower():
+            if failure == "singular":
                 # Pivote exactamente nulo: la eliminación sin pivoteo no puede
                 # seguir. Puede ser un autovalor nulo o una diagonal nula de una
                 # matriz bien condicionada ([[0, 1], [1, 0]]): no comprobado.

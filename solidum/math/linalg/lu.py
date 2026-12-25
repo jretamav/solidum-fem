@@ -9,7 +9,8 @@ import scipy.sparse.linalg as spla
 
 from solidum.constants import SLOW_FACTORIZATION_SECONDS, SUSPECT_PIVOT_RTOL
 from solidum.logging import get_logger
-from solidum.math.linalg.base import SingularSystemError, out_of_memory_error, pivot_ratios
+from solidum.math.linalg.base import (SingularSystemError, out_of_memory_error, pivot_ratios,
+                                      superlu_failure)
 
 _log = get_logger("linalg")
 _slow_warning_emitted = False
@@ -44,7 +45,9 @@ class LUFactorized:
 
     def __init__(self, lu: spla.SuperLU, diag: np.ndarray | None = None):
         self._lu = lu
-        self._diag = np.zeros(0) if diag is None else np.abs(np.asarray(diag, dtype=float))
+        # El módulo, sin convertir antes a real: la matriz puede ser compleja
+        # (la rigidez dinámica del armónico).
+        self._diag = np.zeros(0) if diag is None else np.abs(np.asarray(diag)).astype(float)
         self._n_small_pivots: int | None = None
 
     @property
@@ -114,13 +117,16 @@ class LUSolver:
         except MemoryError:
             raise out_of_memory_error(K_csc.shape[0], "SuperLU") from None
         except RuntimeError as exc:
-            if "memory" in str(exc).lower():
+            failure = superlu_failure(exc)
+            if failure == "memory":
                 raise out_of_memory_error(K_csc.shape[0], "SuperLU") from exc
-            # Factor exactamente singular: la misma clase que Pardiso (sigue
-            # siendo RuntimeError, la que capturan el Newton y la red de
-            # seguridad); donde nadie la captura, el análisis se detiene con el
-            # mensaje (revisión del diff del paso 4a del ADR 0049, L3).
-            raise SingularSystemError(f"LUSolver: {exc} (matriz singular).") from exc
+            if failure == "singular":
+                # Factor exactamente singular: la misma clase que Pardiso (sigue
+                # siendo RuntimeError, la que capturan el Newton y la red de
+                # seguridad); donde nadie la captura, el análisis se detiene con
+                # el mensaje (revisión del diff del paso 4a del ADR 0049, L3).
+                raise SingularSystemError(f"LUSolver: {exc} (matriz singular).") from exc
+            raise  # otro aborto de SuperLU: no es del modelo (V3)
         if self.suggest_faster_backend:
             _suggest_pardiso_if_slow(time.perf_counter() - t0, K_csc.shape[0])
         return LUFactorized(lu, diag=K_csc.diagonal())

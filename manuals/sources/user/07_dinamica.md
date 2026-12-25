@@ -336,7 +336,7 @@ Análisis **lineal en estado estacionario**: dada una excitación armónica $\ma
 
 $$(-\omega^2\mathbf M + i\omega\mathbf C + \mathbf K)\,\hat{\mathbf u}(\omega) = \hat{\mathbf F}$$
 
-Aritmética compleja directa con `scipy.sparse.linalg.spsolve`. Factorización LU compleja por frecuencia (no se cachea — la matriz cambia con $\omega$). Coste dominante: $O(n_\omega \cdot \text{coste\_factorizacion})$.
+Aritmética compleja directa con `LUSolver` (SuperLU). Factorización LU compleja por frecuencia (no se cachea — la matriz cambia con $\omega$). Coste dominante: $O(n_\omega \cdot \text{coste\_factorizacion})$.
 
 **Barrido configurable**:
 
@@ -346,7 +346,7 @@ Aritmética compleja directa con `scipy.sparse.linalg.spsolve`. Factorización L
 
 **Cargas**: las `point_loads` del bloque YAML estándar se inyectan automáticamente como `F_amplitude` real con fase cero. Las cargas distribuidas (`body_force`, `gravity`, `tractions`, `line_loads`) no entran en la excitación: si el archivo, o la etapa del armónico, las declara, Solidum avisa de que no se aplican (decisión del usuario del 2026-11-27). Cargas con fase compleja requieren construcción desde código Python (YAML no soporta tipos complejos nativos).
 
-**Salida**: `HarmonicResult` con `omega`, `u_complex` (shape $(n_{\text{dof}}, n_\omega)$), `F_complex`, y métodos `.amplitude()` ($|\hat{\mathbf u}|$) y `.phase()` ($\arg \hat{\mathbf u}$). Propiedad derivada `frequencies_hz`.
+**Salida**: `HarmonicResult` con `omega`, `u_complex` (shape $(n_{\text{dof}}, n_\omega)$), `F_complex`, `singular_mask` (máscara de las ω en que $\mathbf Z(\omega)$ es singular, ver *Caveats*; sus valores, en `singular_omega`), y métodos `.amplitude()` ($|\hat{\mathbf u}|$) y `.phase()` ($\arg \hat{\mathbf u}$). Propiedad derivada `frequencies_hz`.
 
 ```yaml
 point_loads:
@@ -365,7 +365,7 @@ solver:
 
 **Cuándo usarlo**: funciones de transferencia (FRFs), diagnóstico de resonancias antes de un transitorio caro, respuesta forzada por maquinaria rotante o cargas armónicas descompuestas.
 
-**Caveats**: cerca de resonancia exacta sin amortiguamiento $\mathbf Z(\omega_n)$ es singular y el `spsolve` puede fallar — añadir Rayleigh.
+**Caveats**: si el modelo no tiene amortiguamiento ($\alpha = \beta = 0$) y una ω del barrido coincide con una frecuencia natural, $\mathbf Z(\omega)$ es singular y la respuesta estacionaria no está definida (infinita si la carga excita ese modo). El barrido sigue: esa ω queda `NaN` en el resultado, marcada en `singular_mask`, y Solidum lo avisa. Un mecanismo sin masa ($\mathbf K\boldsymbol\phi = \mathbf M\boldsymbol\phi = \mathbf 0$) hace singular $\mathbf Z$ en toda ω: el análisis se detiene antes del barrido con `MasslessDofsError`, como el modal y el transitorio. Muy cerca de $\omega_n$, sin coincidir, la respuesta es grande y finita.
 
 ## `ResponseSpectrumSolver` — análisis sísmico por combinación modal (ADR 0009 fase 7)
 

@@ -40,13 +40,16 @@ from __future__ import annotations
 
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
 from solidum.bc.constraints import reduce_matrix
 from solidum.core.element import check_lumping
 from solidum.math.damping import resolve_rayleigh_config
-from solidum.math.solvers._shared import (LinearizedStateMixin, _log,
+from solidum.math.linalg import LUSolver
+from solidum.math.linalg.base import SingularSystemError
+from solidum.math.linalg.eigen import massless_dofs
+from solidum.math.solvers._shared import (LinearizedStateMixin, _dof_labels, _log,
                                            reject_follower_loads_at_construction)
+from solidum.math.solvers.diagnostics import MasslessDofsError
 from solidum.registry import SolverRegistry
 from solidum.results import HarmonicResult, reaction_dofs, reaction_labels, reactions_from_residual
 from solidum.core.errors import InvalidParameterError
@@ -81,14 +84,19 @@ class HarmonicSolver(LinearizedStateMixin):
         Amortiguamiento Rayleigh ``C = α·M + β·K``. Mismo contrato que
         :class:`NewmarkSolver`. Sin amortiguamiento, los picos de
         resonancia son singulares teóricamente; numéricamente la
-        factorización LU se vuelve ill-conditioned cerca de ω_n.
+        factorización LU se vuelve ill-conditioned cerca de ω_n. La
+        resonancia exacta sólo existe sin amortiguamiento alguno (α = β =
+        0): una ω en la que ``Z(ω)`` es exactamente singular queda ``NaN``
+        en el resultado, marcada en ``singular_mask``, con un aviso; el
+        resto del barrido sigue. Un mecanismo sin masa (singular en toda ω)
+        detiene el análisis antes del barrido.
     lumping : str, default "consistent"
         Discretización de masa. ``"consistent"`` (default) o ``"lumped"``
         (ADR 0009 fase 2).
     linear_algebra : str, default "auto"
-        Backend; aceptado por compatibilidad de firma (``scipy.sparse.linalg.spsolve``
-        es la única ruta disponible para matrices complejas en esta
-        versión inicial).
+        Backend; aceptado por compatibilidad de firma (:class:`LUSolver`,
+        SuperLU, es la única ruta disponible para matrices complejas en
+        esta versión inicial).
     """
 
     PIPELINE_KIND = "harmonic"
@@ -201,12 +209,43 @@ class HarmonicSolver(LinearizedStateMixin):
         n_omega = self.omega.size
         u_complex = np.zeros((ndof, n_omega), dtype=complex)
 
+        # Cuándo es singular Z(ω) (verificación teórica del 2026-12-25): con C de
+        # Rayleigh (α, β ≥ 0) y M semidefinida, también con K la tangente
+        # indefinida de una etapa, sólo en dos casos: (b) un mecanismo sin masa,
+        # Kφ = Mφ = 0, singular en toda ω, que se rechaza antes del barrido; y
+        # (a) sin amortiguamiento alguno (α = β = 0), una ω que coincide con
+        # una frecuencia natural. En (a) la respuesta estacionaria no está
+        # definida (infinita si φᵀF̂ ≠ 0; con φᵀF̂ = 0, infinitas soluciones):
+        # esa ω queda NaN, marcada, y el barrido sigue (decisión del usuario del
+        # 2026-12-25, ADR 0049, punto 12).
+        _reject_mechanism(K_red, M_red, cs.free_dofs(ndof), self.assembler.domain)
+        undamped = alpha_r == 0.0 and beta_r == 0.0
+        lu = LUSolver()
+        singular = np.zeros(n_omega, dtype=bool)
+        undefined = np.full(F_red.shape[0], complex(np.nan, np.nan))
         # Barrido. Cada ω requiere factorizar Z(ω) = -ω²M + iωC + K.
         # No hay cache: la matriz cambia con ω.
         for k, w in enumerate(self.omega):
             Z = (-w * w) * M_red_c + (1j * w) * C_red_c + K_red_c
-            u_red_k = spla.spsolve(Z.tocsc(), F_red)
+            try:
+                u_red_k = lu.factorize(Z).solve(F_red)
+            except SingularSystemError:
+                if not np.isfinite(Z.data).all():
+                    # Datos fuera de rango: la eliminación propaga NaN y SuperLU
+                    # declara la matriz singular. No es una resonancia: la
+                    # columna queda NaN sin marcar y la comprobación del
+                    # resultado finito detiene el análisis con su causa (V1).
+                    u_red_k = undefined
+                elif undamped:
+                    singular[k] = True
+                    u_red_k = undefined
+                else:
+                    # Con amortiguamiento, una Z(ω) finita y singular sólo puede
+                    # ser un mecanismo, que ya se rechazó: no es una resonancia.
+                    raise
             u_complex[:, k] = T @ u_red_k
+        if singular.any():
+            _warn_singular(self.omega[singular])
 
         _log.info(
             f"  -> {n_omega} frecuencias evaluadas en "
@@ -236,4 +275,61 @@ class HarmonicSolver(LinearizedStateMixin):
             reaction_labels=reaction_labels(self.assembler.domain, dofs),
             R_complex=R,
             R_damping_complex=R_damp,
+            singular_mask=singular,
         )
+
+
+#: Frecuencias singulares que el aviso nombra una por una.
+_MAX_LISTED_OMEGA = 8
+
+
+def _reject_mechanism(K_red, M_red, free_dofs: np.ndarray, domain) -> None:
+    """Rechaza el mecanismo sin masa (``Kφ = Mφ = 0``), que hace ``Z(ω)``
+    singular en toda ω: es un error del modelo, el mismo que rechazan el modal
+    y el transitorio (ADR 0024), no una resonancia.
+
+    Una factorización antes del barrido: con ``M`` semidefinida y ``K``
+    simétrica (también una tangente indefinida), el haz ``(K, M)`` es singular
+    si y sólo si ``ker K ∩ ker M ≠ {0}``; si no lo es, ``K − σM`` con ``σ < 0``
+    sólo es singular si ``σ`` es un valor propio del haz, un caso de medida
+    nula (verificación teórica del 2026-12-25; el bloque ``K₀₀`` de los grados
+    de libertad sin masa da falsos positivos con una tangente indefinida). Con
+    datos fuera de rango la matriz no es finita y no se comprueba: lo detiene
+    la comprobación del resultado finito."""
+    trace_K = float(np.abs(K_red.diagonal()).sum())
+    trace_M = float(np.abs(M_red.diagonal()).sum())
+    sigma = -(trace_K / trace_M) if trace_K > 0.0 and trace_M > 0.0 else -1.0
+    shifted = sp.csr_matrix(K_red - sigma * M_red)
+    if not (np.isfinite(sigma) and np.isfinite(shifted.data).all()):
+        return
+    try:
+        LUSolver().factorize(shifted)
+    except SingularSystemError:
+        zero = massless_dofs(M_red)
+        raise MasslessDofsError(
+            cause="massless_mechanism", massless=zero,
+            massless_dofs=_dof_labels(domain, np.asarray(free_dofs)[zero]),
+            n_mass=int(M_red.shape[0] - zero.size), solver="HarmonicSolver") from None
+
+
+def _warn_singular(omegas: np.ndarray) -> None:
+    """Aviso de las ω del barrido en que ``Z(ω)`` es singular (texto del
+    usuario, 2026-12-25): no recomienda cambiar el modelo, dice lo que
+    pasa."""
+    listed = ", ".join(f"{w:g}" for w in omegas[:_MAX_LISTED_OMEGA]) + " rad/s"
+    if omegas.size > _MAX_LISTED_OMEGA:
+        listed += f" y {omegas.size - _MAX_LISTED_OMEGA} más"
+    if omegas.size == 1:
+        _log.warning(
+            f"HarmonicSolver: ω = {listed} coincide con una frecuencia natural de "
+            f"un modo sin amortiguamiento (la matriz K − ω²M + iωC es singular). La "
+            f"respuesta estacionaria en esa frecuencia no está definida (es infinita si "
+            f"la carga excita ese modo): queda sin valor (NaN) en el resultado; el resto "
+            f"del barrido es válido.")
+    else:
+        _log.warning(
+            f"HarmonicSolver: ω = {listed} coinciden con frecuencias naturales de "
+            f"modos sin amortiguamiento (la matriz K − ω²M + iωC es singular). La "
+            f"respuesta estacionaria en esas frecuencias no está definida (es infinita si "
+            f"la carga excita esos modos): quedan sin valor (NaN) en el resultado; el "
+            f"resto del barrido es válido.")

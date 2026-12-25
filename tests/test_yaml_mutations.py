@@ -325,6 +325,37 @@ FIXED_BUG_WITNESSES = [
 ]
 
 
+#: Testigos del resultado no finito (ADR 0049, punto 12; paso 6a-i): un dato
+#: de 1e308 que lleva el resultado fuera del rango de los números de coma
+#: flotante. Hasta el paso 6a-i terminaban con código 0 y reacciones,
+#: amplitudes o masas infinitas (*medido*:
+#: ``informes/prototipos_2026-12-24/paso6_adr0049/no_finitos/``); ahora con
+#: código 3 por el comando y la marca por el API con salida.
+NONFINITE_RESULT_WITNESSES = [
+    ("p4_armonico", "point_loads.0.ux.=1e+308"),
+    # Datos de 1e308 en la rigidez o el amortiguamiento: Z(ω) no es finita y
+    # SuperLU la declara singular; no es una resonancia (revisión de
+    # seguimiento de 6a-i, V1). La segunda mezcla columnas finitas y no finitas.
+    ("p4_armonico", "materials.0.E.=1e+308"),
+    ("p4_armonico", "solver.rayleigh.alpha.=1e+308"),
+    ("p5_marco_lineas", "line_loads.1.q_local.0.=1e+308"),
+    ("p5_masas_modal", "nodal_masses_by_group.0.ux.=1e+308"),
+    ("p5_masas_modal", "nodal_masses_by_group.0.uy.=1e+308"),
+    ("p5_masas_modal", "nodal_masses_by_coord.0.ux.=1e+308"),
+    ("p5_masas_modal", "nodal_masses_by_coord.1.uy.=1e+308"),
+]
+
+#: Limitación conocida (deuda 38 de ``docs/STATUS.md``): una masa de 1e308 en
+#: un solo nudo deja su autovalor por debajo del recorte numérico de ω, y el
+#: modal informa un modo de cuerpo rígido que no existe (periodo infinito, la
+#: convención de f = 0), con todo lo demás finito: código 0. Es precisión, no
+#: desbordamiento; la comprobación de finitud no puede verlo.
+NONFINITE_PRECISION_LIMITS = [
+    ("p5_masas_modal", "nodal_masses.0.ux.=1e+308"),
+    ("p5_masas_modal", "nodal_masses.0.uy.=1e+308"),
+]
+
+
 #: Datos inválidos que sólo se conocen calculando (la red tardía de la
 #: lectura, ADR 0049, punto 2): con la marca de entrada, al calcular. Todo
 #: otro error de entrada que aparezca al calcular un archivo que la lectura
@@ -647,6 +678,34 @@ def test_fallo_corregido_del_barrido_termina_en_0_2_o_3(model, label, tmp_path):
     code, exc = _run(_dump(found[label]), tmp_path)
     assert exc is None, f"{type(exc).__name__}: {exc}"
     assert code in (0, 2, 3)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("model,label", NONFINITE_RESULT_WITNESSES,
+                         ids=[lab for _, lab in NONFINITE_RESULT_WITNESSES])
+def test_un_dato_que_lleva_el_resultado_fuera_de_rango_detiene_el_analisis(
+        model, label, tmp_path):
+    """Código 3 con la causa por el comando y la misma marca por el API con
+    salida (paridad; revisión del plan del paso 6, Z4)."""
+    import solidum
+    from solidum.core.nonfinite import NonFiniteResultError
+    found = {lab: data for lab, data in mutations(_load(BASES[model]))}
+    code, exc = _run(_dump(found[label]), tmp_path)
+    assert exc is None, f"{type(exc).__name__}: {exc}"
+    assert code == 3
+    with pytest.raises(NonFiniteResultError, match="no son números finitos"):
+        solidum.run_yaml(tmp_path / "m.yaml", write_output=True)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("model,label", NONFINITE_PRECISION_LIMITS,
+                         ids=[lab for _, lab in NONFINITE_PRECISION_LIMITS])
+def test_la_masa_enorme_en_un_nudo_es_una_limitacion_conocida(model, label, tmp_path):
+    """Deuda 38: hoy termina con código 0 (un modo de cuerpo rígido que no
+    existe). Al saldarla, esta prueba cambia con la decisión del usuario."""
+    found = {lab: data for lab, data in mutations(_load(BASES[model]))}
+    code, exc = _run(_dump(found[label]), tmp_path)
+    assert exc is None and code == 0
 
 
 def test_cada_exclusion_del_barrido_tiene_todavia_su_testigo(tmp_path):

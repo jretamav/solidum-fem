@@ -140,6 +140,8 @@ class LineLoadSamples:
     polinomio que interpola esos valores (spec Frame2DEuler §14)."""
 
     __slots__ = ("points", "values")
+    #: Sus números, para la comprobación del resultado finito (ADR 0049, punto 12).
+    FINITE_FIELDS = ("points", "values")
 
     def __init__(self, points, values):
         self.points = np.asarray(points, dtype=float)

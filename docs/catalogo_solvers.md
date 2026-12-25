@@ -233,11 +233,11 @@
 ## HarmonicSolver — respuesta forzada armónica en el dominio de la frecuencia (ADR 0009 fase 6)
 
 - **Propósito**: resolver `(−ω²M + iωC + K)·û = F̂` para un barrido de frecuencias y devolver la amplitud compleja `û(ω)` en cada frecuencia. Lineal, en estado estacionario — sin transitorio. Apropiado para FRFs, diagnóstico de resonancias y respuesta forzada periódica.
-- **Esquema**: ensamble único de `K`, `M`, `C = α·M + β·K`; reducción de Dirichlet y MPC (`û = T·û_libre`; `g` no interviene, el problema es homogéneo); barrido `for ω in omega: spsolve(Z(ω), F_red)` con `Z(ω) = -ω²M + iωC + K` compleja. Factorización LU compleja por frecuencia (no se cachea — `Z` cambia con `ω`).
+- **Esquema**: ensamble único de `K`, `M`, `C = α·M + β·K`; reducción de Dirichlet y MPC (`û = T·û_libre`; `g` no interviene, el problema es homogéneo); barrido `for ω in omega: LUSolver().factorize(Z(ω)).solve(F_red)` con `Z(ω) = -ω²M + iωC + K` compleja. Factorización LU compleja por frecuencia (no se cachea — `Z` cambia con `ω`).
 - **Barrido configurable**: lineal (`scale="linear"`), logarítmico (`scale="log"`), o vector explícito (`omega=array`). Default `n_omega=100`.
 - **Parámetros**: `omega` o (`omega_min`, `omega_max`, `n_omega`, `scale`); `F_amplitude` (default ceros; YAML inyecta automáticamente las `point_loads`); `rayleigh`; `lumping`.
 - **Cuándo usarlo**: diagnóstico de resonancias, FRFs, respuesta forzada armónica de máquinas rotantes, viento turbulento descompuesto en armónicos. Si el problema requiere no linealidad (geométrica o material), usar `NewtonNewmarkSolver` con excitación armónica.
-- **Caveats**: resonancia exacta sin amortiguamiento ⇒ `Z(ω_n)` singular (`spsolve` puede fallar). Mitigación: añadir Rayleigh. Cargas con fase compleja requieren construcción desde código — YAML no soporta tipos complejos nativos.
+- **Caveats**: sin amortiguamiento alguno (α = β = 0), una ω que coincide con una frecuencia natural hace singular `Z(ω)`: la respuesta estacionaria no está definida, esa ω queda `NaN` (marcada en `singular_mask`) y Solidum avisa; el resto del barrido es válido. Un mecanismo sin masa (`Kφ = Mφ = 0`, singular en toda ω) detiene el análisis antes del barrido (`MasslessDofsError`). Cargas con fase compleja requieren construcción desde código — YAML no soporta tipos complejos nativos.
 - **Despacho YAML**: `solver.type: HarmonicSolver`. Vía atributo `PIPELINE_KIND="harmonic"` → `run_harmonic`. Tercer valor del literal (después de `"static"`, `"modal"`, `"transient"`).
 - **Spec**: [docs/specs/HarmonicSolver.md](specs/HarmonicSolver.md).
 - **Archivo**: [solidum/math/solvers/harmonic.py](../solidum/math/solvers/harmonic.py).

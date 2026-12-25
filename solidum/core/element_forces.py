@@ -82,6 +82,9 @@ class ElementForces:
     kind: ElementKind
     components: dict[str, np.ndarray]
 
+    #: El lugar de un valor no finito (ADR 0049, punto 12): el extremo i o j.
+    NONFINITE_AXES = {"components": ("end",)}
+
     def __post_init__(self) -> None:
         valid = _VALID_COMPONENTS.get(self.kind)
         if valid is None:

@@ -26,6 +26,8 @@ import scipy.sparse.linalg as spla
 
 from solidum.core.errors import AnalysisStoppedError, InvalidParameterError
 from solidum.logging import get_logger
+from solidum.math.linalg.base import SingularSystemError
+from solidum.math.linalg.lu import LUFactorized, LUSolver
 
 _log = get_logger("linalg.eigen")
 
@@ -86,6 +88,21 @@ def massless_dofs(M: sp.spmatrix) -> np.ndarray:
     es exacta. Una masa pequeña pero no nula es masa (da frecuencias altas,
     no indeterminadas) y no se toca."""
     return np.flatnonzero(np.asarray(M.diagonal()) == 0.0)
+
+
+def factorize_massless_block(K: sp.spmatrix, zero: np.ndarray) -> LUFactorized | None:
+    """Factorización del bloque ``K₀₀`` de los grados de libertad sin masa
+    ``zero`` (ADR 0024), o ``None`` si es exactamente singular: esos grados de
+    libertad pueden moverse sin rigidez que los fije y sin inercia (un
+    mecanismo sin masa). Los demás fallos de la factorización (memoria) se
+    propagan, no se toman por mecanismo.
+
+    La comparten el modal (condensación de las frecuencias) y los
+    transitorios implícitos (aceleración inicial consistente)."""
+    try:
+        return LUSolver().factorize(sp.csr_matrix(K)[zero][:, zero])
+    except SingularSystemError:
+        return None
 
 # Shift negativo relativo a la escala espectral ``tr(K)/tr(M)`` usado como
 # reintento cuando ``K`` es singular (modos rígidos, free-free) y el shift
@@ -305,17 +322,15 @@ class EigenSolver:
                        f"EigenSolver: se piden {n_modes} modos y sólo {n_mass} grados de "
                        f"libertad tienen masa (frecuencias finitas).")
 
-        K_zz = K[zero][:, zero].tocsc()
         K_zm = K[zero][:, mass].tocsc()
         K_mz = K[mass][:, zero].tocsr()
         K_mm = K[mass][:, mass].tocsr()
         M_mm = M[mass][:, mass].tocsr()
-        try:
-            lu_zz = spla.splu(K_zz)
-        except RuntimeError as exc:
+        lu_zz = factorize_massless_block(K, zero)
+        if lu_zz is None:
             raise fail("massless_mechanism",  # clase C: SemidefiniteMassError es la señal de la capa algebraica; ModalSolver.solve, el único consumidor, la traduce a MasslessDofsError (marcada)
-                       f"EigenSolver: los grados de libertad sin masa no tienen "
-                       f"rigidez que los fije (K₀₀ singular: {exc}).") from exc
+                       "EigenSolver: los grados de libertad sin masa no tienen "
+                       "rigidez que los fije (K₀₀ singular).")
 
         _log.debug(
             f"EigenSolver: {zero.size} grado(s) de libertad sin masa condensados; "

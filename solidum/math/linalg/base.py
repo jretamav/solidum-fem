@@ -126,9 +126,10 @@ def pivot_ratios(pivots: np.ndarray, diag: np.ndarray, rows: np.ndarray,
     tiene diagonal nula da cociente 0 (sospechoso), porque esa matriz no se
     puede escalar."""
     cols = rows if cols is None else cols
-    d = np.abs(np.asarray(diag, dtype=float))
+    # El módulo antes de pasar a real: la matriz puede ser compleja (V5).
+    d = np.abs(np.asarray(diag)).astype(float)
     ref = np.sqrt(d[rows] * d[cols])
-    p = np.abs(np.asarray(pivots, dtype=float))
+    p = np.abs(np.asarray(pivots)).astype(float)
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(ref > 0.0, p / np.where(ref > 0.0, ref, 1.0), 0.0)
 
@@ -163,6 +164,27 @@ def out_of_memory_error(n: int, backend: str) -> OutOfMemoryError:
         f"iterativo con AMG, memoria proporcional al modelo; ver el anexo de "
         f"la capa algebraica del manual)."
     )
+
+
+def superlu_failure(exc: RuntimeError) -> str:
+    """Clase del ``RuntimeError`` con que aborta SuperLU
+    (``scipy.sparse.linalg.splu``), leída en su texto, el único dato que da:
+
+    - ``"memory"``: sin memoria («memory», «Malloc fails…», «SUPERLU_MALLOC
+      fails…»);
+    - ``"singular"``: pivote exactamente nulo («Factor is exactly singular»);
+    - ``"other"``: otro aborto («COLAMD failed»…), que no es del modelo: quien
+      llama lo relanza tal cual.
+
+    Una sola lectura para todos los consumidores (revisión de seguimiento del
+    paso 6a-i del ADR 0049, V3): antes, un aborto sin «memory» pasaba por
+    matriz singular."""
+    text = str(exc).lower()
+    if "memory" in text or "malloc" in text:
+        return "memory"
+    if "singular" in text:
+        return "singular"
+    return "other"
 
 
 
