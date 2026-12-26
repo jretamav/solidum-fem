@@ -725,7 +725,7 @@ user_modules: [discontinuities]
 
 \end{lstlisting}
 
-Los módulos declarados se cargan al principio de la lectura, antes de validar el resto del archivo, de modo que sus tipos y secciones se validan como los del programa principal. La carga es explícita a propósito: el archivo dice qué formulación necesita, y el mismo modelo no funciona en una sesión y falla en otra según lo que se haya importado antes. Si el YAML usa un tipo o una sección de un módulo sin declararlo, el error lo dice y lista los módulos disponibles; un nombre de módulo inexistente también es un error.
+Los módulos declarados se cargan al principio de la lectura, antes de validar el resto del archivo, de modo que sus tipos y secciones se validan como los del programa principal. La carga es explícita a propósito: el archivo dice qué formulación necesita, y el mismo modelo no funciona en una sesión y falla en otra según lo que se haya importado antes. Si el YAML usa un tipo o una sección de un módulo sin declararlo, el error lo dice y lista los módulos disponibles; un nombre de módulo inexistente también es un error. El error es el mismo aunque el módulo ya esté cargado en la sesión de Python (por otro modelo o por \texttt{solidum.\allowbreak{}load\_\allowbreak{}user\_\allowbreak{}module}): la lectura sólo ve los módulos que declara el archivo.
 
 Hoy existen dos módulos de usuario:
 
@@ -4084,6 +4084,8 @@ grieta = CST_Embedded2D(element_id=1, nodes=[n1, n2, n3], material=bulk,
 
 \end{lstlisting}
 
+Cargar un módulo en Python no lo pone a disposición de los archivos YAML: \texttt{solidum.\allowbreak{}load\_\allowbreak{}yaml} y \texttt{solidum.run\_yaml} sólo ven los módulos que declara cada archivo en \texttt{user\_modules}, para que el mismo archivo dé el mismo resultado en el cuaderno y con \texttt{python -m solidum}.
+
 \texttt{from solidum import CST\_\allowbreak{}Embedded2D} ya no funciona: el elemento y \texttt{DiscontinuityState} se importan de \texttt{solidum.\allowbreak{}user.\allowbreak{}discontinuities}. La ley cohesiva es un material de interfaz del programa principal (\texttt{solidum.\allowbreak{}materials.\allowbreak{}interface}; clase base \texttt{solidum.\allowbreak{}core.\allowbreak{}interface\_\allowbreak{}material.\allowbreak{}InterfaceMaterial}, registro \texttt{solidum.\allowbreak{}registry.\allowbreak{}InterfaceMaterialRegistry}).
 
 \section{Masas concentradas en nudos}
@@ -4420,8 +4422,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 25 de diciembre de 2026, 16:38\\[0.5em]
-Commit Git: \texttt{e49be87} (con cambios sin confirmar)\\[1em]
+Compilado el 25 de diciembre de 2026, 18:24\\[0.5em]
+Commit Git: \texttt{1d5d6ce} (con cambios sin confirmar)\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
