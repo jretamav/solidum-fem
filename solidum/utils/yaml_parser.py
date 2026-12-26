@@ -163,8 +163,8 @@ def total_lagrangian_variant(name: str) -> str | None:
     if cls.GEOMETRICALLY_NONLINEAR or not set(cls.DOF_NAMES) & _MECHANICAL_DOFS:
         return name
     found = [n for n in ElementRegistry.names()
-             if ElementRegistry.get(n).BATCH_FORMULATION == TOTAL_LAGRANGIAN
-             and cls in ElementRegistry.get(n).__bases__]
+             if (k := ElementRegistry.get(n)).BATCH_FORMULATION == TOTAL_LAGRANGIAN
+             and cls in k.__bases__]
     if len(found) > 1:
         raise ValueError(f"{name}: más de una variante de Lagrangiano total registrada {found}.")  # clase C: dos clases registradas como variante TL de un mismo sólido (error de los componentes)
     return found[0] if found else None
@@ -226,7 +226,7 @@ def recipe_element(element, kinematics, *, mesh_level: bool) -> tuple:
                                     f"{' o '.join(repr(k) for k in MESH_KINEMATICS)}.")
     if element is None:
         return None, None, None
-    if not isinstance(element, str) or element not in ElementRegistry.names():
+    if not ElementRegistry.has(element):
         return None, 'element', (f"tipo de elemento desconocido {element!r}. Disponibles: "
                                  f"{ElementRegistry.names()}.")
     from solidum.core.point_quantity import JUMP, point_quantity
@@ -531,9 +531,17 @@ class YamlParser:
         if not isinstance(data, dict) or not data:
             raise YamlValidationError(["El archivo YAML está vacío o no tiene formato de mapa clave-valor."])
 
-        for _phase, methods in self.READ_PHASES:
-            for name in methods:
-                getattr(self, name)(data)
+        # Los registros sólo ven el programa principal y los módulos de
+        # usuario que declara el archivo (ADR 0020, P4): lo que otro modelo
+        # cargó antes en la sesión no cambia lo que este archivo admite.
+        self._user_modules = self.declared_user_modules(data)
+        with Registry.user_module_scope(self._user_modules):
+            # Las secciones de familia del lector (``parser.materials``…),
+            # también las de un módulo, sólo las de lo que ve el archivo.
+            self.family_objects = {f.YAML_SECTION: {} for f in Registry.families()}
+            for _phase, methods in self.READ_PHASES:
+                for name in methods:
+                    getattr(self, name)(data)
         return self.domain
 
     #: Fases de la lectura (ADR 0049, punto 3), como dato: los métodos de
@@ -597,9 +605,10 @@ class YamlParser:
         # siguientes de la misma fase (revisión del diff del paso 4b, M6).
         self._phase_solvers = {}
         try:
-            for _phase, methods in self.MODEL_PHASES:
-                for name in methods:
-                    getattr(self, name)(assembler)
+            with Registry.user_module_scope(self.__dict__.get('_user_modules', ())):
+                for _phase, methods in self.MODEL_PHASES:
+                    for name in methods:
+                        getattr(self, name)(assembler)
         finally:
             self._phase_solvers = {}
 
@@ -1142,12 +1151,28 @@ class YamlParser:
         return pairs
 
     @staticmethod
-    def _load_user_modules(data: dict) -> list:
-        """Carga los módulos de usuario de ``user_modules`` (ADR 0020, P4)."""
+    def _requested_user_modules(data: dict) -> list | None:
+        """Nombres de ``user_modules`` (un nombre suelto vale como lista de
+        uno), o ``None`` si la clave no tiene esa forma."""
         requested = data.get('user_modules') or []
         if isinstance(requested, str):
             requested = [requested]
         if not isinstance(requested, list) or not all(isinstance(m, str) for m in requested):
+            return None
+        return requested
+
+    @classmethod
+    def declared_user_modules(cls, data: dict) -> frozenset:
+        """Módulos de usuario que declara el archivo: los únicos que ven los
+        registros durante su lectura. Con ``user_modules`` mal formada,
+        ninguno (el error lo da :meth:`_load_user_modules`)."""
+        return frozenset(cls._requested_user_modules(data) or ())
+
+    @classmethod
+    def _load_user_modules(cls, data: dict) -> list:
+        """Carga los módulos de usuario de ``user_modules`` (ADR 0020, P4)."""
+        requested = cls._requested_user_modules(data)
+        if requested is None:
             return ["'user_modules' debe ser una lista de nombres de módulos de usuario."]
         errors = []
         for name in requested:
@@ -1157,13 +1182,13 @@ class YamlParser:
                 errors.append(f"user_modules: {exc}")
         return errors
 
-    @staticmethod
-    def _user_module_hint(data: dict) -> str:
+    @classmethod
+    def _user_module_hint(cls, data: dict) -> str:
         """Pista para un tipo o una sección desconocidos: pueden venir de un
-        módulo de usuario que el YAML no declara."""
-        if data.get('user_modules'):
-            return ""
-        disponibles = available_user_modules()
+        módulo de usuario que el YAML no declara. Lista los instalados que el
+        archivo no declara (también si declara otros); ninguno, sin pista."""
+        declared = cls.declared_user_modules(data)
+        disponibles = [m for m in available_user_modules() if m not in declared]
         if not disponibles:
             return ""
         return (f" Si pertenece a un módulo de usuario, decláralo en 'user_modules' "
@@ -2315,7 +2340,7 @@ class YamlParser:
                 from solidum.registry import ElementRegistry
                 from solidum.elements.interface import InterfaceElement
                 el = entry['element']
-                el_cls = ElementRegistry._items.get(el) if isinstance(el, str) else None
+                el_cls = ElementRegistry.get(el) if ElementRegistry.has(el) else None
                 if not (isinstance(el_cls, type) and issubclass(el_cls, InterfaceElement)):
                     errors.append(f"{ctx}: element={el!r} no es un elemento de interfaz "
                                   f"registrado (opcional; por omisión, el de las caras).")

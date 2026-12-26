@@ -149,6 +149,16 @@ class CST_Embedded2D(Element):
         self.local_newton_failures = 0
         self._local_newton_warned = False
         super().__init__(element_id, nodes, material)
+        # Geometría de referencia (ADR 0049, paso 3b): la lectura comprueba el
+        # det J de los elementos con cinemática compilada; uno sin ella, como
+        # éste, la comprueba al construirse, con el mismo criterio (la
+        # cinemática del Tri3: tolerancia relativa y geometría no finita).
+        try:
+            compute_kinematics_tri3(self.get_coordinate_matrix(ndim=2))
+        except ValueError:  # captura: la cinemática señala el det J no positivo con ValueError
+            raise InvalidParameterError(
+                "Jacobiano negativo o cero. Revisa la conectividad (orden de nodos "
+                "antihorario) o la distorsión del elemento.") from None
         self.crack_tracker = crack_tracker
         if crack_tracker is None:
             register_default(self)

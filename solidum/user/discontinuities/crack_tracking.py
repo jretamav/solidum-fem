@@ -48,7 +48,7 @@ from solidum.user.discontinuities.constants import (
 )
 from solidum.user.discontinuities.registry import CrackTrackerRegistry
 from solidum.core.errors import InvalidParameterError
-from solidum.core.parameters import Positive
+from solidum.core.parameters import Positive, float_array
 
 #: Número máximo de grietas: entero ≥ 1; omitirlo no pone límite (ADR 0049,
 #: punto 4: la explicación va en el mensaje de rechazo).
@@ -825,7 +825,7 @@ class PrescribedCrackPath(CrackTracking):
 
     def __init__(self, points: Sequence[Sequence[float]]):
         super().__init__()
-        P = np.asarray(points, dtype=float)
+        P = float_array(points, "points")
         if P.ndim != 2 or P.shape[1] != 2 or len(P) < 2:
             raise InvalidParameterError("'points' debe ser una lista de al menos "
                              "dos puntos [x, y].")

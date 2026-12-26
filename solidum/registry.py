@@ -32,14 +32,43 @@ todo ``InvalidParameterError`` que lance la construcción (``Quad4(id=12):
 …``; encadenado si un componente se construye dentro de otro). Un nombre que
 no está registrado lanza ``UnknownComponentError`` (marca de entrada; es
 también ``KeyError``).
+
+Mientras dura :meth:`Registry.user_module_scope` (lo abre el lector del
+YAML con los ``user_modules`` del archivo), los registros sólo ven las
+entradas del programa principal y las de esos módulos de usuario: las de un
+módulo cargado antes en la sesión, pero que el archivo no declara, se tratan
+como no registradas (ADR 0020, P4). Así un YAML da el mismo resultado en un
+proceso nuevo que en una sesión con otros módulos cargados.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, ClassVar, Dict, Type
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, ClassVar, Dict, Iterable, Iterator, Type
 
 from solidum.core.errors import UnknownComponentError
 from solidum.core.solver import Solver
 from solidum.core.parameters import install as _install_parameter_check
+from solidum.user import user_module_of
+
+# Módulos de usuario que ven los registros: ``None`` (por omisión), todos los
+# cargados; un conjunto, sólo esos (``Registry.user_module_scope``). Una
+# variable de contexto, no un atributo de clase: el alcance se restaura al
+# salir aunque falle la lectura, y no se filtra a otro hilo. Por lo mismo, un
+# hilo nuevo no lo hereda: el trabajo que una lectura reparta a otros hilos
+# debe correr en ``contextvars.copy_context()`` (o ``Thread(context=…)``).
+_VISIBLE_USER_MODULES: ContextVar[frozenset | None] = ContextVar(
+    "solidum_visible_user_modules", default=None)
+
+
+def _is_visible(obj) -> bool:
+    """``obj`` (una clase registrada o una familia) es del programa
+    principal o de un módulo de usuario visible en el alcance actual."""
+    visible = _VISIBLE_USER_MODULES.get()
+    if visible is None:
+        return True
+    owner = user_module_of(obj)
+    return owner is None or owner in visible
 
 
 def _check_base(registry, klass: Type) -> None:
@@ -141,8 +170,31 @@ class Registry:
     @staticmethod
     def families() -> list:
         """Familias (registros con ``YAML_SECTION``), en orden de definición:
-        el orden en que el lector YAML las construye."""
-        return list(Registry._families)
+        el orden en que el lector YAML las construye. Dentro de
+        :meth:`user_module_scope`, sin las de los módulos no visibles."""
+        return [f for f in Registry._families if _is_visible(f)]
+
+    @staticmethod
+    @contextmanager
+    def user_module_scope(names: Iterable[str]) -> Iterator[None]:
+        """Durante el bloque, los registros (``get``, ``create``, ``names``,
+        ``families``) sólo ven el programa principal y los módulos de usuario
+        ``names``; lo de otro módulo cargado en la sesión se trata como no
+        registrado. Lo abre el lector del YAML con los ``user_modules`` del
+        archivo: un tipo de un módulo que el archivo no declara da el mismo
+        error en un proceso nuevo que en una sesión que ya lo cargó (ADR 0020,
+        P4). No carga ni descarga nada; registrar dentro del bloque sí
+        inscribe (la carga de los módulos declarados ocurre dentro).
+        ``names`` es una colección de nombres, nunca un nombre suelto."""
+        if isinstance(names, str):
+            raise TypeError(  # clase C: precondición de la API (el lector normaliza user_modules antes)
+                f"user_module_scope recibe una colección de nombres de módulos, no el "
+                f"texto {names!r}: escriba [{names!r}].")
+        token = _VISIBLE_USER_MODULES.set(frozenset(names))
+        try:
+            yield
+        finally:
+            _VISIBLE_USER_MODULES.reset(token)
 
     @staticmethod
     def for_spec_kind(kind: str):
@@ -184,16 +236,22 @@ class Registry:
 
     @classmethod
     def create(cls, name: str, **kwargs) -> Any:
-        if name not in cls._items:
-            raise UnknownComponentError(
-                f"{cls._label()} '{name}' no registrado. "
-                f"Disponibles: {sorted(cls._items.keys())}"
-            )
-        return cls._items[name](**kwargs)
+        return cls.get(name)(**kwargs)
 
     @classmethod
     def names(cls) -> list:
-        return sorted(cls._items.keys())
+        """Nombres registrados y visibles en el alcance actual
+        (:meth:`user_module_scope`), ordenados."""
+        return sorted(n for n, klass in cls._items.items() if _is_visible(klass))
+
+    @classmethod
+    def has(cls, name) -> bool:
+        """``name`` está registrado y es visible en el alcance actual: lo
+        mismo que ``name in cls.names()``, sin recorrer el registro (se llama
+        por cada celda al leer una malla). Un nombre que no es un texto (un
+        dato del YAML mal escrito) no está registrado."""
+        klass = cls._items.get(name) if isinstance(name, str) else None
+        return klass is not None and _is_visible(klass)
 
     @classmethod
     def get(cls, name: str) -> Type:
@@ -206,15 +264,17 @@ class Registry:
         Raises
         ------
         UnknownComponentError
-            Si ``name`` no está registrado (es ``KeyError`` y lleva la marca
-            de entrada: un nombre desconocido es un dato inválido, ADR 0049).
+            Si ``name`` no está registrado o es de un módulo de usuario no
+            visible en el alcance actual (es ``KeyError`` y lleva la marca de
+            entrada: un nombre desconocido es un dato inválido, ADR 0049).
         """
-        if name not in cls._items:
+        klass = cls._items.get(name)
+        if klass is None or not _is_visible(klass):
             raise UnknownComponentError(
                 f"{cls._label()} '{name}' no registrado. "
-                f"Disponibles: {sorted(cls._items.keys())}"
+                f"Disponibles: {cls.names()}"
             )
-        return cls._items[name]
+        return klass
 
 
 class MaterialRegistry(Registry):

@@ -258,6 +258,8 @@ Las siete fases quedan implementadas y validadas con tests contra solución anal
 
 **Actualización del 10 de noviembre de 2026.** La familia cohesiva del módulo `discontinuities` volvió al programa principal (ADR 0033), como preveía Reglas.md §4, al entrar el primer elemento de interfaz del programa principal (la adherencia barra–sólido). El módulo conserva el elemento, el estado de la discontinuidad y el seguimiento de grieta.
 
+**Actualización del 25 de diciembre de 2026** (ADR 0049, paso 6b-i). La lectura de un YAML sólo ve los módulos que declara el archivo, aunque otros estén cargados en la sesión (`Registry.user_module_scope`): el mismo archivo da el mismo resultado en un cuaderno que con `python -m solidum`; antes, un tipo de un módulo no declarado se aceptaba si otro modelo ya lo había cargado. Para atribuir cada entrada a su módulo por su clase, el cargador rechaza lo que un módulo registra sin ser suyo (un alias de una clase ajena, una regla de cuadratura); un módulo puede reutilizar otro, en cualquier orden de carga.
+
 ## ADR 0021 — Secciones de marco: familia de secciones y sección por fibras
 
 **Fecha**: 29 de septiembre de 2026. **Estado**: aceptado.

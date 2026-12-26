@@ -13,12 +13,21 @@ modelo que lo pide:
 
 La carga es explícita a propósito: el YAML dice qué formulación necesita, y un
 modelo no funciona en una sesión y falla en otra según lo que se haya
-importado antes.
+importado antes. Por la misma razón, el lector del YAML sólo ve los módulos
+que declara el archivo (``Registry.user_module_scope``), aunque otros estén
+cargados en la sesión.
 
 Un módulo de usuario sólo **añade** entradas a los registros; nunca sustituye
 una existente. Si lo intenta (p. ej. registra otra clase como ``Elastic2D``),
 la carga falla y se deshace: cambiaría en silencio el comportamiento del
-programa principal para todos los modelos posteriores de la sesión.
+programa principal para todos los modelos posteriores de la sesión. Y sólo
+registra clases definidas en él o en los módulos de usuario que importa (un
+módulo puede reutilizar otro): el lector atribuye cada entrada a su módulo
+por el módulo de su clase (``user_module_of``), así que un alias de una clase
+del programa principal o de un módulo cargado antes, o una regla de
+cuadratura (sin módulo), también hacen fallar la carga. Estas reglas valen
+por el cargador; importar un módulo directamente las salta (límite conocido,
+ADR 0020).
 """
 import importlib
 import pkgutil
@@ -51,10 +60,11 @@ def load_user_module(name: str):
     con los suyos, para que sus decoradores registren elementos, materiales y
     familias. Cargarlo dos veces no hace nada.
 
-    La carga es atómica: si falla —por un error del propio módulo o porque
-    reasigna una entrada ya registrada (``ValueError``)— los registros y
-    ``sys.modules`` vuelven a como estaban, y un segundo intento vuelve a
-    fallar en vez de devolver un módulo a medio registrar."""
+    La carga es atómica: si falla —por un error del propio módulo, porque
+    reasigna una entrada ya registrada o porque registra lo que no define
+    (``ValueError``)— los registros y ``sys.modules`` vuelven a como estaban,
+    y un segundo intento vuelve a fallar en vez de devolver un módulo a medio
+    registrar."""
     disponibles = available_user_modules()
     if name not in disponibles:
         raise InvalidParameterError(
@@ -73,6 +83,18 @@ def load_user_module(name: str):
                 f"({'; '.join(reassigned)}). Un módulo de usuario sólo puede "
                 f"añadir entradas a los registros, nunca sustituirlas: da a sus "
                 f"clases nombres propios. La carga se ha deshecho."
+            )
+        foreign = _foreign(snapshot, name)
+        if foreign:
+            raise InvalidParameterError(
+                f"Módulo de usuario '{name}': registra lo que no es suyo "
+                f"({'; '.join(foreign)}). Un módulo de usuario sólo registra "
+                f"clases definidas en él o en los módulos de usuario que importa: "
+                f"no un alias de una clase del programa principal o de un módulo "
+                f"cargado antes (define una subclase en el módulo) ni una regla "
+                f"de cuadratura. El lector del YAML atribuye cada entrada a su "
+                f"módulo por su clase, para admitir sólo las de los módulos que "
+                f"declara el archivo. La carga se ha deshecho."
             )
     except BaseException:
         _restore(snapshot)
@@ -127,6 +149,34 @@ def _reassigned(snapshot: dict) -> list:
     for key, old in snapshot["quadratures"].items():
         if QuadratureRegistry._rules.get(key, old) is not old:
             found.append(f"QuadratureRegistry '{key}'")
+    return found
+
+
+def _foreign(snapshot: dict, name: str) -> list:
+    """Lo que la carga del módulo ``name`` añadió sin que sea de un módulo de
+    usuario importado por esa carga: entradas cuya clase se define en el
+    programa principal o en un módulo cargado antes (un alias de una clase
+    ajena), familias definidas fuera de esos módulos y reglas de cuadratura
+    (no llevan módulo: no se pueden atribuir). Lo que registra otro módulo
+    que ``name`` importa (un módulo que reutiliza otro) es de ese módulo, y
+    la carga lo admite en cualquier orden. Sin esta regla, el alcance de los
+    módulos declarados (``Registry.user_module_scope``) vería esas entradas
+    aunque el YAML no declare el módulo."""
+    from solidum.registry import QuadratureRegistry, Registry
+    prefix = f"{__name__}."
+    imported = {name} | {m[len(prefix):].split(".")[0] for m in sys.modules
+                         if m.startswith(prefix) and m not in snapshot["modules"]}
+    found = []
+    for reg in _registries():
+        old = snapshot["items"].get(reg, {})
+        for key, obj in reg._items.items():
+            if key not in old and user_module_of(obj) not in imported:
+                found.append(f"{reg.__name__} '{key}': {_qualified(obj)}")
+    for fam in Registry._families:
+        if fam not in snapshot["families"] and user_module_of(fam) not in imported:
+            found.append(f"familia {_qualified(fam)}")
+    for key in QuadratureRegistry._rules.keys() - snapshot["quadratures"].keys():
+        found.append(f"QuadratureRegistry '{key}'")
     return found
 
 

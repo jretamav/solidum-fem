@@ -67,19 +67,28 @@ def main(argv=None) -> int:
 def _stage_errors(data: dict, plots: list) -> list[str]:
     """Las figuras que nombran una etapa (``stage``) con la misma regla que
     al leer el modelo (``plot_stage_errors``), con el plan de las etapas del
-    YAML sin construir el modelo. Si el plan no se puede formar (un solver
-    de un módulo de usuario sin cargar), no se comprueba aquí: una etapa
-    equivocada da después el error del archivo que falta."""
+    YAML sin construir el modelo. Como al leer el modelo, los solvers se
+    buscan entre el programa principal y los módulos de usuario que declara
+    el archivo (``user_modules``, que se cargan), aunque haya otros cargados
+    en la sesión. Si el plan no se puede formar (un solver desconocido, un
+    módulo que no existe), no se comprueba aquí: una etapa equivocada da
+    después el error del archivo que falta."""
     from solidum.post.plots import figure_stage, plot_stage_errors
     if not any(figure_stage(p) is not None for p in plots):
         return []
     stages = data.get("stages") or []
     if not isinstance(stages, list) or not all(isinstance(s, dict) for s in stages):
         return []
-    from solidum.utils.yaml_parser import branch_stage_kinds
+    from solidum.registry import Registry
+    from solidum.user import load_user_module
+    from solidum.utils.yaml_parser import YamlParser, branch_stage_kinds
+    declared = YamlParser.declared_user_modules(data)
     try:
-        branches = branch_stage_kinds(stages)
-    except (KeyError, ValueError, TypeError):
+        for name in sorted(declared):
+            load_user_module(name)
+        with Registry.user_module_scope(declared):
+            branches = branch_stage_kinds(stages)
+    except (KeyError, ValueError, TypeError):  # captura: el plan no se puede formar (ver arriba)
         return []
     return plot_stage_errors(plots, branches)
 

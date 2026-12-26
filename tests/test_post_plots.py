@@ -346,3 +346,43 @@ def test_celdas_sin_el_campo_en_gris(tmp_path):
     pc = created[0][0, 0].collections[0]
     assert np.isnan(np.asarray(pc.get_array(), dtype=float)).sum() == 18   # 18 elásticas
     assert matplotlib.colors.to_hex(pc.get_cmap().get_bad()) == P._NO_FIELD
+
+
+# solidum-post busca los solvers de las etapas como la lectura del modelo:
+# entre el programa principal y los user_modules del archivo, que carga
+# (revisión del diff del paso 6b-i del ADR 0049, AA12).
+_ETAPAS_CON_MODULO = {
+    "user_modules": ["dissipation_control"],
+    "stages": [{"name": "uno", "solver": {"type": "DissipationArcLengthSolver"}},
+               {"name": "dos", "solver": {"type": "LinearSolver"}}]}
+_FIGURA_DE_OTRA_ETAPA = [{"type": "history", "stage": "otra"}]
+
+
+def test_post_comprueba_las_etapas_con_los_modulos_que_declara_el_archivo():
+    """En un proceso nuevo (sin el módulo cargado), solidum-post carga el
+    módulo declarado y comprueba la etapa de la figura; antes la omitía."""
+    import subprocess
+    import sys
+    codigo = (
+        "import json, logging, sys; logging.disable(logging.CRITICAL)\n"
+        "from solidum.post.__main__ import _stage_errors\n"
+        "d, p = json.loads(sys.argv[1]), json.loads(sys.argv[2])\n"
+        "print(json.dumps(_stage_errors(d, p)))\n")
+    import json
+    r = subprocess.run([sys.executable, "-c", codigo, json.dumps(_ETAPAS_CON_MODULO),
+                        json.dumps(_FIGURA_DE_OTRA_ETAPA)],
+                       capture_output=True, text=True, encoding="utf-8", timeout=300)
+    assert r.returncode == 0, r.stderr
+    errores = json.loads(r.stdout.strip().splitlines()[-1])
+    assert len(errores) == 1 and "'otra' no es una etapa con archivos propios" in errores[0]
+    assert "en este modelo, 'dos'" in errores[0]
+
+
+def test_post_no_ve_un_modulo_cargado_que_el_archivo_no_declara():
+    """Con el módulo cargado en la sesión pero no declarado, el plan no se
+    forma (como en un proceso nuevo) y la comprobación se omite."""
+    from solidum.post.__main__ import _stage_errors
+    solidum.load_user_module("dissipation_control")
+    datos = {k: v for k, v in _ETAPAS_CON_MODULO.items() if k != "user_modules"}
+    assert _stage_errors(datos, _FIGURA_DE_OTRA_ETAPA) == []
+    assert _stage_errors(_ETAPAS_CON_MODULO, _FIGURA_DE_OTRA_ETAPA) != []

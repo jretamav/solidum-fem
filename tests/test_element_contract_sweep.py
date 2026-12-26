@@ -72,6 +72,7 @@ en la herencia. Piezas públicas: :func:`arnes`, :func:`nombres_de_paquete`,
 import os
 import sys
 import unittest
+import warnings
 
 import numpy as np
 
@@ -1046,6 +1047,42 @@ class TestValidacionDefensiva(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
 
         return self.construir(nombre, clase=_ConMaterialCambiado)
 
+    def test_un_elemento_colapsado_se_rechaza_al_leer(self):
+        """Con todos sus nodos en un punto, cada elemento lo rechaza al leer:
+        su constructor con ``InvalidParameterError`` (los que no tienen
+        cinemática compilada: barras, cables, marcos, interfaces y los de
+        estado propio) o la fase (iii) con ``nonpositive_jacobian_ids`` (los
+        que la tienen). Es el contrato escrito en
+        ``solidum.mesh.quality.nonpositive_jacobian_ids``; sin esta prueba, un
+        elemento N+1 sin cinemática compilada que no comprobara su geometría
+        daba traza al calcular (``CST_Embedded2D``, hasta el paso 6b-i del
+        ADR 0049; revisión del diff, AA10)."""
+        from solidum.core.errors import InvalidParameterError
+        from solidum.mesh.quality import nonpositive_jacobian_ids
+
+        def colapsado(clase):
+            def construir(i, nodes, *args, **kwargs):
+                punto = list(nodes[0].coordinates)
+                for n in nodes:
+                    n.coordinates = list(punto)
+                return clase(i, nodes, *args, **kwargs)
+            return construir
+
+        nadie = []
+        for nombre in self.nombres_barrido():
+            # Las interfaces dividen por su medida nula antes de rechazarla.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                try:
+                    el = self.construir(nombre, colapsado(ElementRegistry.get(nombre)))
+                except InvalidParameterError:
+                    continue
+                if not nonpositive_jacobian_ids([el]):
+                    nadie.append(nombre)
+        self.assertEqual(nadie, [], "Elementos colapsados que nadie rechaza al leer: el "
+                         "constructor de un elemento sin cinemática compilada debe "
+                         "comprobar su geometría (InvalidParameterError).")
+
 
 class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
     """El método de una carga de contorno (``compute_edge_traction``,
@@ -1099,7 +1136,6 @@ class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                     for j, c in zip(local, guardadas):
                         el.nodes[j].coordinates = c
         self.assertGreater(vistos, 0)
-
 
 
 class TestFuerzaDeCuerpo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):

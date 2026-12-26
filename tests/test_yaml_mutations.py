@@ -4,8 +4,8 @@ paso 3b).
 Sobre unos modelos base, cada hoja y cada nodo de los subárboles cubiertos
 (:data:`COVERED`, las fases i–iv del lector: geometría, familias, malla,
 interfaces y restricciones; los solvers y las etapas, paso 4; los apoyos, las
-cargas, las masas y los módulos de usuario, paso 5a; la salida, paso 5b) se
-cambia por
+cargas, las masas y los módulos de usuario, paso 5a; la salida, paso 5b; la
+familia de un módulo de usuario y el nodo raíz, paso 6b-i) se cambia por
 un valor del tipo equivocado, no finito o fuera de dominio, se quita o se
 duplica; el solver de cada etapa se sustituye además por el de cada solver
 registrado (mutaciones derivadas, paso 4). La corrida, por
@@ -19,10 +19,11 @@ Cada mutación tiene un tiempo máximo (``faulthandler``): un cuelgue termina el
 proceso con la traza de dónde estaba. Cada modelo base se corre antes una vez
 sin límite (compila Numba).
 
-Tiempo medido (2026-12-24, paso 5b, estación de la FES, ``-n`` por omisión del
-proyecto): el archivo completo, 348 pruebas (``output`` y ``stages`` partidos
-por su clave de segundo nivel, :data:`SPLIT`), tarda unos 54 s de reloj (la
-base de la salida dibuja sus figuras en cada mutación).
+Tiempo medido (2026-12-25, paso 6b-i, estación de la FES, ``-n auto``): el
+archivo completo, 405 pruebas (``output`` y ``stages`` partidos por su clave
+de segundo nivel, :data:`SPLIT`; el nodo raíz de cada base, una prueba),
+tarda unos 56 s de reloj (la base de la salida dibuja sus figuras en cada
+mutación).
 """
 from __future__ import annotations
 
@@ -232,10 +233,18 @@ for _ruta in sorted(BASES_PASO4.glob("*.yaml")):
 BASES_PASO5 = ROOT / "tests" / "data" / "barrido_paso5"
 for _ruta in sorted(BASES_PASO5.glob("*.yaml")):
     BASES[f"p5_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
+#: Modelos base de los módulos de usuario (paso 6b-i): cada módulo trae los
+#: suyos en ``tests/user/<módulo>/data/barrido/``, sin tocar este archivo
+#: (revisión del diff del paso 6b-i, AA11); se llaman ``u_<módulo>_<base>``.
+#: Hoy, la familia ``crack_trackers`` de ``discontinuities``.
+for _ruta in sorted((ROOT / "tests" / "user").glob("*/data/barrido/*.yaml")):
+    BASES[f"u_{_ruta.parents[2].name}_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
 
 #: Subárboles del YAML que cubre el barrido: los de las fases i–iv del lector
 #: (ADR 0049, paso 3), los solvers y las etapas (paso 4), los apoyos, las
-#: cargas, las masas y los módulos de usuario (paso 5a) y la salida (paso 5b).
+#: cargas, las masas y los módulos de usuario (paso 5a), la salida (paso 5b)
+#: y la familia de un módulo de usuario (paso 6b-i). El nodo raíz se muta
+#: aparte (:func:`_root_mutations`).
 COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_materials",
            "elements", "mesh", "mesh_element", "mesh_material", "mesh_thickness",
            "mesh_quadrature", "mesh_kinematics", "mesh_physical_groups", "interfaces",
@@ -245,7 +254,14 @@ COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_mat
            "point_loads", "point_loads_by_node", "point_loads_by_coord", "point_loads_by_group",
            "linear_constraints", "nodal_masses", "nodal_masses_by_group",
            "nodal_masses_by_coord", "body_force", "gravity", "tractions", "tractions_by_group",
-           "line_loads", "thermal_loads", "user_modules", "output")
+           "line_loads", "thermal_loads", "user_modules", "output", "crack_trackers")
+
+#: Etiqueta del nodo raíz en las mutaciones (``raíz.-nodes``) y en los ids de
+#: las pruebas; su subárbol es ``()``.
+ROOT_LABEL = "raíz"
+#: El archivo entero como algo que no es un mapa: vacío, lista vacía, lista,
+#: texto y número (revisión del plan del paso 6, Z7).
+ROOT_NOT_A_MAP = [None, [], [1, 2], "abc", 5]
 
 #: Claves que el barrido parte por su segundo nivel (revisión del plan del
 #: paso 5, T15): cada prueba muta el nodo del bloque o una de sus entradas
@@ -280,6 +296,13 @@ KNOWN_BUGS: dict = {}
 #: Testigos de los fallos que el barrido encontró y ya se corrigieron (paso 3b
 #: del ADR 0049): cada uno termina hoy en 0, 2 o 3 (regresión).
 FIXED_BUG_WITNESSES = [
+    # Paso 6b-i, base con crack_trackers: CST_Embedded2D (sin cinemática
+    # compilada) no comprobaba su det J al construirse (ValueError al calcular)
+    # y PrescribedCrackPath convertía 'points' con np.asarray.
+    ("u_discontinuities_embebida_seguimiento", "nodes.0.coords.0.=3.5"),
+    ("u_discontinuities_embebida_seguimiento", "nodes.1.coords.0.=0"),
+    ("u_discontinuities_embebida_seguimiento", "crack_trackers.1.points.='abc'"),
+    ("u_discontinuities_embebida_seguimiento", "crack_trackers.1.points.0.-0"),
     # EmbeddedReinforcement.from_yaml convertía 'bond' con dict() sin comprobar
     # que fuera un mapa: ValueError/TypeError sin marca.
     ("bloques_opciones", "constraints.0.bond.='abc'"),
@@ -469,11 +492,26 @@ def _in_subtree(route, subtree) -> bool:
     return tuple(route[:len(subtree)]) == tuple(subtree)
 
 
+def _root_mutations(data: dict):
+    """Mutaciones del nodo raíz: una sección desconocida, quitar cada sección
+    y el archivo como algo que no es un mapa (:data:`ROOT_NOT_A_MAP`)."""
+    yield f"{ROOT_LABEL}.+zz_clave", {**data, "zz_clave": 1}
+    for k in data:
+        yield f"{ROOT_LABEL}.-{k}", {kk: v for kk, v in data.items() if kk != k}
+    for m in ROOT_NOT_A_MAP:
+        yield f"{ROOT_LABEL}.={m!r}", copy.deepcopy(m)
+
+
 def mutations(data: dict, subtree: tuple | None = None):
-    """``(etiqueta, datos mutados)`` de las mutaciones de los subárboles
-    cubiertos (o sólo de ``subtree``, una ruta: ``("nodes",)``,
-    ``("output", "history")``). La etiqueta es la ruta con la mutación:
-    ``elements.0.nodes.=[]``, ``mesh.structured.groups.-izq``."""
+    """``(etiqueta, datos mutados)`` de las mutaciones del nodo raíz y de los
+    subárboles cubiertos (o sólo de ``subtree``, una ruta: ``()``, la raíz;
+    ``("nodes",)``, ``("output", "history")``). La etiqueta es la ruta con la
+    mutación: ``elements.0.nodes.=[]``, ``mesh.structured.groups.-izq``,
+    ``raíz.-nodes``."""
+    if subtree is None or subtree == ():
+        yield from _root_mutations(data)
+        if subtree == ():
+            return
     for route, v in _nodes(data):
         if not route or route[0] not in COVERED or not _in_subtree(route, subtree):
             continue
@@ -572,17 +610,20 @@ def _exclusion_of(found) -> str | None:
 @pytest.fixture(scope="module", autouse=True)
 def _user_modules():
     """Los módulos de usuario cargados: sus tipos son también tipos del
-    barrido (el lector los conoce si el YAML los declara)."""
+    barrido. El lector sólo ve los que declara cada YAML (paso 6b-i), así que
+    cargarlos todos no cambia lo que admite: un tipo de un módulo no
+    declarado es un dato inválido, como en un proceso nuevo
+    (:func:`test_un_tipo_de_un_modulo_cargado_que_el_archivo_no_declara_es_un_dato_invalido`)."""
     from solidum.user import available_user_modules, load_user_module
     for name in available_user_modules():
         load_user_module(name)
 
 
 def _subtrees(data: dict) -> list[tuple]:
-    """Los subárboles de un modelo base que muta cada prueba: cada clave
-    cubierta y, las de :data:`SPLIT`, su nodo y cada entrada de segundo
-    nivel."""
-    out = []
+    """Los subárboles de un modelo base que muta cada prueba: el nodo raíz
+    (``()``), cada clave cubierta y, las de :data:`SPLIT`, su nodo y cada
+    entrada de segundo nivel."""
+    out = [()]
     for key in (k for k in data if k in COVERED):
         value = data[key]
         out.append((key,))
@@ -597,7 +638,7 @@ def _params():
         for subtree in _subtrees(_load(text)):
             marks = () if _available(model) else (
                 pytest.mark.skip(reason="examples/placa.msh no disponible"),)
-            name = ".".join(map(str, subtree))
+            name = ".".join(map(str, subtree)) or ROOT_LABEL
             out.append(pytest.param(model, subtree, id=f"{model}-{name}", marks=marks))
     return out
 
@@ -839,6 +880,54 @@ def test_las_bases_contienen_cada_bloque_de_nodos_y_de_cargas_en_la_raiz_y_en_la
     assert not expected_root - root, sorted(expected_root - root)
     expected_staged = set(YamlParser._BC_BLOCKS) | set(YamlParser._POINT_LOAD_BLOCKS)
     assert not expected_staged - staged, sorted(expected_staged - staged)
+
+
+def test_toda_seccion_raiz_que_admite_el_lector_esta_en_una_base_y_la_muta_el_barrido():
+    """Las secciones de primer nivel que admite el lector, tomadas de él (las
+    suyas y las de cada familia, también las de los módulos de usuario, que
+    la fixture carga), están en alguna base y en :data:`COVERED`: una sección
+    nueva sin base, o sin cubrir, hace fallar la prueba (revisión del plan
+    del paso 6, Z7)."""
+    from solidum.registry import Registry
+    admitted = set(YamlParser._TOP_LEVEL_KEYS) | {f.YAML_SECTION for f in Registry.families()}
+    present = set().union(*(_load(text) for text in BASES.values()))
+    assert not admitted - present, sorted(admitted - present)
+    assert not admitted - set(COVERED), sorted(admitted - set(COVERED))
+
+
+#: Un tipo o una sección de un módulo de usuario que el archivo no declara,
+#: con el módulo cargado en el proceso (la fixture los carga todos): código 2
+#: y el texto de un proceso nuevo (paso 6b-i; antes, código 0). Las dos
+#: primeras son mutaciones del barrido; la tercera sustituye además el solver;
+#: la cuarta declara otro módulo, y la pista lista el que falta (AA7).
+UNDECLARED_MODULE_WITNESSES = [
+    ("u_discontinuities_embebida_seguimiento", "user_modules.=[]", {},
+     "Secciones desconocidas: ['crack_trackers']"),
+    ("u_discontinuities_embebida_seguimiento", f"{ROOT_LABEL}.-user_modules", {},
+     "Secciones desconocidas: ['crack_trackers']"),
+    ("p5_marco_lineas", "user_modules.=[]",
+     {"solver": {"type": "DissipationArcLengthSolver", "initial_tau": 1.0e-3, "max_steps": 5}},
+     "solver: tipo desconocido 'DissipationArcLengthSolver'"),
+    ("u_discontinuities_embebida_seguimiento", "user_modules.=[]",
+     {"user_modules": ["dissipation_control"]},
+     "decláralo en 'user_modules' (disponibles: ['discontinuities'])"),
+]
+
+
+@pytest.mark.parametrize("model,label,extra,text", UNDECLARED_MODULE_WITNESSES,
+                         ids=[f"{m}-{lab}-{'+'.join(e) or 'base'}"
+                              for m, lab, e, _ in UNDECLARED_MODULE_WITNESSES])
+def test_un_tipo_de_un_modulo_cargado_que_el_archivo_no_declara_es_un_dato_invalido(
+        model, label, extra, text, tmp_path, capsys):
+    from solidum.registry import ElementRegistry
+    assert "CST_Embedded2D" in ElementRegistry.names()       # cargado en el proceso
+    found = dict(mutations(_load(BASES[model])))
+    assert label in found, f"{model}: {label} ya no es una mutación del barrido"
+    code, exc = _run(_dump({**found[label], **extra}), tmp_path)
+    err = capsys.readouterr().err
+    assert exc is None and code == 2, (code, exc, err)
+    assert text in err, err
+    assert "decláralo en 'user_modules'" in err, err
 
 
 # Referencia a un id de otra familia (revisión del plan del paso 2b, R8): un

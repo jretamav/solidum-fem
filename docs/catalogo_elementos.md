@@ -856,7 +856,7 @@ Un elemento **no estándar** (formulación de investigación que no es FEM clás
 
 > **Módulo de usuario** ([ADR 0020](adr/0020-modulos-de-usuario.md)): formulación no estándar, fuera del programa principal, en [`solidum/user/discontinuities/`](../solidum/user/discontinuities/), como un elemento de usuario de FEAP. Formulación: [ADR 0010](adr/0010-discontinuidades-interiores-embebidas.md), Retama (2010). `import solidum` no la carga.
 >
-> **Carga**: en YAML, `user_modules: [discontinuities]` en el primer nivel (sin esa clave, y si nada lo ha cargado antes en la sesión, `CST_Embedded2D` es un error que sugiere declararla); en Python, `solidum.load_user_module("discontinuities")` o `from solidum.user.discontinuities import CST_Embedded2D`. `from solidum import CST_Embedded2D` ya no funciona.
+> **Carga**: en YAML, `user_modules: [discontinuities]` en el primer nivel (sin esa clave, `CST_Embedded2D` es un error que sugiere declararla, también si el módulo ya está cargado en la sesión: la lectura sólo ve los módulos que declara el archivo); en Python, `solidum.load_user_module("discontinuities")` o `from solidum.user.discontinuities import CST_Embedded2D`. `from solidum import CST_Embedded2D` ya no funciona.
 >
 > Specs en [`docs/user/discontinuities/specs/`](user/discontinuities/specs/), tests en [`tests/user/discontinuities/`](../tests/user/discontinuities/). Las leyes cohesivas que consume son materiales de interfaz del programa principal ([ADR 0033](adr/0033-materiales-de-interfaz.md)): [catálogo de materiales](catalogo_materiales.md), sección «Materiales de interfaz (ADR 0033)».
 

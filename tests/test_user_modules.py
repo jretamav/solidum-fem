@@ -12,6 +12,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 _JUGUETE = {
@@ -88,6 +90,20 @@ _SCRIPT = textwrap.dedent('''\
     solidum.load_user_module("juguete")        # dos veces: no hace nada
     parser = parsear(modelo + "user_modules: juguete\\n")
     assert parser.resortes_juguete[1].k == 2.0
+
+    # Con el módulo ya cargado en la sesión, el archivo que no lo declara
+    # falla igual que en un proceso nuevo: el lector sólo ve los módulos que
+    # declara el archivo (ADR 0020, P4).
+    try:
+        parsear(modelo)
+        raise AssertionError("con el módulo cargado, sin user_modules debía fallar igual")
+    except YamlValidationError as exc:
+        assert "Secciones desconocidas: ['resortes_juguete']" in str(exc), exc
+        assert "decláralo en 'user_modules'" in str(exc), exc
+    # Fuera de la lectura, los registros ven lo cargado (el uso desde Python).
+    from solidum.registry import Registry
+    assert "resortes_juguete" in [f.YAML_SECTION for f in Registry.families()]
+    assert Registry.families()[-1].get("ResorteLineal")(k=1.0).k == 1.0
     print("OK")
     ''')
 
@@ -195,6 +211,159 @@ def test_un_modulo_no_puede_reasignar_una_entrada_existente(tmp_path):
     todos los modelos posteriores de la sesión. La carga fallida se deshace
     entera, y un segundo intento vuelve a fallar."""
     _ejecutar(tmp_path, "sombra", _SOMBRA, _SCRIPT_SOMBRA, _BARRA)
+
+
+# Módulo de juguete que registra lo que no define: un alias de una clase del
+# programa principal y una regla de cuadratura (sin módulo al que atribuirla).
+# Además añade un material propio, para comprobar que la carga se deshace.
+_AJENO = {
+    "__init__.py": '"""Módulo de usuario de juguete que registra lo ajeno."""\n',
+    "ajeno.py": textwrap.dedent('''\
+        from solidum.materials.elastic_2d import Elastic2D
+        from solidum.registry import MaterialRegistry, QuadratureRegistry
+
+
+        @MaterialRegistry.register
+        class MaterialPropioDeAjeno(Elastic2D):
+            pass
+
+
+        MaterialRegistry.register("AliasDeElastic2D", Elastic2D)
+        QuadratureRegistry.register("regla_de_ajeno", [(0.0, 0.0)], [1.0])
+        '''),
+}
+
+_SCRIPT_AJENO = textwrap.dedent('''\
+    import sys
+
+    import solidum
+    import solidum.user
+    from solidum.registry import MaterialRegistry, QuadratureRegistry
+
+    solidum.user.__path__.append(sys.argv[1])
+    for _ in range(2):             # el segundo intento vuelve a fallar
+        try:
+            solidum.load_user_module("ajeno")
+            raise AssertionError("registrar lo ajeno debía fallar")
+        except ValueError as exc:
+            texto = str(exc)
+            assert "Módulo de usuario 'ajeno': registra lo que no es suyo" in texto, texto
+            assert ("MaterialRegistry 'AliasDeElastic2D': "
+                    "solidum.materials.elastic_2d.Elastic2D") in texto, texto
+            assert "QuadratureRegistry 'regla_de_ajeno'" in texto, texto
+            assert "MaterialPropioDeAjeno" not in texto, texto
+        for nombre in ("AliasDeElastic2D", "MaterialPropioDeAjeno"):
+            assert nombre not in MaterialRegistry.names(), nombre
+        assert "regla_de_ajeno" not in QuadratureRegistry.names()
+        assert not any(m.startswith("solidum.user.ajeno") for m in sys.modules)
+    print("OK")
+    ''')
+
+
+def test_un_modulo_solo_registra_lo_que_define(tmp_path):
+    """El lector atribuye cada entrada a su módulo por el módulo de su clase,
+    para ver sólo los módulos que declara el YAML. Un alias de una clase del
+    programa principal, o una regla de cuadratura (que no lleva módulo), se
+    verían aunque el archivo no declare el módulo: la carga lo rechaza y se
+    deshace entera."""
+    _ejecutar(tmp_path, "ajeno", _AJENO, _SCRIPT_AJENO, _BARRA)
+
+
+# Dos módulos de juguete: ``dep_a`` reutiliza ``base_b`` (importa su familia y
+# registra en ella una subclase propia).
+_BASE_B = {
+    "__init__.py": '"""Módulo de usuario de juguete que otro reutiliza."""\n',
+    "resortes.py": textwrap.dedent('''\
+        from solidum.registry import Registry
+
+
+        class ResorteBRegistry(Registry):
+            SPEC_KIND = "resorte_b_juguete"
+            YAML_SECTION = "resortes_b"
+            YAML_LABEL = "resorte"
+
+
+        @ResorteBRegistry.register
+        class ResorteB:
+            def __init__(self, k: float):
+                self.k = k
+        '''),
+}
+_DEP_A = {
+    "__init__.py": '"""Módulo de usuario de juguete que reutiliza base_b."""\n',
+    "resortes.py": textwrap.dedent('''\
+        from solidum.user.base_b.resortes import ResorteB, ResorteBRegistry
+
+
+        @ResorteBRegistry.register
+        class ResorteA(ResorteB):
+            pass
+        '''),
+}
+
+_SCRIPT_DEPENDENCIA = textwrap.dedent('''\
+    import sys
+    from pathlib import Path
+
+    import solidum
+    import solidum.user
+    from solidum.registry import Registry
+    from solidum.utils.yaml_parser import YamlParser, YamlValidationError
+
+    solidum.user.__path__.append(sys.argv[1])
+    carpeta, escenario = Path(sys.argv[2]), sys.argv[3]
+    modelo = Path(sys.argv[4]).read_text(encoding="utf-8") + (
+        "resortes_b:\\n  - {id: 1, type: ResorteA, k: 2.0}\\n")
+
+    def familia():
+        return next(f for f in Registry.families() if f.YAML_SECTION == "resortes_b")
+
+    tipo, nombres = escenario.split(":")
+    if tipo == "carga":                 # load_user_module en ese orden
+        for nombre in nombres.split(","):
+            solidum.load_user_module(nombre)
+        assert familia().names() == ["ResorteA", "ResorteB"], familia().names()
+    else:                               # un YAML con esos user_modules
+        ruta = carpeta / "modelo.yaml"
+        ruta.write_text(modelo + f"user_modules: [{nombres}]\\n", encoding="utf-8")
+        parser = YamlParser(str(ruta))
+        if "base_b" in nombres:
+            parser.parse()
+            assert parser.resortes_b[1].k == 2.0
+        else:                           # la familia es de base_b: hay que declararlo
+            try:
+                parser.parse()
+                raise AssertionError("sin declarar base_b, su sección debía fallar")
+            except YamlValidationError as exc:
+                assert "Secciones desconocidas: ['resortes_b']" in str(exc), exc
+    print("OK")
+    ''')
+
+
+@pytest.mark.parametrize("escenario", [
+    "carga:dep_a", "carga:base_b,dep_a", "carga:dep_a,base_b",
+    "yaml:dep_a, base_b", "yaml:base_b, dep_a", "yaml:dep_a"])
+def test_un_modulo_que_reutiliza_otro_se_carga_en_cualquier_orden(tmp_path, escenario):
+    """Lo que registra un módulo de usuario importado por otro es del
+    importado, no algo ajeno: la carga de ``dep_a`` funciona sola, antes o
+    después de ``base_b`` y en los dos órdenes de ``user_modules`` (la regla
+    de lo ajeno no depende de la sesión ni del orden). El YAML que usa la
+    familia de ``base_b`` lo declara, como todo módulo cuyos nombres usa
+    (revisión del diff del paso 6b-i, AA1)."""
+    raiz = tmp_path / "modulos"
+    for nombre, archivos in (("base_b", _BASE_B), ("dep_a", _DEP_A)):
+        (raiz / nombre).mkdir(parents=True)
+        for archivo, texto in archivos.items():
+            (raiz / nombre / archivo).write_text(texto, encoding="utf-8")
+    script = tmp_path / "prueba.py"
+    script.write_text(_SCRIPT_DEPENDENCIA, encoding="utf-8")
+    modelo = tmp_path / "modelo_base.yaml"
+    modelo.write_text(_BARRA, encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, str(script), str(raiz), str(tmp_path), escenario, str(modelo)],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.strip().endswith("OK")
 
 
 def test_modulo_inexistente_desde_python():

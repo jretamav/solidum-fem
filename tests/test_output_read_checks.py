@@ -247,11 +247,13 @@ class _Alto(Exception):
 
 def _modelos_de_paridad():
     from _solvers_minimos import PARAMS, PARAMS_MODULOS
-    tabla = dict(PARAMS)
-    for bloques in PARAMS_MODULOS.values():
-        tabla.update(bloques)
-    casos = [(n, MARCO_LINEAS + "solver: " + b.replace("TIP", "3") + "\n")
-             for n, b in tabla.items() if not n.startswith("ThetaMethod")]
+    # El solver de un módulo de usuario, con su módulo declarado: el lector
+    # sólo ve los módulos que declara el archivo (ADR 0020, P4).
+    tabla = {n: (b, "") for n, b in PARAMS.items()}
+    for modulo, bloques in PARAMS_MODULOS.items():
+        tabla.update({n: (b, f"user_modules: [{modulo}]\n") for n, b in bloques.items()})
+    casos = [(n, modulos + MARCO_LINEAS + "solver: " + b.replace("TIP", "3") + "\n")
+             for n, (b, modulos) in tabla.items() if not n.startswith("ThetaMethod")]
     return casos + [("etapas", ETAPAS)]
 
 

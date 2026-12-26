@@ -159,6 +159,8 @@ grieta = CST_Embedded2D(element_id=1, nodes=[n1, n2, n3], material=bulk,
                         cohesive_material=cohesivo, thickness=1.0)
 ```
 
+Cargar un módulo en Python no lo pone a disposición de los archivos YAML: `solidum.load_yaml` y `solidum.run_yaml` sólo ven los módulos que declara cada archivo en `user_modules`, para que el mismo archivo dé el mismo resultado en el cuaderno y con `python -m solidum`.
+
 `from solidum import CST_Embedded2D` ya no funciona: el elemento y `DiscontinuityState` se importan de `solidum.user.discontinuities`. La ley cohesiva es un material de interfaz del programa principal (`solidum.materials.interface`; clase base `solidum.core.interface_material.InterfaceMaterial`, registro `solidum.registry.InterfaceMaterialRegistry`).
 
 ## Masas concentradas en nudos

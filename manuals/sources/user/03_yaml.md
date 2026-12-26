@@ -329,7 +329,7 @@ El **programa principal** de Solidum contiene los elementos, materiales y solver
 user_modules: [discontinuities]
 ```
 
-Los módulos declarados se cargan al principio de la lectura, antes de validar el resto del archivo, de modo que sus tipos y secciones se validan como los del programa principal. La carga es explícita a propósito: el archivo dice qué formulación necesita, y el mismo modelo no funciona en una sesión y falla en otra según lo que se haya importado antes. Si el YAML usa un tipo o una sección de un módulo sin declararlo, el error lo dice y lista los módulos disponibles; un nombre de módulo inexistente también es un error.
+Los módulos declarados se cargan al principio de la lectura, antes de validar el resto del archivo, de modo que sus tipos y secciones se validan como los del programa principal. La carga es explícita a propósito: el archivo dice qué formulación necesita, y el mismo modelo no funciona en una sesión y falla en otra según lo que se haya importado antes. Si el YAML usa un tipo o una sección de un módulo sin declararlo, el error lo dice y lista los módulos disponibles; un nombre de módulo inexistente también es un error. El error es el mismo aunque el módulo ya esté cargado en la sesión de Python (por otro modelo o por `solidum.load_user_module`): la lectura sólo ve los módulos que declara el archivo.
 
 Hoy existen dos módulos de usuario:
 

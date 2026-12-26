@@ -154,3 +154,113 @@ class TestLectorYaml:
         assert parser.thermal_materials == {}
         with pytest.raises(AttributeError):
             parser.seccion_inexistente
+
+
+class TestModulosVisibles:
+    """``Registry.user_module_scope`` (ADR 0020, P4; ADR 0049, paso 6b-i): el
+    alcance que abre el lector del YAML con los ``user_modules`` del archivo.
+    Dentro, lo de un módulo de usuario no declarado no está registrado para
+    ``get``, ``create``, ``names`` ni ``families``; fuera, todo lo cargado."""
+
+    @pytest.fixture(autouse=True)
+    def _cargados(self):
+        import solidum
+        for nombre in ("discontinuities", "dissipation_control"):
+            solidum.load_user_module(nombre)
+
+    def test_dentro_del_alcance_solo_se_ve_lo_declarado(self):
+        from solidum.core.errors import UnknownComponentError
+        from solidum.registry import SolverRegistry
+        assert "CST_Embedded2D" in ElementRegistry.names()
+        assert "crack_trackers" in [f.YAML_SECTION for f in Registry.families()]
+        with Registry.user_module_scope(["dissipation_control"]):
+            assert "CST_Embedded2D" not in ElementRegistry.names()
+            assert "Quad4" in ElementRegistry.names()
+            assert "DissipationArcLengthSolver" in SolverRegistry.names()
+            assert "crack_trackers" not in [f.YAML_SECTION for f in Registry.families()]
+            assert "materials" in [f.YAML_SECTION for f in Registry.families()]
+            with pytest.raises(UnknownComponentError, match="'CST_Embedded2D' no registrado"):
+                ElementRegistry.get("CST_Embedded2D")
+            with pytest.raises(UnknownComponentError, match="'CST_Embedded2D' no registrado") as exc:
+                ElementRegistry.create("CST_Embedded2D")
+            assert "CST_Embedded2D" not in str(exc.value).split("Disponibles:")[1]
+        assert "CST_Embedded2D" in ElementRegistry.names()
+
+    def test_el_alcance_se_restaura_aunque_falle_y_se_anida(self):
+        with pytest.raises(RuntimeError):
+            with Registry.user_module_scope([]):
+                raise RuntimeError
+        assert "CST_Embedded2D" in ElementRegistry.names()
+        with Registry.user_module_scope(["discontinuities"]):
+            with Registry.user_module_scope([]):
+                assert "CST_Embedded2D" not in ElementRegistry.names()
+            assert "CST_Embedded2D" in ElementRegistry.names()
+
+    def test_la_fase_vi_solo_ve_lo_que_declara_el_archivo(self, tmp_path, monkeypatch):
+        """``check_model`` (fase vi) abre el mismo alcance que ``parse``: un
+        espía en su primer método ve el elemento del módulo sólo si el archivo
+        lo declara (revisión del diff del paso 6b-i, AA2)."""
+        import solidum
+        from solidum.utils.yaml_parser import YamlParser
+        vistos = []
+        original = YamlParser._check_solvers
+
+        def espia(self, assembler):
+            vistos.append(ElementRegistry.has("CST_Embedded2D"))
+            return original(self, assembler)
+        monkeypatch.setattr(YamlParser, "_check_solvers", espia)
+        texto = textwrap.dedent(_BARRA) + (
+            "boundary_conditions_by_node:\n  - {node_id: 1, ux: 0.0, uy: 0.0}\n"
+            "  - {node_id: 2, uy: 0.0}\n"
+            "point_loads:\n  - {node_id: 2, ux: 1.0e3}\n")
+        ruta = tmp_path / "m.yaml"
+        ruta.write_text(texto, encoding="utf-8")
+        solidum.load_yaml(ruta)
+        ruta.write_text("user_modules: [discontinuities]\n" + texto, encoding="utf-8")
+        solidum.load_yaml(ruta)
+        assert vistos == [False, True]
+        assert ElementRegistry.has("CST_Embedded2D")              # fuera de la lectura
+
+    def test_las_secciones_del_lector_son_las_de_lo_que_declara_el_archivo(self, tmp_path):
+        """``parser.<sección>`` de la familia de un módulo cargado pero no
+        declarado no existe, como en un proceso nuevo (AA6)."""
+        parser = _parsear(tmp_path, _BARRA)
+        assert parser.materials[1].E == 200.0e9
+        with pytest.raises(AttributeError):
+            parser.crack_trackers
+
+    def test_un_nombre_suelto_no_es_una_coleccion_de_modulos(self):
+        with pytest.raises(TypeError, match=r"escriba \['discontinuities'\]"):
+            with Registry.user_module_scope("discontinuities"):
+                pass
+
+    def test_has_es_names_sin_recorrer_el_registro(self):
+        """``has(nombre)`` coincide con ``nombre in names()`` dentro y fuera del
+        alcance, también con un nombre que no es un texto (AA3)."""
+        casos = ["Quad4", "CST_Embedded2D", "NoExiste", 7, None]
+        for alcance in (None, [], ["discontinuities"]):
+            with (Registry.user_module_scope(alcance) if alcance is not None
+                  else __import__("contextlib").nullcontext()):
+                for nombre in casos:
+                    assert ElementRegistry.has(nombre) == (nombre in ElementRegistry.names()), (
+                        alcance, nombre)
+
+    def test_el_lector_y_check_model_solo_ven_lo_que_declara_el_archivo(self, tmp_path):
+        """Con los dos módulos cargados en la sesión, un archivo que usa el
+        solver de uno sin declararlo da el mismo error que en un proceso
+        nuevo, por ``load_yaml`` (lectura y fase vi)."""
+        import solidum
+        texto = textwrap.dedent(_BARRA) + (
+            "boundary_conditions_by_node:\n  - {node_id: 1, ux: 0.0, uy: 0.0}\n"
+            "  - {node_id: 2, uy: 0.0}\n"
+            "point_loads:\n  - {node_id: 2, ux: 1.0e3}\n"
+            "solver: {type: DissipationArcLengthSolver, initial_tau: 1.0e-3, max_steps: 2}\n")
+        ruta = tmp_path / "m.yaml"
+        ruta.write_text(texto, encoding="utf-8")
+        with pytest.raises(YamlValidationError,
+                           match=r"solver: tipo desconocido 'DissipationArcLengthSolver'.*"
+                                 r"decláralo en 'user_modules'"):
+            solidum.load_yaml(ruta)
+        ruta.write_text("user_modules: [dissipation_control]\n" + texto, encoding="utf-8")
+        modelo = solidum.load_yaml(ruta)
+        assert type(modelo.parser.get_solver(modelo.assembler)).__name__ == "DissipationArcLengthSolver"
