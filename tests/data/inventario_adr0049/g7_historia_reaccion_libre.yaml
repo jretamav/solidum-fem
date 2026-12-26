@@ -1,0 +1,17 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: output.history.columns[0] (P): la reacción necesita 'ux' prescrito en todos los nodos del selector; libres: [2].
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 1000.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 2, ux: 10.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR, history: {columns: [{name: P, reaction: {node: 2, dof: ux}}]}}

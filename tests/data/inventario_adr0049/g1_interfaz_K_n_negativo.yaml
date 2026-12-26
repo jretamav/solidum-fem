@@ -1,0 +1,20 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: interface_materials[0] (id=1): ContactPenalty: K_n debe ser positivo (se recibió -100000.0).
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.0}
+interface_materials:
+  - {id: 1, type: ContactPenalty, K_n: -1.0e5}
+mesh_element: Quad4
+mesh:
+  structured:
+    blocks:
+      - {name: abajo, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+      - {name: arriba, material: 1, origin: [0, 1.1], x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+interfaces:
+  - {name: junta, pair: [abajo.ymax, arriba.ymin], material: 1}
+boundary_conditions_by_group:
+  abajo.ymin: {ux: 0.0, uy: 0.0}
+  arriba.ymax: {ux: 0.0, uy: -0.2}
+solver: {type: NonlinearSolver, num_steps: 2}
+output: {file_name: m, log_level: ERROR}

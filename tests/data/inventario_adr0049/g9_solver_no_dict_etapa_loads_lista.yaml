@@ -1,0 +1,21 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: stages[0] ('uno').loads.tractions_by_group: se esperaba un diccionario {grupo: carga} o una lista de diccionarios con 'group_name'.
+mesh_element: Quad4
+mesh_material: 1
+mesh_thickness: 1.0
+mesh:
+  structured:
+    blocks:
+      - {name: b, x: {length: 4.0, n: 4}, y: {length: 1.0, n: 1}}
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2, hypothesis: plane_stress, density: 1.0}
+boundary_conditions_by_group:
+  b.xmin: {ux: 0.0, uy: 0.0}
+
+stages:
+  - name: uno
+    loads:
+      tractions_by_group: [5]
+    solver: {type: NonlinearSolver, num_steps: 1}
+output: {file_name: m, log_level: ERROR}

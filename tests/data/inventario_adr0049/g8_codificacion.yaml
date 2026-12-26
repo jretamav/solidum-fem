@@ -1,0 +1,8 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# codificación: latin-1
+# texto: g8_codificacion.yaml, línea 3: el archivo no está en UTF-8 (byte 0xf1 no válido); guárdelo con la codificación UTF-8.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+# comentario en latin-1: ñá
+solver: {type: LinearSolver}

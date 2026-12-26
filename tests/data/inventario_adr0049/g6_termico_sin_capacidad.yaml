@@ -1,0 +1,17 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: ThermalConduction: el ensamblaje de la matriz de capacidad requiere los parámetros 'density' y 'c', que no se declararon al construir el material. Decláralos en el material, o usa un solver estacionario (LinearSolver), que no necesita la capacidad calorífica.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [1.0, 1.0]}
+  - {id: 4, coords: [0.0, 1.0]}
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 50.0}
+elements:
+  - {id: 1, type: Quad4Thermal, nodes: [1, 2, 3, 4], material: 1, thickness: 1.0}
+boundary_conditions:
+  - {node_id: 1, T: 0.0}
+  - {node_id: 2, T: 0.0}
+solver: {type: ThetaMethodSolver, dt: 10.0, n_steps: 2, T_initial: 0.0}
+output: {file_name: m, log_level: ERROR}

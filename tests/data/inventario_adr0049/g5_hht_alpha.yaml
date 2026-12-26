@@ -1,0 +1,18 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: HHTSolver: alpha=0.5 fuera del rango [-1/3, 0]. Valores fuera de este rango pierden estabilidad incondicional u orden 2.
+mesh_element: Quad4
+mesh_material: 1
+mesh_thickness: 1.0
+mesh:
+  structured:
+    blocks:
+      - {name: b, x: {length: 4.0, n: 4}, y: {length: 1.0, n: 1}}
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2, hypothesis: plane_stress, density: 1.0}
+boundary_conditions_by_group:
+  b.xmin: {ux: 0.0, uy: 0.0}
+tractions_by_group:
+  b.xmax: {t: [0.0, -1.0]}
+solver: {type: HHTSolver, dt: 0.01, t_end: 0.02, alpha: 0.5}
+output: {file_name: m, log_level: ERROR}

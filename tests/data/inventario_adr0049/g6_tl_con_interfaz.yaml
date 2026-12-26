@@ -1,0 +1,21 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: El modelo combina sólidos de desplazamientos grandes (Quad4TL) con interfaces o adherencia (Interface2D4; elementos [5, 6]). Las interfaces y la adherencia miden el salto en ejes fijos de la configuración inicial: con giros grandes leerían la abertura como deslizamiento (y una fricción inexistente). Esta combinación todavía no está disponible; use los sólidos de cinemática lineal o quite las interfaces.
+mesh_element: Quad4
+mesh_kinematics: total_lagrangian
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.0}
+interface_materials:
+  - {id: 1, type: ContactPenalty, K_n: 1.0e5}
+mesh:
+  structured:
+    blocks:
+      - {name: abajo, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+      - {name: arriba, material: 1, origin: [0, 1.1], x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+interfaces:
+  - {name: junta, pair: [abajo.ymax, arriba.ymin], material: 1}
+boundary_conditions_by_group:
+  abajo.ymin: {ux: 0.0, uy: 0.0}
+  arriba.ymax: {ux: 0.0, uy: -0.2}
+solver: {type: NonlinearSolver, num_steps: 1}
+output: {file_name: m, log_level: ERROR}

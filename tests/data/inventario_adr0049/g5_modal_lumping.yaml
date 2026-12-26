@@ -1,0 +1,19 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: ModalSolver: lumping='diagonalx' no admitido; admitidos: 'consistent', 'lumped'.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [1.0, 1.0]}
+  - {id: 4, coords: [0.0, 1.0]}
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2, density: 1.0}
+elements:
+  - {id: 1, type: Quad4, material: 1, nodes: [1, 2, 3, 4]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 4, ux: 0.0, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 2, ux: 1.0}
+solver: {type: ModalSolver, n_modes: 2, lumping: diagonalx}
+output: {file_name: m, log_level: ERROR}

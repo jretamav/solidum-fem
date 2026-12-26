@@ -1,0 +1,7 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: g8_sintaxis_yaml.yaml, línea 3, columna 3: no es un YAML válido: expected ',' or '}', but got '-' (while parsing a flow mapping).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]
+  - {id: 2, coords: [1.0, 0.0]}
+solver: {type: LinearSolver}

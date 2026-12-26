@@ -378,8 +378,9 @@ def test_la_guarda_de_las_capturas_ve_lo_que_alcanzan_las_guardas_de_los_raise()
 #: Pasos del ADR 0049 todavía abiertos: una etiqueta ``# captura:`` que
 #: remite a otro paso («la estrecha el paso N») habla de uno ya cerrado y
 #: quedó vieja (revisión del plan del paso 5, T12). Al cerrar un paso se
-#: quita de aquí y la prueba señala sus etiquetas.
-PASOS_ABIERTOS = {"5b", "6"}
+#: quitó de aquí y la prueba señaló sus etiquetas. Vacío desde el paso 6b-ii:
+#: ninguna etiqueta remite a un paso pendiente.
+PASOS_ABIERTOS: set[str] = set()
 _PASO_EN_ETIQUETA = re.compile(r"#\s*captura:.*?\bpaso (\w+) del ADR 0049")
 
 

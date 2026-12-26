@@ -1,0 +1,17 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: ThetaMethodSolver: falta la temperatura inicial: dé T_initial, o continúe un análisis anterior (previous / continue_from, ADR 0029).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [1.0, 1.0]}
+  - {id: 4, coords: [0.0, 1.0]}
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 50.0, c: 460.0, density: 7850.0}
+elements:
+  - {id: 1, type: Quad4Thermal, nodes: [1, 2, 3, 4], material: 1, thickness: 1.0}
+boundary_conditions:
+  - {node_id: 1, T: 0.0}
+  - {node_id: 2, T: 0.0}
+solver: {type: ThetaMethodSolver, dt: 10.0, n_steps: 2}
+output: {file_name: m, log_level: ERROR}

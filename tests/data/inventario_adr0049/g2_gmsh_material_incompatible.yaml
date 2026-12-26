@@ -1,0 +1,12 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# archivos: examples/placa.msh
+# texto: mesh: Tri3(id=1): incompatibilidad dimensional. El elemento requiere STRAIN_DIM=3 pero el material Elastic1D declara STRAIN_DIM=1. Use un material 1D con elementos Truss/Frame, 2D con Quad/Tri, etc. Quedan 918 de 918 elementos sin construir.
+mesh: placa.msh
+mesh_material: 1
+materials:
+  - {id: 1, type: Elastic1D, E: 1000.0}
+boundary_conditions_by_group:
+  Apoyo_Izquierdo: {ux: 0.0, uy: 0.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

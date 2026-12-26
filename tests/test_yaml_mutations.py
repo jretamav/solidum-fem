@@ -1,19 +1,22 @@
 """Barrido de mutaciones del YAML (ADR 0049, «Corrida completa con mutaciones»;
 paso 3b).
 
-Sobre unos modelos base, cada hoja y cada nodo de los subárboles cubiertos
-(:data:`COVERED`, las fases i–iv del lector: geometría, familias, malla,
-interfaces y restricciones; los solvers y las etapas, paso 4; los apoyos, las
-cargas, las masas y los módulos de usuario, paso 5a; la salida, paso 5b; la
-familia de un módulo de usuario y el nodo raíz, paso 6b-i) se cambia por
-un valor del tipo equivocado, no finito o fuera de dominio, se quita o se
-duplica; el solver de cada etapa se sustituye además por el de cada solver
-registrado (mutaciones derivadas, paso 4). La corrida, por
-``solidum.__main__.main`` en el proceso, sólo puede terminar en 0
-(resultado), 2 (dato inválido) o 3 (análisis detenido): una excepción que
-escapa es un fallo de Solidum (código 1), salvo que la función de Solidum más
-profunda de su traza esté en :data:`EXCLUDED` (lo que cubren los pasos 4 y 5).
-:data:`COVERED` crece en cada paso; :data:`EXCLUDED` se vacía en el cierre.
+Sobre unos modelos base, el nodo raíz y cada hoja y cada nodo de todas las
+secciones se cambian por un valor del tipo equivocado, no finito o fuera de
+dominio, se quitan o se duplican; el solver de cada etapa se sustituye además
+por el de cada solver registrado (mutaciones derivadas, paso 4). El alcance es
+el del lector: toda sección de primer nivel que admite (las suyas y las de las
+familias, también las de los módulos de usuario) está en alguna base
+(:func:`test_toda_seccion_raiz_que_admite_el_lector_esta_en_una_base_del_barrido`);
+sólo el interior del solver de una etapa no se muta campo a campo
+(:func:`_pending`). La corrida, por ``solidum.__main__.main`` en el proceso,
+sólo puede terminar en 0 (resultado), 2 (dato inválido) o 3 (análisis
+detenido): una excepción que escapa es un fallo de Solidum (código 1), salvo
+que la función de Solidum más profunda de su traza esté en :data:`EXCLUDED`,
+vacío desde el paso 5a. El alcance creció paso a paso (las fases i–iv del
+lector, paso 3; los solvers y las etapas, paso 4; los apoyos, las cargas, las
+masas y los módulos de usuario, paso 5a; la salida, paso 5b; la familia de un
+módulo de usuario y el nodo raíz, paso 6b-i) hasta el completo (paso 6b-ii).
 
 Cada mutación tiene un tiempo máximo (``faulthandler``): un cuelgue termina el
 proceso con la traza de dónde estaba. Cada modelo base se corre antes una vez
@@ -239,22 +242,6 @@ for _ruta in sorted(BASES_PASO5.glob("*.yaml")):
 #: Hoy, la familia ``crack_trackers`` de ``discontinuities``.
 for _ruta in sorted((ROOT / "tests" / "user").glob("*/data/barrido/*.yaml")):
     BASES[f"u_{_ruta.parents[2].name}_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
-
-#: Subárboles del YAML que cubre el barrido: los de las fases i–iv del lector
-#: (ADR 0049, paso 3), los solvers y las etapas (paso 4), los apoyos, las
-#: cargas, las masas y los módulos de usuario (paso 5a), la salida (paso 5b)
-#: y la familia de un módulo de usuario (paso 6b-i). El nodo raíz se muta
-#: aparte (:func:`_root_mutations`).
-COVERED = ("nodes", "materials", "sections", "interface_materials", "thermal_materials",
-           "elements", "mesh", "mesh_element", "mesh_material", "mesh_thickness",
-           "mesh_quadrature", "mesh_kinematics", "mesh_physical_groups", "interfaces",
-           "constraints", "solver", "stages",
-           "boundary_conditions", "boundary_conditions_by_node",
-           "boundary_conditions_by_coord", "boundary_conditions_by_group",
-           "point_loads", "point_loads_by_node", "point_loads_by_coord", "point_loads_by_group",
-           "linear_constraints", "nodal_masses", "nodal_masses_by_group",
-           "nodal_masses_by_coord", "body_force", "gravity", "tractions", "tractions_by_group",
-           "line_loads", "thermal_loads", "user_modules", "output", "crack_trackers")
 
 #: Etiqueta del nodo raíz en las mutaciones (``raíz.-nodes``) y en los ids de
 #: las pruebas; su subárbol es ``()``.
@@ -503,8 +490,8 @@ def _root_mutations(data: dict):
 
 
 def mutations(data: dict, subtree: tuple | None = None):
-    """``(etiqueta, datos mutados)`` de las mutaciones del nodo raíz y de los
-    subárboles cubiertos (o sólo de ``subtree``, una ruta: ``()``, la raíz;
+    """``(etiqueta, datos mutados)`` de las mutaciones del nodo raíz y de
+    todas las secciones (o sólo de ``subtree``, una ruta: ``()``, la raíz;
     ``("nodes",)``, ``("output", "history")``). La etiqueta es la ruta con la
     mutación: ``elements.0.nodes.=[]``, ``mesh.structured.groups.-izq``,
     ``raíz.-nodes``."""
@@ -513,7 +500,7 @@ def mutations(data: dict, subtree: tuple | None = None):
         if subtree == ():
             return
     for route, v in _nodes(data):
-        if not route or route[0] not in COVERED or not _in_subtree(route, subtree):
+        if not route or not _in_subtree(route, subtree):
             continue
         if _pending(route):
             continue
@@ -621,10 +608,10 @@ def _user_modules():
 
 def _subtrees(data: dict) -> list[tuple]:
     """Los subárboles de un modelo base que muta cada prueba: el nodo raíz
-    (``()``), cada clave cubierta y, las de :data:`SPLIT`, su nodo y cada
-    entrada de segundo nivel."""
+    (``()``), cada sección y, las de :data:`SPLIT`, su nodo y cada entrada de
+    segundo nivel."""
     out = [()]
-    for key in (k for k in data if k in COVERED):
+    for key in data:
         value = data[key]
         out.append((key,))
         if key in SPLIT and isinstance(value, (dict, list)):
@@ -882,17 +869,25 @@ def test_las_bases_contienen_cada_bloque_de_nodos_y_de_cargas_en_la_raiz_y_en_la
     assert not expected_staged - staged, sorted(expected_staged - staged)
 
 
-def test_toda_seccion_raiz_que_admite_el_lector_esta_en_una_base_y_la_muta_el_barrido():
+def test_toda_seccion_raiz_que_admite_el_lector_esta_en_una_base_del_barrido():
     """Las secciones de primer nivel que admite el lector, tomadas de él (las
     suyas y las de cada familia, también las de los módulos de usuario, que
-    la fixture carga), están en alguna base y en :data:`COVERED`: una sección
-    nueva sin base, o sin cubrir, hace fallar la prueba (revisión del plan
-    del paso 6, Z7)."""
+    la fixture carga), están en alguna base, y el barrido muta todas las de
+    las bases: una sección nueva sin base hace fallar la prueba (revisión del
+    plan del paso 6, Z7; sin lista de lo cubierto desde el paso 6b-ii)."""
     from solidum.registry import Registry
     admitted = set(YamlParser._TOP_LEVEL_KEYS) | {f.YAML_SECTION for f in Registry.families()}
     present = set().union(*(_load(text) for text in BASES.values()))
     assert not admitted - present, sorted(admitted - present)
-    assert not admitted - set(COVERED), sorted(admitted - set(COVERED))
+    # Lo que corren las pruebas parametrizadas (cada subárbol de
+    # :func:`_subtrees`), no lo que puede dar el generador (revisión del plan
+    # del paso 6b-iii, A3).
+    mutated = set()
+    for text in BASES.values():
+        data = _load(text)
+        for subtree in _subtrees(data):
+            mutated |= {label.split(".", 1)[0] for label, _ in mutations(data, subtree)}
+    assert not present - mutated, sorted(present - mutated)
 
 
 #: Un tipo o una sección de un módulo de usuario que el archivo no declara,

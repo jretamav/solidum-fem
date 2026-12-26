@@ -1,0 +1,22 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: DissipationArcLengthSolver: initial_tau debe ser positivo (se recibió -1.0).
+user_modules: [discontinuities, dissipation_control]
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [0.0, 1.0]}
+materials:
+  - {id: 1, type: Elastic2D, E: 30.0e9, nu: 0.2, hypothesis: plane_strain, density: 2400.0}
+interface_materials:
+  - {id: 1, type: CohesiveDamageIsotropic, sigma_t0: 2.5e6, G_f: 100.0, K_e: 1.0e13, softening: linear}
+elements:
+  - {id: 1, type: CST_Embedded2D, nodes: [1, 2, 3], material: 1, cohesive_material: 1}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+  - {node_id: 3, ux: 0.0}
+point_loads_by_node:
+  - {node_id: 2, ux: 1000.0}
+solver: {type: DissipationArcLengthSolver, initial_tau: -1.0, max_steps: 2}
+output: {file_name: m, log_level: ERROR}

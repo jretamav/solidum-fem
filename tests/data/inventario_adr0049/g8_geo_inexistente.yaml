@@ -1,0 +1,11 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# requiere: gmsh
+# texto: mesh.geometry: no existe
+# texto: no_existe.geo.
+mesh: {geometry: no_existe.geo}
+mesh_element: Quad4
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.2}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

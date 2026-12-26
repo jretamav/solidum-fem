@@ -1,0 +1,17 @@
+# Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: point_loads_by_node[0].ux: debe ser un número finito (se recibió 'diez'). Las cargas puntuales no admiten expresiones.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 1000.0}
+elements:
+  - {id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 2, ux: diez}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}
