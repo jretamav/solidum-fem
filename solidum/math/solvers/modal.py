@@ -18,7 +18,6 @@ from solidum.math.solvers.diagnostics import MasslessDofsError
 from solidum.registry import SolverRegistry
 from solidum.results import ModalResult
 
-
 @SolverRegistry.register
 class ModalSolver(LinearizedStateMixin):
     """Análisis modal: frecuencias propias y modos de vibración (ADR 0009 fase 1).
@@ -105,6 +104,10 @@ class ModalSolver(LinearizedStateMixin):
         self.assembler = assembler
         self.n_modes = int(n_modes)
         self.sigma = float(sigma)
+        # Una opción enumerada se comprueba al construir, no sólo en el
+        # camino que la usa: el resolutor de autovalores, construido aquí
+        # para eso (ADR 0049, paso 6b-iii; revisión del diff, AB7).
+        EigenSolver(sigma=sigma, which=which, tol=tolerance)
         self.which = str(which)
         self.tolerance = float(tolerance)
         check_lumping(lumping)       # al construir (ADR 0049, paso 4)

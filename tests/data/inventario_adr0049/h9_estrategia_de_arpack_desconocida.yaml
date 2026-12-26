@@ -1,0 +1,16 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: ModalSolver: which: se admite LM | SM | LA | SA | BE (estrategia de ARPACK), no 'lm'.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEuler, nodes: [1, 2], material: 1, A: 0.01, I: 8.33e-6}
+  - {id: 2, type: Frame2DEuler, nodes: [2, 3], material: 1, A: 0.01, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+solver: {type: ModalSolver, n_modes: 2, which: lm}
+output: {file_name: m, log_level: ERROR}

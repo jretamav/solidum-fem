@@ -24,7 +24,8 @@ from solidum.math.assembly import _constraint_cycles
 from solidum.math.solvers._shared import stage_place
 from solidum.user import available_user_modules, load_user_module
 from solidum.utils.node_selection import (COORD_KEYS, COORD_LOCS, dof_targets, nodes_by_coord,
-                                          nodes_by_group, nodes_by_id, split_id_problem,
+                                          nodes_by_group, nodes_by_id,
+                                          prescribed_value_decisions, split_id_problem,
                                           split_problem)
 from solidum.registry import (
     ConstraintRegistry,
@@ -56,10 +57,48 @@ _FLOAT_RESOLVER = re.compile(
 )
 
 
+class _DuplicateKeyError(yaml.constructor.ConstructorError):
+    """Una clave escrita dos veces en el mismo mapa (ADR 0049, paso 6b-iii)."""
+
+    def __init__(self, key, first_mark, second_mark, first_key=None):
+        super().__init__(None, None, f"clave repetida {key!r}", second_mark)
+        self.key = key
+        self.first_mark = first_mark
+        self.first_key = key if first_key is None else first_key
+
+
 class _SolidumLoader(yaml.SafeLoader):
-    """``SafeLoader`` con floats YAML 1.2. Subclase propia para no mutar el
-    ``SafeLoader`` global de PyYAML, que compartiría cualquier otra librería
-    del proceso host (auditoría 2026-09-22)."""
+    """``SafeLoader`` con floats YAML 1.2 y sin claves repetidas. Subclase
+    propia para no mutar el ``SafeLoader`` global de PyYAML, que compartiría
+    cualquier otra librería del proceso host (auditoría 2026-09-22)."""
+
+    def flatten_mapping(self, node):
+        """YAML 1.2 exige claves únicas en un mapa; PyYAML conserva en silencio
+        la última de dos iguales (ADR 0049, paso 6b-iii). Se comparan las
+        claves escritas en el mapa, por su valor construido, en la primera
+        llamada para ese nodo, antes de que la fusión ``<<`` lo modifique: las
+        que trae una fusión se pueden redefinir (YAML 1.1). La primera llamada
+        no siempre es la de su propia construcción: un mapa con ancla que otro
+        fusiona se aplana en su sitio al fusionarlo, antes de construirse
+        (revisión del diff del paso 6b-iii-a, AB3)."""
+        checked = self.__dict__.setdefault('_checked_maps', set())
+        if id(node) not in checked:
+            checked.add(id(node))
+            seen = {}
+            for key_node, _ in node.value:
+                if key_node.tag == 'tag:yaml.org,2002:merge':
+                    continue
+                key = self.construct_object(key_node, deep=True)
+                # La clave como está escrita: ``true`` y ``1``, no ``True`` y
+                # ``1.0`` (revisión del diff del paso 6b-iii-a, AB6f).
+                shown = key_node.value if isinstance(key_node, yaml.ScalarNode) else key
+                try:
+                    first, first_shown = seen.setdefault(key, (key_node.start_mark, shown))
+                except TypeError:  # captura: clave no hashable; la rechaza PyYAML con su texto
+                    continue
+                if first is not key_node.start_mark:
+                    raise _DuplicateKeyError(shown, first, key_node.start_mark, first_shown)
+        super().flatten_mapping(node)
 
 
 _SolidumLoader.add_implicit_resolver(
@@ -129,6 +168,14 @@ def read_yaml_file(path) -> object:
             f"no válido); guárdelo con la codificación UTF-8."]) from None
     try:
         return yaml.load(text, Loader=_SolidumLoader)
+    except _DuplicateKeyError as exc:
+        mark = exc.problem_mark
+        raise YamlValidationError([
+            f"{name}, línea {mark.line + 1}, columna {mark.column + 1}: la clave "
+            f"'{exc.key}' está repetida en el mismo bloque (la primera"
+            f"{'' if exc.first_key == exc.key else f', {exc.first_key!r}'}, en la línea "
+            f"{exc.first_mark.line + 1}). Solidum no admite claves repetidas: "
+            f"se tomaría sólo una de las dos sin avisar."]) from None
     except yaml.YAMLError as exc:
         mark = getattr(exc, 'problem_mark', None)
         where = f"{name}, línea {mark.line + 1}, columna {mark.column + 1}" if mark else name
@@ -1405,10 +1452,20 @@ class YamlParser:
             errors.extend(validate_structured_block(mesh_decl['structured']))
         elif isinstance(mesh_decl, dict):
             from solidum.mesh.gmsh_geometry import validate_geometry_block
-            errors.extend(validate_geometry_block(mesh_decl))
+            errors.extend(validate_geometry_block(
+                mesh_decl, base_dir=os.path.dirname(self.filepath) or "."))
         elif mesh_decl is not None and not isinstance(mesh_decl, str):
             errors.append("'mesh': se esperaba la ruta de un archivo .msh o .geo, o un bloque "
                           "con 'geometry' (ADR 0035) o 'structured' (ADR 0037).")
+
+        # --- Recetas de grupos sin malla: con nodos y elementos en el archivo
+        # no hay grupos físicos, y las recetas se ignorarían sin aviso
+        # (revisión del diff del paso 6b-iii-a, AB2; la misma regla que la
+        # malla por bloques, arriba) ---
+        if not has_mesh and data.get('mesh_physical_groups'):
+            errors.append("'mesh_physical_groups' es de las mallas de Gmsh; con 'nodes' y "
+                          "'elements' en el archivo no hay grupos físicos, y cada elemento "
+                          "lleva su receta en 'elements'.")
 
         # --- Malla externa + bloques inline: ambigüedad ---
         if has_mesh and (has_nodes or has_elements):
@@ -1526,12 +1583,13 @@ class YamlParser:
             kind = self._NODE_BLOCKS[block]
             for where, entry in entries:
                 errors.extend(self._node_entry_problems(entry, block, kind, where,
-                                                        known_node_ids))
+                                                        known_node_ids, in_stage=bool(prefix)))
         return errors
 
     def _node_entry_problems(self, entry: dict, block: str, kind: str, where: str,
-                             known_node_ids: set) -> list:
-        """Problemas de forma de una entrada de un bloque de nodos."""
+                             known_node_ids: set, in_stage: bool = False) -> list:
+        """Problemas de forma de una entrada de un bloque de nodos;
+        ``in_stage``: la entrada es de una etapa."""
         problems = []
         form = self._SELECTOR_FORM[kind]
         own = self._SELECTOR_KEYS[kind]
@@ -1571,6 +1629,13 @@ class YamlParser:
             elif not self._is_finite_number(value) or (mass and float(value) < 0.0):
                 need = "un número finito no negativo" if mass else "un número finito"
                 hint = ""
+                if value is None:
+                    # Un valor vacío (``uy:``), que en una etapa suele querer
+                    # liberar un apoyo (ADR 0049, paso 6b-iii).
+                    if block in self._BC_BLOCKS and in_stage:
+                        hint = " Liberar un apoyo en una etapa todavía no se admite."
+                    problems.append(f"{where}.{dof}: el valor está vacío; debe ser {need}.{hint}")
+                    continue
                 if isinstance(value, str) and _QUOTED_NUMBER.fullmatch(value):
                     hint = " Escríbalo sin comillas: entre comillas es un texto."
                 elif isinstance(value, str) and block in self._POINT_LOAD_BLOCKS:
@@ -1993,7 +2058,7 @@ class YamlParser:
 
             # Un problema por receta que falla, ya con el lugar de la receta
             # ('where' de _mesh_spec): no se antepone otro.
-            domain, problems = try_build(None, GmshParser(mesh_path).parse,
+            domain, problems = try_build(None, GmshParser(mesh_path, where='mesh').parse,
                                          default_spec, group_specs)
             if domain is None:
                 raise YamlValidationError(problems)
@@ -2187,8 +2252,17 @@ class YamlParser:
         nivel raíz o una etapa, con ``prefix``), en el orden de la tabla y,
         dentro de cada entrada, nodo a nodo. ``additive``: quien las usa suma
         lo declarado en cada nodo (cargas y masas), así que seleccionar las dos
-        copias de un nodo separado por una interfaz es un error (revisión del plan del paso 5, T4)."""
+        copias de un nodo separado por una interfaz es un error (revisión del plan del paso 5, T4).
+        Sin ``additive`` (los apoyos), cada grado de libertad toma un solo
+        valor: el mismo grado de libertad con dos valores distintos es un error
+        (decisión D14 del ADR 0049); el mismo valor dos veces vale (una esquina
+        en dos grupos empotrados). Un nodo que dos selecciones (por coordenada
+        o por grupo) prescriben distinto, la esquina de dos bordes con
+        temperaturas distintas, lo decide una entrada por nodo, con una línea
+        del registro (:func:`~solidum.utils.node_selection.prescribed_value_decisions`)."""
         targets, problems = [], []
+        given: dict = {}        # (nodo, dof) -> [(valor, lugar, por nodo)], en orden
+        selected: dict = {}     # lugar de una selección -> ids de sus nodos
         for block, kind in blocks.items():
             entries, more = self._node_block_entries(data.get(block), block, prefix)
             problems += more
@@ -2196,7 +2270,8 @@ class YamlParser:
                 # Forma y resolución en una sola función: lo que no viene de la
                 # lectura (una etapa de un guion) también se comprueba (revisión
                 # del diff del paso 5a, V3).
-                more = self._node_entry_problems(entry, block, kind, where, set())
+                more = self._node_entry_problems(entry, block, kind, where, set(),
+                                                 in_stage=bool(prefix))
                 if more:
                     problems += more
                     continue
@@ -2209,7 +2284,21 @@ class YamlParser:
                     values = {k: v for k, v in entry.items() if k not in self._ANY_SELECTOR_KEY}
                     found, more = dof_targets(nodes, values, where)
                     targets += found
+                    if not additive:
+                        for node, dof, value in found:
+                            given.setdefault((node.id, dof), []).append(
+                                (value, where, kind == 'id'))
+                        if kind != 'id':
+                            selected[where] = {node.id for node in nodes}
                 problems += more
+        if not additive:
+            decided, more, notes = prescribed_value_decisions(given, selected)
+            problems += more
+            if decided and not problems:
+                targets = [(node, dof, value) for node, dof, value in targets
+                           if decided.get((node.id, dof), value) == value]
+                for note in notes:
+                    _log.info(f"Apoyo decidido por nodo: {note}")
         return targets, problems
 
     def _resolve_nodal_masses(self, data: dict) -> tuple[list, list]:

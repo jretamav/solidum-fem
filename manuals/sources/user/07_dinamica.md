@@ -21,7 +21,7 @@ Todos los solvers consumen la masa global que cada elemento devuelve por `comput
 
 Resuelve el problema generalizado $\mathbf K \boldsymbol\phi = \omega^2 \mathbf M \boldsymbol\phi$ con $\mathbf K$ evaluada en $\mathbf u = 0$ (régimen lineal) y $\mathbf M$ ensamblada por cuadratura consistente sobre todos los elementos. La capa algebraica (`EigenSolver`) envuelve `scipy.sparse.linalg.eigsh` con *shift-invert* en $\sigma$ (ARPACK Lanczos), de modo que basta una sola factorización de $\mathbf K - \sigma\mathbf M$ para extraer las $n$ frecuencias más bajas.
 
-**Parámetros**: `n_modes` (obligatorio), `sigma` (default 0.0; `sigma=0` extrae las frecuencias más bajas), `which` (default `"LM"`), `tolerance` (default `1.0e-9`), `lumping` (default `"consistent"`; `"lumped"` para la masa concentrada, ver *Mass lumping* al final del capítulo).
+**Parámetros**: `n_modes` (obligatorio), `sigma` (default 0.0; `sigma=0` extrae las frecuencias más bajas), `which` (default `"LM"`; estrategia de ARPACK: `LM`, `SM`, `LA`, `SA` o `BE`; otro valor es un error del archivo), `tolerance` (default `1.0e-9`), `lumping` (default `"consistent"`; `"lumped"` para la masa concentrada, ver *Mass lumping* al final del capítulo).
 
 **Salida**: instancia de `ModalResult` con `frequencies_rad`, `frequencies_hz`, `periods`, `modes` (M-ortonormales). El método `ModalResult.free_vibration(M, u0, u0_dot, t)` reconstruye analíticamente la respuesta libre no amortiguada por superposición modal.
 

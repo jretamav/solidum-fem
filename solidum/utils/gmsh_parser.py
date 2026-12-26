@@ -45,6 +45,8 @@ from solidum.core.errors import (InvalidParameterError, ModelInputError, located
                                  stopped_building)
 from solidum.logging import get_logger
 from solidum.registry import ElementRegistry
+from solidum.utils.files import read_mesh_file
+from solidum.utils.node_selection import empty_group_problem, missing_group_problem
 
 try:
     import meshio
@@ -108,8 +110,10 @@ def _match(points_from, points_to, what: str) -> list[int]:
 class GmshParser:
     """Lector de mallas generadas en Gmsh (.msh) utilizando meshio."""
 
-    def __init__(self, filepath: str):
+    def __init__(self, filepath: str, where: str | None = None):
         self.filepath = filepath
+        # Lugar del archivo en los mensajes (el lector del YAML pone 'mesh').
+        self.where = where
         self.domain = Domain()
         self._perm_cache: dict = {}
         self.n_reoriented = 0
@@ -147,7 +151,7 @@ class GmshParser:
         """
         group_specs = group_specs or {}
         _log.info(f"Leyendo malla Gmsh desde: {self.filepath} ...")
-        mesh = meshio.read(self.filepath, file_format="gmsh")
+        mesh = read_mesh_file(self.filepath, file_format="gmsh", where=self.where)
 
         unsupported = sorted({b.type for b in mesh.cells if b.type not in _CELL_REFERENCE
                               and b.type != "vertex"})
@@ -181,6 +185,20 @@ class GmshParser:
                         self.domain.physical_groups[name].update(int(k) + 1 for k in connectivity)
             for name in self.domain.physical_groups:
                 self.domain.physical_groups[name] = sorted(self.domain.physical_groups[name])
+        # Una receta para un grupo que la malla no tiene (también la receta
+        # vacía) es un dato inválido: se ignoraría sin aviso (ADR 0049, paso
+        # 6b-iii). El texto es el de todo grupo inexistente.
+        # Lo mismo para la de un grupo que existe pero no tiene celdas (una
+        # entidad en dos grupos físicos queda sólo en uno; revisión del diff
+        # del paso 6b-iii-a, AB2).
+        missing = [missing_group_problem(spec.get('where') or f"grupo {name!r}", name,
+                                         self.domain.physical_groups)
+                   if name not in self.domain.physical_groups else
+                   empty_group_problem(spec.get('where') or f"grupo {name!r}", name, "celdas")
+                   for name, spec in group_specs.items()
+                   if not self.domain.physical_group_cells.get(name)]
+        if missing:
+            raise InvalidParameterError.from_problems(missing)
 
         for i, pt in enumerate(mesh.points):
             coords = [pt[0], pt[1], pt[2]] if mesh_dim == 3 else [pt[0], pt[1]]

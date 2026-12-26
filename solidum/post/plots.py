@@ -51,6 +51,7 @@ import numpy as np
 
 from solidum.core.element_forces import COMPONENTS_OF_KIND
 from solidum.logging import get_logger
+from solidum.utils.files import ensure_folder, folder_problem
 
 _log = get_logger("post")
 
@@ -353,6 +354,8 @@ def plot_problems(output_config: dict, folder: Path, staged: bool) -> list[str]:
       ``frequency: last_step`` (sólo se escribe el final) y los
       desplazamientos en ``nodal_results`` si se filtran.
 
+    - la carpeta de ``file``: que se pueda crear (D12 del ADR 0049).
+
     ``compare`` (los resultados de otras corridas) se comprueba al dibujar
     (D2)."""
     from solidum.utils.output_writer import history_column_names
@@ -365,6 +368,9 @@ def plot_problems(output_config: dict, folder: Path, staged: bool) -> list[str]:
     for i, p in enumerate(plots):
         ctx = f"output.plots[{i}]"
         kind = p["type"]
+        problem = folder_problem(p["file"], folder, f"{ctx}.file") if p.get("file") else None
+        if problem:
+            problems.append(problem)
         if kind == "curve":
             ys = [p["y"]] if isinstance(p["y"], str) else list(p["y"])
             problems += _column_problems(ctx, {"x": [p["x"]], "y": ys}, columns, "curve")
@@ -679,13 +685,12 @@ class ResultFiles:
 
 
 def _read_vtu(path: Path):
-    import meshio
-
+    from solidum.utils.files import read_mesh_file
     from solidum.utils.vtk_exporter import ensure_meshio_cells
     ensure_meshio_cells()       # celdas de Solidum que meshio no sabe leer (Interface2D6)
     if not path.is_file():
         raise FileNotFoundError(f"No existe {path}: resuelva el modelo con write_output.")
-    m = meshio.read(str(path))
+    m = read_mesh_file(path, what="el archivo de resultados")
     kinds = {b.type for b in m.cells}
     if kinds & _CELLS_3D:
         raise ValueError(f"{path.name}: las figuras de mallas 3D todavía no están disponibles "
@@ -1550,7 +1555,7 @@ def make_plots(files: ResultFiles, plots: list, skip_missing: bool = False) -> l
     written = []
     for i, spec in enumerate(plots or []):
         out = _output_path(files, spec, i)
-        out.parent.mkdir(parents=True, exist_ok=True)
+        ensure_folder(out.parent)
         # Una figura que nombra una etapa lee los archivos de su rama; el
         # archivo de la figura sigue el nombre del modelo.
         stage = figure_stage(spec)

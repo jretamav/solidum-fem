@@ -1,0 +1,19 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: boundary_conditions_by_group[0]: prescribe T = 100 en el nodo 1, que boundary_conditions_by_coord['abajo'] ya prescribe con T = 50. Un grado de libertad no admite dos valores impuestos. En un nodo que comparten las dos selecciones (una esquina), una entrada de boundary_conditions_by_node decide el valor: {node_id: 1, T: <valor>}.
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0}
+mesh_element: Quad4Thermal
+mesh_thickness: 0.3
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 4}, y: {length: 1, n: 2}}
+    groups:
+      izq: "near(x, 0)"
+boundary_conditions_by_group:
+  - {group_name: izq, T: 100.0}
+boundary_conditions_by_coord:
+  abajo: {coord: y, val: 0.0, T: 50.0, tol: 1.0e-6}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

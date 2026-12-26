@@ -21,6 +21,7 @@ from pathlib import Path
 
 from solidum.core.errors import InvalidParameterError, missing_dependency_text
 from solidum.logging import get_logger
+from solidum.utils.files import ensure_folder, folder_problem
 
 _log = get_logger("mesh.gmsh")
 
@@ -58,8 +59,11 @@ class GeometryMeshOptions:
     serendipity: bool = True
 
 
-def validate_geometry_block(block: dict, ctx: str = "mesh") -> list[str]:
-    """Errores de forma del bloque ``mesh`` con ``geometry`` (sin abrir Gmsh)."""
+def validate_geometry_block(block: dict, ctx: str = "mesh", base_dir=None) -> list[str]:
+    """Errores de forma del bloque ``mesh`` con ``geometry`` (sin abrir Gmsh).
+    Con ``base_dir`` (la carpeta del YAML), también la carpeta de ``output``
+    que no se podría crear (D12 del ADR 0049; revisión del diff del paso
+    6b-iii-a, AB1)."""
     errors = []
     unknown = set(block) - set(GEOMETRY_KEYS)
     if unknown:
@@ -83,6 +87,10 @@ def validate_geometry_block(block: dict, ctx: str = "mesh") -> list[str]:
     out = block.get("output")
     if out is not None and (not isinstance(out, str) or not out.lower().endswith(".msh")):
         errors.append(f"{ctx}.output: se esperaba la ruta de un archivo .msh, no {out!r}.")
+    elif out is not None and base_dir is not None:
+        problem = folder_problem(out, base_dir, f"{ctx}.output")
+        if problem:
+            errors.append(problem)
     return errors
 
 
@@ -94,6 +102,15 @@ def options_from_block(block: dict, base_dir: Path) -> GeometryMeshOptions:
         parameters={k: float(v) for k, v in (block.get("parameters") or {}).items()},
         order=int(block.get("order", 1)), element_shape=block.get("element_shape", "tri"),
         serendipity=bool(block.get("serendipity", True)))
+
+
+def _gmsh_detail(exc: Exception) -> str:
+    """El texto de Gmsh sin la ruta completa del archivo que la antecede
+    (``'C:\\...\\g.geo', line 0: syntax error (un)`` → ``line 0: syntax
+    error (un)``)."""
+    text = str(exc)
+    match = re.match(r"^'[^']*',\s*(.*)$", text)
+    return (match.group(1) if match else text).rstrip(".") + "."
 
 
 def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
@@ -117,8 +134,13 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
         gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
         for name, value in opts.parameters.items():
             gmsh.parser.setNumber(name, [value])
-        gmsh.merge(str(opts.geometry))
-        gmsh.model.geo.synchronize()
+        try:
+            gmsh.merge(str(opts.geometry))
+            gmsh.model.geo.synchronize()
+        except Exception as exc:  # captura: biblioteca externa, Gmsh señala un .geo que no puede leer con Exception
+            raise InvalidParameterError(
+                f"mesh.geometry: Gmsh no puede leer {opts.geometry.name}: {_gmsh_detail(exc)}"
+            ) from None
         if opts.element_shape == "quad":
             gmsh.option.setNumber("Mesh.RecombineAll", 1)
             gmsh.option.setNumber("Mesh.Algorithm", 8)          # Frontal-Delaunay para cuadriláteros
@@ -126,11 +148,21 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
         dim = max((d for d, _ in gmsh.model.getEntities()), default=0)
         if dim < 2:
             raise InvalidParameterError(f"mesh.geometry: {opts.geometry.name} no define superficies ni volúmenes.")
-        gmsh.model.mesh.generate(dim)
-        if opts.order == 2:
-            gmsh.option.setNumber("Mesh.SecondOrderIncomplete", 1 if opts.serendipity else 0)
-            gmsh.model.mesh.setOrder(2)
-        opts.output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            gmsh.model.mesh.generate(dim)
+            if opts.order == 2:
+                gmsh.option.setNumber("Mesh.SecondOrderIncomplete", 1 if opts.serendipity else 0)
+                gmsh.model.mesh.setOrder(2)
+        except Exception as exc:  # captura: biblioteca externa, Gmsh señala una geometría que no puede mallar con Exception
+            # La causa puede ser la geometría o un parámetro (un tamaño de
+            # elemento negativo): el texto nombra el bloque y los parámetros
+            # (revisión del diff del paso 6b-iii-a, AB6d).
+            given = ", ".join(f"{k}: {v:g}" for k, v in opts.parameters.items())
+            given = f" con mesh.parameters {{{given}}}" if given else ""
+            raise InvalidParameterError(
+                f"mesh: Gmsh no puede mallar {opts.geometry.name}{given}: {_gmsh_detail(exc)}"
+            ) from None
+        ensure_folder(opts.output.parent)
         gmsh.write(str(opts.output))
         used = {k: float(gmsh.parser.getNumber(k)[0]) for k in opts.parameters}
         _log.info(f"Malla generada con Gmsh {gmsh.__version__} desde {opts.geometry.name} "

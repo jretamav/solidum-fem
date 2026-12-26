@@ -1,0 +1,16 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: output.file_name: no se puede crear la carpeta de 'h12_carpeta_de_salida_bajo_un_archivo.yaml/m': 'h12_carpeta_de_salida_bajo_un_archivo.yaml' es un archivo, no una carpeta.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11}
+elements:
+  - {id: 1, type: Frame2DEuler, nodes: [1, 2], material: 1, A: 0.01, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads_by_node:
+  - {node_id: 2, uy: -1000.0}
+solver: {type: LinearSolver}
+output: {file_name: h12_carpeta_de_salida_bajo_un_archivo.yaml/m}

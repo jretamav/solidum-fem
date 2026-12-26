@@ -195,9 +195,10 @@ Physical Curve("Apoyo") = {6};
 """
 
 
-def _dos_bloques(tmp_path, carga: str, der: str = "kinematics: small_strain"):
-    """Dos bloques; el izquierdo TL y el derecho según ``der``; la presión
-    ``carga`` sobre el techo de los dos."""
+def _dos_bloques(tmp_path, carga: str, der: str = ", kinematics: small_strain"):
+    """Dos bloques; el izquierdo TL y el derecho según ``der``, lo que se
+    añade a su receta (vacío: TL, como el izquierdo); la presión ``carga``
+    sobre el techo de los dos."""
     (tmp_path / "dos.geo").write_text(DOS_BLOQUES, encoding="utf-8")
     ruta = tmp_path / "dos.yaml"
     ruta.write_text(
@@ -207,7 +208,7 @@ def _dos_bloques(tmp_path, carga: str, der: str = "kinematics: small_strain"):
         "mesh_kinematics: total_lagrangian\n"
         "mesh_physical_groups:\n"
         "  Izq: {material: 1}\n"
-        f"  Der: {{material: 1, {der}}}\n"
+        f"  Der: {{material: 1{der}}}\n"
         "boundary_conditions_by_group:\n  Apoyo: {ux: 0.0, uy: 0.0}\n"
         f"tractions_by_group:\n  Techo: {{{carga}}}\n"
         "solver: {type: NonlinearSolver, num_steps: 2}\n", encoding="utf-8")
@@ -225,7 +226,7 @@ def test_a_group_with_tl_and_linear_faces_needs_an_explicit_follower(tmp_path):
     with pytest.raises(YamlValidationError, match="follower: true sobre el elemento"):
         _dos_bloques(tmp_path, "pressure: 1.0, follower: true")
     # Con los dos bloques TL, el grupo es seguidor.
-    model = _dos_bloques(tmp_path, "pressure: 1.0", der="material: 1")
+    model = _dos_bloques(tmp_path, "pressure: 1.0", der="")
     assert isinstance(model.parser.get_external_forces(), FollowerLoad)
 
 

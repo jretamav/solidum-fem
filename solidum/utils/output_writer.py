@@ -82,6 +82,7 @@ from solidum.core.point_quantity import (
     point_quantity,
 )
 from solidum.utils.element_selection import pad3, select_elements
+from solidum.utils.files import ensure_folder, folder_problem
 from solidum.core.element import converts_own_state, defines_nodal_forces
 from solidum.logging import get_logger
 from solidum.math.batch.postprocess import OutputPlan
@@ -648,7 +649,8 @@ def output_problems(domain, output_config, folder, context: WriterContext) -> li
     ``nodal_results`` y ``element_results``, los diagramas en un análisis que
     no es estático, cada columna de la historia (sus nodos o elementos, el
     grado de libertad, la reacción, las energías), los ids de
-    ``text_export`` y las figuras (:func:`solidum.post.plots.plot_problems`).
+    ``text_export``, las figuras (:func:`solidum.post.plots.plot_problems`) y
+    las carpetas de salida que no se podrían crear (D12).
     La llaman la lectura (fase vi) y :class:`OutputWriter` al crearse: los dos
     dicen lo mismo. ``folder`` es la carpeta del YAML (los archivos de
     ``reference`` de las figuras son relativos a ella). Lo que sólo se sabe
@@ -659,6 +661,14 @@ def output_problems(domain, output_config, folder, context: WriterContext) -> li
     if problems:
         return problems
     from solidum.post.plots import model_plot_problems, plot_problems
+    # Las carpetas que se crearían al escribir (D12): una que no se puede
+    # crear sale aquí, con su clave, no al escribir (revisión del diff del
+    # paso 6b-iii-a, AB1). Las de las figuras, en plot_problems.
+    for where, path in (("output.file_name", cfg.get("file_name")),
+                        ("output.history.file", (cfg.get("history") or {}).get("file"))):
+        problem = folder_problem(path, folder, where) if path else None
+        if problem:
+            problems.append(problem)
     problems += _field_problems(domain, cfg.get("results") or {})
     problems += _diagram_problems(cfg, context)
     problems += _history_problems(domain, cfg.get("history"), context)
@@ -1095,6 +1105,9 @@ class OutputWriter:
         if self.branch:
             self.base_name = f"{self.base_name}_{self.branch}"
         self.base = str(self.base_dir / self.base_name)
+        # La carpeta de los resultados se crea si no existe (decisión D12 del
+        # ADR 0049); la de la historia, abajo.
+        ensure_folder(Path(self.base).parent)
         # Estado base de una rama, ``(U, t)``: su primera fila, que se escribe
         # con el primer paso (la base ya está instalada; ADR 0048 punto 10).
         self._pending_start = None
@@ -1229,6 +1242,7 @@ class OutputWriter:
         if self.columns:
             self.history_path = self.base_dir / (self.history_file
                                                  or f"{self.base_name}_historia.csv")
+            ensure_folder(self.history_path.parent)
             if self.branch:
                 self._history_header_pending = True
             else:

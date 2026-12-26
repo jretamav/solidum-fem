@@ -110,3 +110,7 @@ include = ["solidum*"]
 # (2026-11-17). Para una sola prueba con depurador: `-n 0`. Los hilos internos
 # de cada proceso se limitan en conftest.py.
 addopts = "-n auto --dist worksteal"
+# Sólo `tests/`: desde la raíz, pytest recogía también las copias de pruebas
+# de los prototipos de `informes/` (fuera de Git; 2026-12-26). El CI, que no
+# tiene `informes/`, recoge lo mismo.
+testpaths = ["tests"]

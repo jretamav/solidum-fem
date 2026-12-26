@@ -1,0 +1,16 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: mesh: no se puede leer la malla 'vacia.msh': el archivo está incompleto o dañado, o no es del formato esperado.
+# archivos: tests/data/inventario_adr0049/archivos/vacia.msh
+mesh: vacia.msh
+mesh_element: Quad4
+mesh_material: 1
+mesh_thickness: 0.1
+materials:
+  - {id: 1, type: Elastic2D, E: 2.0e11, nu: 0.3, hypothesis: plane_stress}
+boundary_conditions_by_group:
+  - {group_name: Izquierda, ux: 0.0, uy: 0.0}
+point_loads_by_group:
+  Derecha: {ux: 1.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

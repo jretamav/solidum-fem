@@ -18,20 +18,31 @@ lector, paso 3; los solvers y las etapas, paso 4; los apoyos, las cargas, las
 masas y los módulos de usuario, paso 5a; la salida, paso 5b; la familia de un
 módulo de usuario y el nodo raíz, paso 6b-i) hasta el completo (paso 6b-ii).
 
+Oráculos de lo que se acepta en silencio (paso 6b-iii; revisión del plan,
+B8b y O1-O5): un texto desconocido (``"zz_desconocido"``, ``"zz/m"``,
+``"m.yaml/zz"``) que termina en código 0 en una clave que no es de texto
+libre (:data:`FREE_TEXT_KEYS`, salvo la que nombra un archivo de entrada) es
+un fallo: una opción enumerada que no se comprueba; una ruta de salida que
+pasa por un archivo (``"m.yaml/zz"``) también; una sección escrita dos veces en el mismo archivo, un mapa por
+grupo con un grupo que el modelo no tiene y un archivo de entrada cortado,
+vacío o con basura deben dar código 2 (el cortado, nunca una traza). Las
+bases leen también una geometría de Gmsh y un CSV de referencia (B9).
+
 Cada mutación tiene un tiempo máximo (``faulthandler``): un cuelgue termina el
 proceso con la traza de dónde estaba. Cada modelo base se corre antes una vez
 sin límite (compila Numba).
 
-Tiempo medido (2026-12-25, paso 6b-i, estación de la FES, ``-n auto``): el
-archivo completo, 405 pruebas (``output`` y ``stages`` partidos por su clave
+Tiempo medido (2026-12-26, paso 6b-iii, estación de la FES, ``-n auto``): el
+archivo completo, 441 pruebas (``output`` y ``stages`` partidos por su clave
 de segundo nivel, :data:`SPLIT`; el nodo raíz de cada base, una prueba),
-tarda unos 56 s de reloj (la base de la salida dibuja sus figuras en cada
+tarda unos 62 s de reloj (la base de la salida dibuja sus figuras en cada
 mutación).
 """
 from __future__ import annotations
 
 import copy
 import faulthandler
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -44,6 +55,10 @@ from solidum.utils.yaml_parser import YamlParser, _SolidumLoader
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACA = ROOT / "examples" / "placa.msh"
+#: Archivos de entrada de las bases del paso 6b-iii: una geometría de Gmsh y
+#: el CSV de referencia de una figura (revisión del plan del paso 6b-iii, B9).
+GEO = ROOT / "tests" / "data" / "gmsh" / "placa.geo"
+REFERENCIA = ROOT / "tests" / "data" / "barrido_paso6" / "referencia.csv"
 
 #: Límite por mutación (s): sólo para detectar cuelgues; holgado.
 LIMIT_S = 120
@@ -242,6 +257,56 @@ for _ruta in sorted(BASES_PASO5.glob("*.yaml")):
 #: Hoy, la familia ``crack_trackers`` de ``discontinuities``.
 for _ruta in sorted((ROOT / "tests" / "user").glob("*/data/barrido/*.yaml")):
     BASES[f"u_{_ruta.parents[2].name}_{_ruta.stem}"] = _ruta.read_text(encoding="utf-8")
+#: Modelos base del paso 6b-iii (B9): archivos de entrada que nombra el YAML
+#: (una geometría que malla Gmsh y el CSV de referencia de una figura), para
+#: que el barrido mute su ruta y :func:`test_un_archivo_de_entrada_cortado_vacio_o_con_basura_no_termina_con_traza`
+#: los corrompa.
+BASES["p6_geometria_gmsh"] = f"""
+mesh: {{geometry: {GEO.as_posix()}, output: malla.msh, parameters: {{h: 0.5}}}}
+mesh_element: Tri3
+mesh_material: 1
+mesh_thickness: 0.1
+mesh_physical_groups:
+  Placa: {{thickness: 0.2}}
+materials:
+  - {{id: 1, type: Elastic2D, E: 200.0e9, nu: 0.3}}
+boundary_conditions_by_group:
+  - {{group_name: Izquierda, ux: 0.0, uy: 0.0}}
+point_loads_by_group:
+  Derecha: {{ux: 1.0}}
+solver: {{type: LinearSolver}}
+output: {{file_name: m, log_level: ERROR}}
+"""
+BASES["p6_referencia_csv"] = f"""
+nodes:
+  - {{id: 1, coords: [0.0, 0.0]}}
+  - {{id: 2, coords: [1.0, 0.0]}}
+materials:
+  - {{id: 1, type: Elastic1D, E: 1000.0}}
+elements:
+  - {{id: 1, type: Truss2D, material: 1, A: 1.0, nodes: [1, 2]}}
+boundary_conditions_by_node:
+  - {{node_id: 1, ux: 0.0, uy: 0.0}}
+  - {{node_id: 2, uy: 0.0}}
+point_loads_by_node:
+  - {{node_id: 2, ux: 10.0}}
+solver: {{type: NonlinearSolver, num_steps: 2}}
+output:
+  file_name: m
+  log_level: ERROR
+  history:
+    file: historias/h.csv
+    columns:
+      - {{name: u, displacement: {{node: 2, dof: ux}}}}
+      - {{name: P, reaction: {{node: 1, dof: ux}}, scale: -1}}
+  plots:
+    - type: curve
+      file: curva
+      x: u
+      y: P
+      reference:
+        - {{file: {REFERENCIA.as_posix()}, x: u, y: P, label: referencia}}
+"""
 
 #: Etiqueta del nodo raíz en las mutaciones (``raíz.-nodes``) y en los ids de
 #: las pruebas; su subárbol es ``()``.
@@ -421,7 +486,21 @@ def _known_bug(model: str, label: str) -> str | None:
 
 
 NUM = ["abc", float("nan"), float("inf"), -1, 0, 3.5, 1e308, True, None, [1, 2], {"a": 1}]
-STR = [7, "zz_desconocido", None, [], {}]
+#: ``"zz/m"``: un texto con forma de ruta en una carpeta que no existe (paso
+#: 6b-iii, O5): en una ruta de salida, Solidum crea la carpeta (D12).
+#: ``"m.yaml/zz"``: una ruta que pasa por un archivo (el YAML de la mutación):
+#: en una ruta de salida es un dato inválido, al leer (revisión del diff del
+#: paso 6b-iii-a, AB1).
+UNDER_A_FILE = "m.yaml/zz"
+STR = [7, "zz_desconocido", "zz/m", UNDER_A_FILE, None, [], {}]
+#: Textos desconocidos (:data:`STR`) que un dato de texto no puede aceptar con
+#: código 0, salvo un texto libre (paso 6b-iii, B8: una opción enumerada que
+#: se valida sólo en el camino que la usa).
+UNKNOWN_TEXTS = ("zz_desconocido", "zz/m", UNDER_A_FILE)
+#: Claves de texto libre, las únicas donde un texto cualquiera es válido:
+#: nombres (que se definen ahí), rótulos de las figuras y rutas de salida.
+#: Una clave nueva que acepta cualquier texto entra aquí a sabiendas.
+FREE_TEXT_KEYS = ("name", "file_name", "file", "labels", "xlabel", "ylabel", "label")
 BOOL = ["abc", 2]
 CONT = ["abc", 5, None]
 
@@ -435,7 +514,45 @@ def _dump(data) -> str:
 
 
 def _available(model: str) -> bool:
-    return model != "gmsh_grupos" or PLACA.is_file()
+    if model == "gmsh_grupos":
+        return PLACA.is_file()
+    if model == "p6_geometria_gmsh":
+        return importlib.util.find_spec("gmsh") is not None
+    if model == "p6_referencia_csv":
+        return importlib.util.find_spec("matplotlib") is not None
+    return True
+
+
+def _route_value(data, label: str):
+    """El valor de ``data`` en la ruta de una etiqueta (``None`` si la ruta
+    no se puede seguir, p. ej. una clave con un punto)."""
+    node = data
+    for part in label.rsplit(".=", 1)[0].split("."):
+        if isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        elif isinstance(node, dict) and part in node:
+            node = node[part]
+        else:
+            return None
+    return node
+
+
+def _free_text(base, label: str) -> bool:
+    """La mutación cae en una clave de texto libre (:data:`FREE_TEXT_KEYS`)
+    que no nombra un archivo de entrada: una clave ``file`` cuyo valor en la
+    base es un archivo que existe (la referencia de una figura) no es libre
+    (revisión del diff del paso 6b-iii-a, AB8)."""
+    if _last_key(label) not in FREE_TEXT_KEYS:
+        return False
+    original = _route_value(base, label)
+    return not (isinstance(original, str) and Path(original).is_file())
+
+
+def _last_key(label: str) -> str:
+    """La última clave (no un índice) de la ruta de una etiqueta:
+    ``plots.0.labels.0.='zz'`` → ``labels``."""
+    route = label.rsplit(".=", 1)[0].split(".")
+    return next((k for k in reversed(route) if not k.isdigit()), "")
 
 
 def _nodes(obj, route=()):
@@ -624,7 +741,7 @@ def _params():
     for model, text in BASES.items():
         for subtree in _subtrees(_load(text)):
             marks = () if _available(model) else (
-                pytest.mark.skip(reason="examples/placa.msh no disponible"),)
+                pytest.mark.skip(reason=f"{model}: archivo o dependencia no disponible"),)
             name = ".".join(map(str, subtree)) or ROOT_LABEL
             out.append(pytest.param(model, subtree, id=f"{model}-{name}", marks=marks))
     return out
@@ -632,7 +749,7 @@ def _params():
 
 @pytest.mark.parametrize("model", [
     pytest.param(m, marks=() if _available(m) else (
-        pytest.mark.skip(reason="examples/placa.msh no disponible"),)) for m in BASES])
+        pytest.mark.skip(reason=f"{m}: archivo o dependencia no disponible"),)) for m in BASES])
 def test_cada_modelo_base_del_barrido_termina_con_resultado(model, tmp_path):
     code, exc = _run(BASES[model], tmp_path)
     assert exc is None, f"{model}: {type(exc).__name__}: {exc}"
@@ -701,6 +818,14 @@ def test_toda_mutacion_termina_en_resultado_dato_invalido_o_analisis_detenido(
                                 f"{str(exc).splitlines()[0][:200] if str(exc) else ''}")
         elif code not in (0, 2, 3):
             failures.append(f"{model}: {label} -> código {code}")
+        elif (code == 0 and label.endswith(tuple(f".={t!r}" for t in UNKNOWN_TEXTS))
+              and not _free_text(base, label)):
+            failures.append(f"{model}: {label} -> código 0: un texto desconocido aceptado "
+                            f"(¿una opción que se valida sólo en el camino que la usa?)")
+        elif (code == 0 and label.endswith(f".={UNDER_A_FILE!r}")
+              and _last_key(label) in ("file_name", "file")):
+            failures.append(f"{model}: {label} -> código 0: una ruta de salida que pasa por "
+                            f"un archivo aceptada al leer")
         for text in late:
             if text.startswith("[D3]") or not any(mark in text for mark in LATE_NETWORK):
                 failures.append(f"{model}: {label} -> la lectura lo aceptó y el cálculo lo "
@@ -948,3 +1073,114 @@ def test_una_referencia_a_un_id_de_otra_familia_es_un_dato_invalido(
     err = capsys.readouterr().err
     assert code == 2, err
     assert text in err, err
+
+
+# ---------------------------------------------------------------------------
+# Oráculos del paso 6b-iii: aceptaciones en silencio que el barrido no ve con
+# los códigos (una mutación cuyo resultado correcto nunca es 0).
+# ---------------------------------------------------------------------------
+
+def test_una_seccion_escrita_dos_veces_es_un_dato_invalido(tmp_path, capsys):
+    """Cada sección de primer nivel de cada base, escrita otra vez al final del
+    archivo (O1): código 2 con la línea de las dos. Antes, PyYAML conservaba
+    la última en silencio (código 0)."""
+    failures, count = [], 0
+    for model, text in BASES.items():
+        if not _available(model):
+            continue
+        for key, value in _load(text).items():
+            count += 1
+            code, exc = _run(text + "\n" + _dump({key: value}), tmp_path)
+            err = capsys.readouterr().err
+            if exc is not None or code != 2 or f"la clave '{key}' está repetida" not in err:
+                failures.append(f"{model}: {key} -> {code} {exc or err.strip()[:150]}")
+    assert count > 0
+    assert not failures, f"{len(failures)} de {count}:\n" + "\n".join(failures[:20])
+
+
+def _group_keyed_maps(data, groups):
+    """``(ruta, clave)`` de los mapas cuyas claves son todas grupos del modelo
+    (``*_by_group``, ``mesh_physical_groups``…), fuera de ``mesh``, donde se
+    definen los grupos de una malla por bloques."""
+    for route, v in _nodes(data):
+        if route[:1] == ("mesh",) or not isinstance(v, dict) or not v:
+            continue
+        if all(isinstance(k, str) and k in groups for k in v):
+            for k in v:
+                yield route, k
+
+
+def test_un_mapa_por_grupo_con_un_grupo_que_el_modelo_no_tiene_es_un_dato_invalido(
+        tmp_path, capsys):
+    """Cada clave de un mapa por nombre de grupo, renombrada a un grupo que
+    el modelo no tiene (O4): código 2. Los mapas se derivan de los grupos del
+    modelo construido, no de una lista. Antes, la receta de un grupo de Gmsh
+    inexistente se ignoraba (código 0)."""
+    failures, count = [], 0
+    for model, text in BASES.items():
+        if not _available(model):
+            continue
+        (tmp_path / "m.yaml").write_text(text, encoding="utf-8")
+        try:
+            domain = solidum.load_yaml(tmp_path / "m.yaml").domain
+            groups = set(getattr(domain, "physical_groups", None) or {})
+        finally:
+            capsys.readouterr()
+        data = _load(text)
+        for route, key in _group_keyed_maps(data, groups):
+            count += 1
+            parent = data
+            for k in route:
+                parent = parent[k]
+            renamed = {("zz_grupo" if k == key else k): v for k, v in parent.items()}
+            code, exc = _run(_dump(_put(data, route, renamed) if route else renamed), tmp_path)
+            err = capsys.readouterr().err
+            if exc is not None or code != 2 or "zz_grupo" not in err:
+                label = ".".join(map(str, route))
+                failures.append(f"{model}: {label}.{key} -> {code} {exc or err.strip()[:150]}")
+    assert count > 0
+    assert not failures, f"{len(failures)} de {count}:\n" + "\n".join(failures[:20])
+
+
+#: Corrupciones de un archivo de entrada (O5): cortado a la mitad, vacío y con
+#: bytes que no son de ningún formato de texto.
+CORRUPTIONS = {
+    "cortado": lambda raw: raw[: len(raw) // 2],
+    "vacío": lambda raw: b"",
+    "basura": lambda raw: b"\x00\xff\xfezz\x00" * 8,
+}
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_un_archivo_de_entrada_cortado_vacio_o_con_basura_no_termina_con_traza(tmp_path):
+    """Los archivos que nombra cada base (las hojas de texto que son un archivo
+    existente: la malla, la geometría, el CSV de referencia; sin lista),
+    cortados, vacíos o con basura (O5): nunca código 1 ni una excepción (meshio
+    responde a un archivo vacío con ``sys.exit``, que también cuenta). Vacío o
+    con basura, el resultado correcto es siempre un dato inválido (código 2);
+    cortado puede ser todavía un archivo válido (un CSV con menos filas)."""
+    failures, count = [], 0
+    for model, text in BASES.items():
+        if not _available(model):
+            continue
+        data = _load(text)
+        for route, value in _nodes(data):
+            if not isinstance(value, str) or not Path(value).is_absolute() \
+                    or not Path(value).is_file():
+                continue
+            raw = Path(value).read_bytes()
+            for name, corrupt in CORRUPTIONS.items():
+                count += 1
+                copy_path = tmp_path / f"corrupto{Path(value).suffix}"
+                copy_path.write_bytes(corrupt(raw))
+                try:
+                    code, exc = _run(_dump(_put(data, route, copy_path.as_posix())), tmp_path)
+                except SystemExit as stop:  # meshio: el proceso terminaría
+                    code, exc = None, stop
+                label = f"{model}: {'.'.join(map(str, route))} {name}"
+                if exc is not None:
+                    failures.append(f"{label} -> {type(exc).__name__}: {exc}")
+                elif code == 1 or (name != "cortado" and code != 2):
+                    failures.append(f"{label} -> código {code}")
+    assert count > 0
+    assert not failures, f"{len(failures)} de {count}:\n" + "\n".join(failures)

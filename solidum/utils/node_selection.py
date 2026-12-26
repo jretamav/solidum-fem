@@ -43,6 +43,16 @@ def missing_group_problem(where: str, name, available) -> str:
     return f"{where}: no existe el grupo {name!r}; los grupos del modelo son {sorted(available)}."
 
 
+def empty_group_problem(where: str, name, what: str = "nodos") -> str:
+    """Texto de un grupo que existe pero está vacío: lo que se le aplica no
+    llegaría a ningún nodo o celda, sin aviso (revisión del diff del paso
+    6b-iii-a del ADR 0049, AB2). La causa conocida es la de Gmsh: una entidad
+    en dos grupos físicos queda en uno solo al leer la malla."""
+    return (f"{where}: el grupo {name!r} no tiene {what} en la malla. En una malla de Gmsh, "
+            f"una entidad que está en dos grupos físicos queda sólo en uno de ellos al "
+            f"leerla: dé a cada entidad un solo grupo físico.")
+
+
 def nodes_by_id(domain, node_id, where: str) -> tuple[list, list]:
     """El nodo ``node_id``."""
     node = domain.get_node(node_id)
@@ -91,6 +101,8 @@ def nodes_by_group(domain, group_name, where: str) -> tuple[list, list]:
     groups = getattr(domain, 'physical_groups', None) or {}
     if group_name not in groups:
         return [], [missing_group_problem(where, group_name, groups)]
+    if not groups[group_name]:
+        return [], [empty_group_problem(where, group_name)]
     return [domain.get_node(nid) for nid in groups[group_name]], []
 
 
@@ -166,3 +178,95 @@ def dof_targets(nodes: list, values: dict, where: str) -> tuple[list, list]:
         return [], [f"{where}: {len(bad)} nodos no tienen el grado de libertad {names} (el "
                     f"nodo {bad[0].id} tiene {sorted(bad[0].dofs)})."]
     return [(n, dof, float(v)) for n in nodes for dof, v in values.items()], []
+
+
+# ---------------------------------------------------------------------------
+# Un grado de libertad, un valor impuesto (decisión D14 del ADR 0049)
+# ---------------------------------------------------------------------------
+
+def _value_text(value) -> str:
+    """El valor con ``:g`` si basta para distinguirlo; si no, con todas sus
+    cifras (``0.0100000001`` no sale como ``0.01``; revisión del diff del
+    paso 6b-iii-a, AB4)."""
+    short = f"{value:g}"
+    return short if float(short) == float(value) else repr(float(value))
+
+
+def _prescribed_twice_problem(place: str, where: str, items: list, corner: bool) -> str:
+    """Texto de la entrada ``where`` que prescribe grados de libertad que
+    ``place`` ya prescribió con otro valor: uno por par de entradas, no por
+    nodo (un grupo puede tener cientos). ``corner``: las dos son selecciones
+    (por coordenada o por grupo) que sólo comparten una parte de sus nodos
+    (una esquina) y ninguna entrada por nodo los decide; el texto dice cómo
+    hacerlo, sin recomendar un valor (revisión del diff del paso 6b-iii-a,
+    AB5)."""
+    node_id, dof, before, value = items[0]
+    if len(items) == 1:
+        text = (f"{where}: prescribe {dof} = {_value_text(value)} en el nodo {node_id}, que "
+                f"{place} ya prescribe con {dof} = {_value_text(before)}. Un grado de libertad "
+                f"no admite dos valores impuestos.")
+    else:
+        text = (f"{where}: prescribe en {len(items)} grados de libertad valores distintos de "
+                f"los que les da {place} (el primero, {dof} del nodo {node_id}: "
+                f"{_value_text(before)} y {_value_text(value)}). Un grado de libertad no admite "
+                f"dos valores impuestos.")
+    if corner:
+        text += (f" En un nodo que comparten las dos selecciones (una esquina), una entrada "
+                 f"de boundary_conditions_by_node decide el valor: "
+                 f"{{node_id: {node_id}, {dof}: <valor>}}.")
+    return text
+
+
+def prescribed_value_decisions(given: dict, selected: dict) -> tuple[dict, list, list]:
+    """Valor de cada grado de libertad de apoyo que dos entradas prescriben
+    distinto, dentro de un análisis (decisión D14 del ADR 0049, con la esquina
+    del 2026-12-26).
+
+    ``given``: ``(nodo, dof) -> [(valor, lugar, por nodo)]`` en el orden de
+    la lectura; ``selected``: ``lugar -> ids de los nodos`` de cada selección
+    (por coordenada o por grupo). Dos selecciones que dan valores distintos a
+    un nodo que comparten, la esquina de dos bordes, son un error salvo que
+    una entrada por nodo lo decida; entonces queda su valor. Una entrada por
+    nodo frente a una sola selección con otro valor (el empotrado más
+    ``uy: 0.01`` en el mismo nodo) sigue siendo un error: no hay nada que
+    decidir, sólo dos datos que se contradicen.
+
+    Devuelve ``(decididos, problemas, notas)``: ``(nodo, dof) -> valor`` de la
+    entrada por nodo, los textos de error y las líneas del registro."""
+    clashes: dict = {}      # (lugar anterior, lugar, sin entrada por nodo) -> [(nodo, dof, antes, valor)]
+    decided: dict = {}      # (nodo, dof) -> valor de la entrada por nodo
+    chosen: dict = {}       # lugar de la entrada por nodo -> [(nodo, dof, valor, selecciones)]
+    for (node_id, dof), entries in given.items():
+        if len({value for value, _, _ in entries}) == 1:
+            continue
+        by_node = [(value, where) for value, where, by_id in entries if by_id]
+        selections = [(value, where) for value, where, by_id in entries if not by_id]
+        if (by_node and len({value for value, _ in by_node}) == 1
+                and len({value for value, _ in selections}) > 1):
+            value, where = by_node[0]
+            decided[(node_id, dof)] = value
+            chosen.setdefault(where, []).append((node_id, dof, value, selections))
+            continue
+        before, place, _ = entries[0]
+        for value, where, _ in entries[1:]:
+            if value != before:
+                clashes.setdefault((place, where, not by_node), []).append(
+                    (node_id, dof, before, value))
+    problems = []
+    for (place, where, unresolved), items in clashes.items():
+        shared = {node_id for node_id, *_ in items}
+        corner = (unresolved and place in selected and where in selected
+                  and shared < selected[place] and shared < selected[where])
+        problems.append(_prescribed_twice_problem(place, where, items, corner))
+    notes = []
+    for where, items in chosen.items():
+        node_id, dof, value, selections = items[0]
+        others = " y ".join(f"{place} da {_value_text(other)}" for other, place in selections)
+        if len(items) == 1:
+            notes.append(f"{where}: {dof} = {_value_text(value)} en el nodo {node_id}, "
+                         f"donde {others}.")
+        else:
+            notes.append(f"{where}: decide {len(items)} grados de libertad que las selecciones "
+                         f"prescriben distinto (el primero, {dof} = {_value_text(value)} en el "
+                         f"nodo {node_id}, donde {others}).")
+    return decided, problems, notes

@@ -124,6 +124,10 @@ def n_modes_problem(n_modes: int, n_free: int) -> str | None:
             f"(= número de grados de libertad libres).")
 
 
+#: Estrategias de ``scipy.sparse.linalg.eigsh`` para un problema simétrico.
+ARPACK_WHICH = ("LM", "SM", "LA", "SA", "BE")
+
+
 class EigenSolver:
     """Solver de autovalor generalizado simétrico, real y positivo (semi)definido.
 
@@ -154,6 +158,13 @@ class EigenSolver:
         tol: float = 1.0e-9,
     ) -> None:
         self.sigma = float(sigma)
+        # Una opción enumerada se comprueba al construir, junto a la llamada
+        # que la usa: cualquier análisis que construya este solver la tiene
+        # (ADR 0049, paso 6b-iii; revisión del diff, AB7).
+        if which not in ARPACK_WHICH:
+            raise InvalidParameterError(
+                f"which: se admite {' | '.join(ARPACK_WHICH)} (estrategia de ARPACK), "
+                f"no {which!r}.")
         self.which = str(which)
         self.tol = float(tol)
         # ``False`` si ARPACK se detuvo sin converger todos los modos pedidos

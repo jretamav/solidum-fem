@@ -167,27 +167,108 @@ def test_el_comando_da_codigo_2_sin_escribir_resultados(tmp_path):
 
 def test_los_apoyos_de_una_etapa_se_aplican_desde_lo_resuelto_al_leer(tmp_path):
     """El cálculo no vuelve a resolver los apoyos de las etapas: aplica las
-    ternas de la lectura, en su orden (``fix_dof``: el último gana)."""
+    ternas de la lectura."""
     text = ETAPAS.replace("      point_loads_by_node: [{node_id: 99, uy: -0.001}]\n", "") \
         .replace("      point_loads_by_coord: {borde: {coord: y, val: 7.0, uy: -0.001}}\n", "") \
         .replace("      - {group_name: Nada, ux: 0.0}\n",
                  "      - {group_name: der, ux: 0.001}\n"
                  "    boundary_conditions_by_coord:\n"
-                 "      x_max: {ux: 0.002}\n") \
+                 "      x_max: {uy: 0.002}\n") \
         .replace("    loads:\n    boundary", "    boundary")
     model = solidum.load_yaml(str(_yaml(tmp_path, text)))
     parser = model.parser
     targets = parser._stage_bc_targets[1]
     assert {(n.id, d) for n, d, _ in targets} == parser._stage_prescribed[1]
     assert parser.stage_prescribed_dofs() >= parser._stage_prescribed[1]
-    # El orden de aplicación es el de antes: por nodo, por coordenada, por
-    # grupo; sobre los mismos nodos (x = 2) gana el grupo, el último. Se quita
-    # el grupo del modelo después de leer: si el cálculo volviera a resolver
-    # los apoyos, fallaría (revisión del diff del paso 5a, V6).
+    # Se quita el grupo del modelo después de leer: si el cálculo volviera a
+    # resolver los apoyos, fallaría (revisión del diff del paso 5a, V6). Los
+    # dos bloques prescriben grados de libertad distintos de los mismos nodos
+    # (x = 2): con el mismo, y valores distintos, la lectura lo rechaza (D14).
     der = model.domain.physical_groups.pop("der")
     parser.apply_stage_boundary_conditions(parser.stages[1], "stages[1]")
-    assert [model.domain.nodes[i].boundary_conditions["ux"] for i in der] == [0.001] * len(der)
+    bcs = [model.domain.nodes[i].boundary_conditions for i in der]
+    assert [bc["ux"] for bc in bcs] == [0.001] * len(der)
+    assert [bc["uy"] for bc in bcs] == [0.002] * len(der)
     parser.restore_root_boundary_conditions()
+
+
+# ---------------------------------------------------------------------------
+# Un grado de libertad con dos valores impuestos (ADR 0049, D14)
+# ---------------------------------------------------------------------------
+
+ESQUINA = PLACA + """\
+boundary_conditions_by_group:
+  - {group_name: izq, ux: 0.0}
+boundary_conditions_by_coord:
+  abajo: {coord: y, val: 0.0, ux: 0.001, uy: 0.0, tol: 1.0e-6}
+"""
+
+
+def test_dos_selecciones_con_valores_distintos_en_una_esquina_son_un_error_que_dice_como_decidirla(
+        tmp_path):
+    text = "\n".join(_errors(tmp_path, ESQUINA))
+    assert ("boundary_conditions_by_group[0]: prescribe ux = 0 en el nodo 1, que "
+            "boundary_conditions_by_coord['abajo'] ya prescribe con ux = 0.001") in text
+    assert "una entrada de boundary_conditions_by_node decide el valor" in text
+
+
+@pytest.mark.parametrize("valor", [0.0, 0.001, 0.0005])
+def test_una_entrada_por_nodo_decide_la_esquina_y_el_registro_lo_dice(tmp_path, caplog, valor):
+    """Gana la entrada por nodo, sea cual sea el orden de los bloques y aunque
+    su valor no sea ninguno de los dos (el orden de aplicación de antes daba
+    siempre el del grupo, el último)."""
+    path = _yaml(tmp_path, ESQUINA + f"boundary_conditions_by_node:\n"
+                                     f"  - {{node_id: 1, ux: {valor}}}\n")
+    with caplog.at_level("INFO", logger="solidum"):
+        parser = YamlParser(str(path))
+        domain = parser.parse()
+    corner = domain.nodes[1]
+    assert tuple(corner.coordinates[:2]) == (0.0, 0.0)
+    assert corner.boundary_conditions["ux"] == valor
+    assert corner.boundary_conditions["uy"] == 0.0
+    assert ("Apoyo decidido por nodo: boundary_conditions_by_node[0]: "
+            f"ux = {valor:g} en el nodo 1") in caplog.text
+    # Los demás nodos de cada selección conservan su valor.
+    others = [n for n in domain.nodes.values() if n.id != 1]
+    assert {n.boundary_conditions.get("ux") for n in others
+            if abs(n.coordinates[0]) < 1e-9} == {0.0}
+    assert {n.boundary_conditions.get("ux") for n in others
+            if abs(n.coordinates[1]) < 1e-9} == {0.001}
+
+
+def test_una_entrada_por_nodo_contra_una_sola_seleccion_sigue_siendo_un_error(tmp_path):
+    """Sin dos selecciones que discrepen no hay nada que decidir: el
+    empotrado más otro valor en el mismo nodo son dos datos que se
+    contradicen."""
+    text = "\n".join(_errors(tmp_path, PLACA + """\
+boundary_conditions_by_group:
+  - {group_name: izq, ux: 0.0, uy: 0.0}
+boundary_conditions_by_node:
+  - {node_id: 1, uy: 0.01}
+"""))
+    assert ("boundary_conditions_by_group[0]: prescribe uy = 0 en el nodo 1, que "
+            "boundary_conditions_by_node[0] ya prescribe con uy = 0.01. Un grado de libertad "
+            "no admite dos valores impuestos.") in text
+    assert "decide el valor" not in text
+
+
+def test_dos_entradas_por_nodo_distintas_no_se_deciden(tmp_path):
+    text = "\n".join(_errors(tmp_path, ESQUINA + """\
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0}
+  - {node_id: 1, ux: 0.001}
+"""))
+    assert "Un grado de libertad no admite dos valores" in text
+
+
+def test_el_mismo_valor_dos_veces_vale(tmp_path):
+    domain = YamlParser(str(_yaml(tmp_path, PLACA + """\
+boundary_conditions_by_group:
+  - {group_name: izq, ux: 0.0, uy: 0.0}
+boundary_conditions_by_coord:
+  abajo: {coord: y, val: 0.0, uy: 0.0, tol: 1.0e-6}
+""")) ).parse()
+    assert domain.nodes[1].boundary_conditions == {"ux": 0.0, "uy": 0.0}
 
 
 @pytest.mark.parametrize("etapa", [
