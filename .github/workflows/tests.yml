@@ -7,11 +7,11 @@ on:
     branches: [main]
 
 # Plataformas (decisión del usuario, 2026-11-24): Windows es el sistema
-# principal,
-# Linux va después y macOS no se prueba. Versión de Python del proyecto: 3.14
-# (la más reciente en la que todo Solidum, opcionales incluidos, pasa al
-# 100 %; en 3.15 pyamg no trae binarios para Windows). Linux conserva además
-# la versión mínima declarada en pyproject (3.10).
+# principal, Linux va después y macOS no se prueba. Versión de Python del
+# proyecto (entorno de trabajo, usuarios y CI): 3.14, la más reciente en la
+# que todo Solidum, opcionales incluidos, pasa al 100 % (en 3.15 pyamg no trae
+# binarios para Windows). Es también la mínima declarada en pyproject
+# (usuario, 2026-12-26): no se prueban versiones anteriores.
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -100,14 +100,13 @@ jobs:
           test -n "$(ls viga_voladizo_marco* 2>/dev/null)"
 
   # ------------------------------------------------------------------ Linux
-  # Camino base (SciPy puro) en la versión del proyecto y en la mínima
-  # declarada en pyproject.
+  # Camino base (SciPy puro) en la versión del proyecto.
   test-linux:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.14"]
+        python-version: ["3.14"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

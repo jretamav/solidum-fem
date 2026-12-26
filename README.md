@@ -142,7 +142,7 @@ Project status in [docs/STATUS.md](docs/STATUS.md) (in Spanish; see the
 
 ## Installation
 
-Requires Python ≥ 3.10 (tested on Windows and Linux with Python 3.10 and 3.14).
+Requires Python ≥ 3.14 (tested on Windows and Linux).
 Dependencies, installed automatically: `numpy`, `scipy`, `numba`, `pyyaml`,
 `meshio`.
 

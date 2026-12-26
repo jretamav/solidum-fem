@@ -7,7 +7,7 @@ name = "solidum-fem"
 version = "0.1.0"
 description = "A displacement-based finite element framework for research in solid mechanics"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 authors = [
     { name = "J. Retama-Velasco", email = "jretamav@comunidad.unam.mx" }
 ]
@@ -29,10 +29,6 @@ classifiers = [
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Mathematics",

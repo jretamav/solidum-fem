@@ -13,7 +13,7 @@ Toda la orquestación de un análisis se concentra en un archivo `.yaml` legible
 
 ## Requisitos del Sistema
 
-Solidum FEM se ejecuta sobre Python 3.10 o superior en Windows, Linux y macOS sin compilación nativa.
+Solidum FEM se ejecuta sobre Python 3.14 o superior en Windows, Linux y macOS sin compilación nativa.
 
 ### Dependencias
 

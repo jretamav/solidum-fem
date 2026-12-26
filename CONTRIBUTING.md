@@ -76,7 +76,7 @@ pip install -e .[dev]
 pytest -q
 ```
 
-Python ≥ 3.10 required. Numba's JIT compilation warms up on first run;
+Python ≥ 3.14 required. Numba's JIT compilation warms up on first run;
 subsequent runs are faster.
 
 ## Project conventions
