@@ -298,6 +298,45 @@ def test_el_proceso_de_gmsh_termina_si_muere_solidum(tmp_path):
     assert not carpeta.exists()
 
 
+def test_el_proceso_de_gmsh_termina_si_muere_el_proceso_que_lo_lanzo(tmp_path):
+    """El caso real: muere el proceso de Solidum que lanzó el mallado (su
+    padre, salvo el lanzador del entorno virtual en Windows). En Linux lo ve
+    porque cambia su padre; la prueba anterior, con un proceso que no es su
+    padre, ejercita el otro camino (el CI de Linux falló en ella: el proceso
+    muerto sin recoger, un zombi, seguía respondiendo como vivo). El proceso
+    de Gmsh no es hijo de la prueba: se observa que borra su carpeta."""
+    import json
+    import subprocess
+    import sys
+    import time
+    from solidum.mesh import gmsh_geometry
+    dormido = tmp_path / "gmsh_dormido.py"
+    dormido.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    carpeta = tmp_path / "mallado"
+    carpeta.mkdir()
+    pedido = carpeta / "pedido.json"
+    lanzador = tmp_path / "solidum_falso.py"
+    lanzador.write_text(
+        "import json, os, subprocess, sys, time\n"
+        "gmsh, pedido, respuesta, guion = sys.argv[1:5]\n"
+        "with open(pedido, 'w', encoding='utf-8') as f:\n"
+        "    json.dump({'gmsh': gmsh, 'pid': os.getpid(), 'geometry': 'x.geo',\n"
+        "               'output': os.path.join(os.path.dirname(pedido), 'malla.msh'),\n"
+        "               'parameters': {}, 'order': 1, 'element_shape': 'tri',\n"
+        "               'serendipity': True}, f)\n"
+        "subprocess.Popen([sys.executable, '-P', guion, pedido, respuesta],\n"
+        "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "time.sleep(1)\n"
+        "os._exit(0)\n", encoding="utf-8")
+    inicio = time.perf_counter()
+    subprocess.run([sys.executable, str(lanzador), str(dormido), str(pedido),
+                    str(carpeta / "respuesta.json"), str(gmsh_geometry._WORKER)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    while carpeta.exists() and time.perf_counter() - inicio < 30:   # el Gmsh falso duerme 60 s
+        time.sleep(0.2)
+    assert not carpeta.exists()
+
+
 def test_un_fallo_que_no_es_de_gmsh_no_se_toma_por_un_geo_ilegible(tmp_path):
     """Gmsh señala con ``Exception`` (esa clase exacta) el .geo que no puede
     leer; cualquier otra excepción en la lectura es un fallo de Solidum y el

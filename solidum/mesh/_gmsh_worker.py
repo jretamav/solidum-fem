@@ -77,7 +77,17 @@ def _on_parent_death(pid: int, folder: str) -> None:
                 return False
             except PermissionError:       # existe, aunque sea de otro usuario
                 return True
-            return True
+            return not _zombie(pid)
+
+        def _zombie(pid: int) -> bool:
+            """Un proceso que terminó y que su padre no ha recogido sigue
+            respondiendo a ``kill(pid, 0)``: en Linux, su estado en
+            ``/proc`` es ``Z``. Sin ``/proc`` (macOS), no se sabe."""
+            try:
+                with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+                    return f.read().rsplit(")", 1)[-1].split()[:1] == ["Z"]
+            except OSError:               # captura: sin /proc, o el proceso ya no existe
+                return False
 
         def watch():
             while alive():
