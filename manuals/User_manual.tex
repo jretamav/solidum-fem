@@ -458,7 +458,7 @@ mesh:
 
 \end{lstlisting}
 
-\texttt{mesh: viga.geo} (sólo la ruta) malla con los valores por omisión. Cada parámetro se declara en el \texttt{.geo} con su valor por omisión, \texttt{DefineConstant[ h = 10 ];}, y se usa como cualquier variable de Gmsh (\texttt{Point(1) = \{0, 0, 0, h\};}). Un parámetro del YAML que no aparece en el \texttt{.geo} es un error. Un estudio de malla consiste en repetir el análisis cambiando \texttt{parameters}, y el paso a elementos cuadráticos, en \texttt{order: 2}. Los hexaedros 3D los define el propio \texttt{.geo} (mallas transfinitas con \texttt{Recombine}). Requiere Gmsh (\texttt{pip install gmsh}); sin él, se genera el \texttt{.msh} aparte y se declara con \texttt{mesh: archivo.\allowbreak{}msh}.
+\texttt{mesh: viga.geo} (sólo la ruta) malla con los valores por omisión. Cada parámetro se declara en el \texttt{.geo} con su valor por omisión, \texttt{DefineConstant[ h = 10 ];}, y se usa como cualquier variable de Gmsh (\texttt{Point(1) = \{0, 0, 0, h\};}). Un parámetro del YAML que no aparece en el \texttt{.geo} es un error. Un estudio de malla consiste en repetir el análisis cambiando \texttt{parameters}, y el paso a elementos cuadráticos, en \texttt{order: 2}. Los hexaedros 3D los define el propio \texttt{.geo} (mallas transfinitas con \texttt{Recombine}). Requiere Gmsh (\texttt{pip install gmsh}); sin él, se genera el \texttt{.msh} aparte y se declara con \texttt{mesh: archivo.\allowbreak{}msh}. Solidum no lee la configuración personal de Gmsh (\texttt{gmshrc}, \texttt{gmsh-options}, la que guarda su interfaz gráfica): la malla depende sólo del \texttt{.geo} y del YAML.
 
 \subsection{Mapeo Avanzado: \texttt{mesh\_\allowbreak{}physical\_\allowbreak{}groups}}
 
@@ -4440,8 +4440,8 @@ El solver del sistema lineal se puede fijar también desde Python con el mismo p
 \rule{0.4\textwidth}{0.4pt}\\[1em]
 {\bfseries\color{yamlkey} Solidum FEM --- Manual de Usuario}\\[0.5em]
 Sigla del manual: \texttt{FF-MU}\\[0.5em]
-Compilado el 26 de diciembre de 2026, 17:23\\[0.5em]
-Commit Git: \texttt{9c5e4a9} (con cambios sin confirmar)\\[1em]
+Compilado el 27 de diciembre de 2026, 09:12\\[0.5em]
+Commit Git: \texttt{e9436e4} (con cambios sin confirmar)\\[1em]
 \rule{0.4\textwidth}{0.4pt}\\[2em]
 \parbox{0.75\textwidth}{\small\itshape\centering
 Documento generado automáticamente desde los archivos fuente en \texttt{manuals/sources/user/} mediante \texttt{python manuals/build\_user\_manual.py}. No editar directamente el PDF: cualquier corrección debe realizarse sobre el archivo fuente correspondiente y regenerar el manual.}
