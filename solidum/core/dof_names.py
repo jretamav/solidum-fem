@@ -24,15 +24,56 @@ MECHANICAL_ORDER: tuple[str, ...] = TRANSLATIONS + ROTATIONS
 TEMPERATURE: str = "T"
 
 
-def element_dimension(element) -> int:
-    """Dimensión espacial de un elemento mecánico: 3 si declara ``uz`` en
-    ``DOF_NAMES``, 2 en otro caso. Una sola regla para las cargas de cuerpo y
-    de línea, las de contorno y la salida (revisión del diff del paso 5a del
-    ADR 0049, V4)."""
-    return 3 if TRANSLATIONS[2] in getattr(element, "DOF_NAMES", ()) else 2
-
-
 def translation_dims(nodes) -> int:
     """Dimensión del espacio de traslaciones de un conjunto de nodos: 3 si
     alguno tiene ``uz``, 2 en otro caso."""
     return 3 if any(TRANSLATIONS[2] in n.dofs for n in nodes) else 2
+
+
+# ---------------------------------------------------------------------------
+# Campos de un modelo (ADR 0049, D13)
+# ---------------------------------------------------------------------------
+# Un modelo resuelve uno o varios campos, que dicen sus grados de libertad: el
+# mecánico (desplazamientos y giros) y el térmico (temperatura). Es la regla
+# única de la física de un modelo: la usan la comprobación de los solvers
+# (``solidum.core.solver.solver_field_problem``), la base de los análisis de
+# rigidez fija y la opción de cinemática de malla.
+
+#: Campo del problema mecánico.
+MECHANICAL_FIELD: str = "mechanical"
+#: Campo del problema térmico.
+THERMAL_FIELD: str = "thermal"
+
+#: Los campos, con su nombre en los textos. Un campo nuevo (la presión de un
+#: elemento mixto u-p, la deformación no local de un daño con gradiente) se
+#: añade aquí y en :data:`DOF_FIELDS`; el solver que lo resuelva lo declara en
+#: su ``FIELDS`` (revisión del diff del paso 6b-iii-b del ADR 0049, AD2).
+FIELD_NAMES: dict[str, str] = {MECHANICAL_FIELD: "problema mecánico",
+                               THERMAL_FIELD: "problema térmico"}
+
+#: El campo de cada grado de libertad: la tabla única. Un elemento con un grado
+#: de libertad que no está aquí no tendría ningún solver: lo rechaza el barrido
+#: de contrato de elementos, con este lugar.
+DOF_FIELDS: dict[str, str] = {**{d: MECHANICAL_FIELD for d in MECHANICAL_ORDER},
+                              TEMPERATURE: THERMAL_FIELD}
+
+
+def dof_field(dof: str) -> str:
+    """Campo al que pertenece el grado de libertad ``dof`` (:data:`DOF_FIELDS`);
+    uno que no está en la tabla es su propio campo, que ningún solver
+    resuelve (el barrido de elementos lo rechaza antes)."""
+    return DOF_FIELDS.get(dof, dof)
+
+
+def element_fields(element) -> frozenset[str]:
+    """Campos de un elemento (o de una clase de elemento), de sus
+    ``DOF_NAMES``."""
+    return frozenset(dof_field(d) for d in getattr(element, "DOF_NAMES", ()))
+
+
+def model_fields(elements) -> frozenset[str]:
+    """Campos de un conjunto de elementos (los de un modelo)."""
+    out: set[str] = set()
+    for element in elements:
+        out |= element_fields(element)
+    return frozenset(out)

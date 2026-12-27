@@ -83,6 +83,17 @@ class RigidBasis:
     length: float
 
 
+def centroid(coords: np.ndarray) -> np.ndarray:
+    """Centro (promedio) de las filas de ``coords``, calculado desde la
+    esquina menor: ``coords.mean`` suma las coordenadas y desborda con nodos
+    lejanos del origen (todos en z = 1e308 daban un centro infinito y una
+    traza en la SVD de la comprobación de mecanismos; barrido del paso
+    6b-iii-b del ADR 0049). Así sólo desborda si la extensión del modelo no
+    cabe en un número de máquina."""
+    lo = coords.min(axis=0)
+    return lo + (coords - lo).mean(axis=0)
+
+
 def rigid_body_basis(domain) -> RigidBasis:
     """Modos de cuerpo rígido del dominio en el espacio **completo** de DOF,
     con sus etiquetas, centro y escala (ver el docstring del módulo).
@@ -99,7 +110,7 @@ def rigid_body_basis(domain) -> RigidBasis:
         return RigidBasis(np.zeros((ndof, 0)), (), np.zeros(3), 1.0)
 
     coords = node_coordinates(nodes)
-    center = coords.mean(axis=0)
+    center = centroid(coords)
     rel = coords - center
     length = float(np.max(np.linalg.norm(rel, axis=1)))
     if length <= 0.0:

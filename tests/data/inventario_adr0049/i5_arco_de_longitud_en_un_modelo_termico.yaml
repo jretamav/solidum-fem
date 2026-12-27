@@ -1,0 +1,27 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: solver: ArcLengthSolver resuelve el problema mecánico y el modelo tiene elementos del problema térmico (Quad4Thermal): este modelo admite LinearSolver, NonlinearSolver, ThetaMethodSolver.
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [0.0, 0.5]}
+  - {id: 5, coords: [1.0, 0.5]}
+  - {id: 6, coords: [2.0, 0.5]}
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0, c: 460.0, density: 7850.0}
+elements:
+  - {id: 1, type: Quad4Thermal, nodes: [1, 2, 5, 4], material: 1, thickness: 0.3}
+  - {id: 2, type: Quad4Thermal, nodes: [2, 3, 6, 5], material: 1, thickness: 0.3}
+boundary_conditions:
+  - {node_id: 1, T: 100.0}
+  - {node_id: 4, T: 100.0}
+thermal_loads:
+  body_source:
+    - {Q: 1000.0}
+  boundary_flux:
+    - {element: 2, edge: 1, q: 50.0}
+solver:
+  type: ArcLengthSolver
+  linear_algebra: auto
+output: {file_name: m_arc, log_level: INFO}

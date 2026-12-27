@@ -385,12 +385,15 @@ thermal_loads:
                in e for e in errors), errors
 
 
-def test_un_campo_de_cuerpo_de_3_componentes_sobre_elementos_2d_es_un_error_al_leer(tmp_path):
-    """Un vector constante de 3 componentes se recorta en los elementos 2D;
-    un campo b(x) no (``assemble_body_load``): se dice al leer, sin
-    evaluarlo."""
-    errors = _errors(tmp_path, BARRA + "body_force: [0.0, '-1.0*(1 + x)', 0.0]\n")
-    assert any("body_force: la expresión tiene 3 componentes" in e for e in errors), errors
+@pytest.mark.parametrize("valor", ["[0.0, '-1.0*(1 + x)', 0.0]", "[0.0, -1.0, 0.0]"])
+def test_una_fuerza_de_cuerpo_de_3_componentes_sobre_elementos_2d_es_un_error_al_leer(
+        tmp_path, valor):
+    """Un campo b(x) o un vector constante de 3 componentes (aun con z nula)
+    sobre elementos 2D: se dice al leer, sin evaluarlo y sin recortarlo
+    (ADR 0049, D11)."""
+    errors = _errors(tmp_path, BARRA + f"body_force: {valor}\n")
+    assert any("body_force: tiene 3 componentes" in e and "debe tener 2 (x, y)" in e
+               for e in errors), errors
 
 
 @pytest.mark.parametrize("entrada,texto", [

@@ -74,6 +74,7 @@ class Frame2DEulerCorot(CorotLinearizationMixin, Frame2DLine, FrameSectionMixin,
     # Rango de pequeñas deformaciones vigilado (ADR 0045).
     SMALL_STRAIN_MEASURES = ("fiber", "fiber_lower_bound", "chord_rotation")
     DOF_NAMES = ['ux', 'uy', 'rz']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
     N_INTEGRATION_POINTS = 1

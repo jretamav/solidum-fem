@@ -2856,13 +2856,12 @@ class _ZoneGroup:
             self.n_flat = len(el0.batch_quadrature()[0]) * int(el0.STRAIN_DIM)
         else:
             pts, w = el0.batch_quadrature()
-            dim = pts.shape[1]
             n_sig = int(el0.STRAIN_DIM)
             scale_attr = getattr(cls, "BATCH_SCALE", None)
             B = np.zeros((n_sig, n_dof))
             G = np.zeros((len(members), n_dof, len(pts) * n_sig))
             for m, el in enumerate(members):
-                coords = np.ascontiguousarray(el.get_coordinate_matrix(ndim=dim), dtype=np.float64)
+                coords = np.ascontiguousarray(el.get_coordinate_matrix(), dtype=np.float64)
                 s = 1.0 if scale_attr is None else float(getattr(el, scale_attr))
                 # La regla de cada elemento (dos de la misma clase pueden tener
                 # reglas distintas con el mismo número de puntos).

@@ -59,6 +59,7 @@ class Frame2DTimoshenko(Frame2DLine, FrameSectionMixin, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'rz']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1
     LINE_STRAINS = ("eps", "kappa_z", "gamma_y")

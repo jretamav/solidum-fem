@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from solidum.core.dof_names import TEMPERATURE
+from solidum.core.element import element_dimension
 from solidum.core.errors import InvalidParameterError, ModelInputError, located_problems
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.node import Node
@@ -128,7 +129,7 @@ def _solids(domain) -> tuple[int, list]:
         pq = point_quantity(el)
         if pq.kind != STRAIN or pq.dim not in (3, 6):
             continue
-        dim = 2 if pq.dim == 3 else 3
+        dim = element_dimension(el)
         if getattr(el, _SIDES[dim], None):
             found[dim].append(el)
     dims = [d for d in (2, 3) if found[d]]

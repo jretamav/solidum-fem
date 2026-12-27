@@ -16,6 +16,7 @@ class Interface2D4(InterfaceElement):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy"]
+    SPATIAL_DIM = 2
     JUMP_DIM = 2
     FACE_CELL = "line"
     N_FACE_NODES = 2
@@ -35,6 +36,7 @@ class Interface2D6(InterfaceElement):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy"]
+    SPATIAL_DIM = 2
     JUMP_DIM = 2
     FACE_CELL = "line3"
     N_FACE_NODES = 3

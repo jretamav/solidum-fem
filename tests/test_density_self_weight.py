@@ -158,18 +158,15 @@ class TestAssembleSelfWeight(unittest.TestCase):
         # Aporte numérico es exactamente cero.
         np.testing.assert_allclose(F, 0.0, atol=1e-15)
 
-    def test_padding_2d_a_3d(self):
-        """Vector g 3D sobre dominio 2D: ignora componente z."""
-        dom = self._two_truss_diff_density()
-        asm = Assembler(dom)
-        # g 3D con componente z (que se ignora en problema 2D).
-        F = asm.assemble_self_weight([0.0, -9.81, 999.0])
-        # Verificar que ningún DOF recibió la componente z (no hay DOF 'uz').
-        for nid in (1, 2, 3):
-            node = dom.nodes[nid]
-            self.assertIn('uy', node.dofs)
-            # Componente uy correcta.
-            self.assertFalse(np.isnan(F[node.dofs['uy']]))
+    def test_una_gravedad_con_otra_cantidad_de_componentes_que_los_elementos_es_un_error(self):
+        """g de 3 componentes sobre elementos 2D, o de 2 sobre 3D: un dato
+        inválido, sin recortarlo ni completarlo (ADR 0049, D11). Antes la z
+        se ignoraba en 2D: ``[0, 0, -9.81]`` daba una carga nula."""
+        from solidum.core.errors import InvalidParameterError
+        asm = Assembler(self._two_truss_diff_density())
+        for g in ([0.0, -9.81, 999.0], [0.0, -9.81, 0.0]):
+            with self.assertRaisesRegex(InvalidParameterError, "tiene 3 componentes .* son 2D"):
+                asm.assemble_self_weight(g)
 
 
 class TestYamlGravityBlock(unittest.TestCase):

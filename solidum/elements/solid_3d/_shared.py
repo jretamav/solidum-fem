@@ -903,6 +903,7 @@ class _HigherOrderSolid3D(_SolidLoads3D, Element):
     """
 
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     STRAIN_DIM = 6
 
     # Atributos a sobreescribir por cada subclase concreta:

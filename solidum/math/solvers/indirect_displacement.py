@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import numpy as np
 from typing import Annotated
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.core.parameters import Positive
 
 from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
@@ -95,6 +96,9 @@ class IndirectDisplacementSolver(ArcLengthSolver):
     ``control`` es obligatorio y además fija la restricción del paso, así
     que el último paso se recorta a lo que falta y no hace falta repetirlo.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la
     #: clase (no se hereda): la admite; la regla de cómo, ``follower_mode``.

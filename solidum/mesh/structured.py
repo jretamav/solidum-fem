@@ -57,6 +57,7 @@ from typing import Callable
 import numpy as np
 
 from solidum.core.domain import Domain
+from solidum.core.element import element_dimension
 from solidum.core.errors import InvalidParameterError, ModelInputError, stopped_building
 from solidum.core.node import Node
 from solidum.registry import ElementRegistry
@@ -209,6 +210,15 @@ class StructuredMesh:
                 if abs(xi[axis] - value) < _ON_SIDE_TOL]
 
 
+def mapping_dimension_problem(n: int, element) -> str:
+    """Texto de un ``mapping`` de ``n`` componentes para un elemento de otra
+    dimensión (ADR 0049, D11)."""
+    cls = ElementRegistry.get(element) if isinstance(element, str) else element
+    d = element_dimension(cls)
+    return (f"mapping: tiene {n} componentes y el elemento '{cls.__name__}' es {d}D: debe "
+            f"tener {d} ({'x, y, z' if d == 3 else 'x, y'}).")
+
+
 def _grid(n, lines, size, origin, dim):
     """Divisiones y transformación ``ξ → X`` (referencia → caja) por eje."""
     if lines is None:
@@ -308,12 +318,23 @@ def structured_mesh(element, divisions=None, *, size=None, origin=None, lines=No
     mesh = StructuredMesh(dom, n)
     mesh.boundary = {s: [] for s in mesh.sides}
 
+    # Los nodos llevan las coordenadas de la dimensión del elemento
+    # (``SPATIAL_DIM``; ADR 0049, D11), no la de la celda: una línea puede ser
+    # una barra 3D. Sin ``mapping``, la caja se completa con ceros; con él,
+    # da exactamente esas componentes (revisión del diff del paso 6b-iii-b,
+    # AD1: antes, un mapping de 3 expresiones en un bloque 2D perdía la z).
+    sdim = element_dimension(cls)
+
     def physical(ref):
         X = to_box(ref)
-        x = X if mapping is None else np.asarray(mapping(X), dtype=np.float64)
-        if dim > 1:
-            return x[:dim]
-        return np.array([x[0], 0.0]) if mapping is None else x
+        if mapping is None:
+            x = np.zeros(sdim)
+            x[:len(X)] = X
+            return x
+        x = np.asarray(mapping(X), dtype=np.float64).ravel()
+        if x.size != sdim:
+            raise InvalidParameterError(mapping_dimension_problem(x.size, cls))
+        return x
 
     tree, old_ids = None, []
     if merge_tol is not None and dom.nodes:

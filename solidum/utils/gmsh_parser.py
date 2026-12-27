@@ -38,6 +38,8 @@ referencia (ξ ↔ η); uno degenerado (jacobiano nulo) es un error.
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from solidum.core.domain import Domain
@@ -105,6 +107,27 @@ def _match(points_from, points_to, what: str) -> list[int]:
             raise InvalidParameterError(what)
         perm.append(int(hits[0]))
     return perm
+
+
+def _cell_choice(cell_dim, mesh_dim, tag, tag_to_name, default_spec, group_specs,
+                 cell_default):
+    """``(receta, grupo, nombre del elemento)`` de una celda de dimensión
+    ``cell_dim`` con la etiqueta física ``tag``, o ``None`` si no es un
+    elemento: una celda de dimensión menor que la malla es contorno, salvo
+    que su grupo pida un elemento explícito; sin elemento en la receta, el de
+    la celda (``GMSH_TYPE_MAP``), si lo tiene."""
+    spec, group_name = default_spec, None
+    if tag is not None and int(tag) in tag_to_name:
+        group_name = tag_to_name[int(tag)]
+        spec = group_specs.get(group_name, default_spec)
+    if cell_dim < mesh_dim:
+        gspec = group_specs.get(group_name, {})
+        if not (gspec.get('element') and gspec.get('explicit_element', True)):
+            return None
+    name = spec.get('element') or cell_default
+    if name is None:
+        return None
+    return spec, group_name, name
 
 
 class GmshParser:
@@ -200,9 +223,35 @@ class GmshParser:
         if missing:
             raise InvalidParameterError.from_problems(missing)
 
-        for i, pt in enumerate(mesh.points):
-            coords = [pt[0], pt[1], pt[2]] if mesh_dim == 3 else [pt[0], pt[1]]
-            self.domain.add_node(i + 1, [float(c) for c in coords])
+        # Cada nodo lleva las coordenadas de la dimensión de los elementos que
+        # se construyen (``SPATIAL_DIM``; ADR 0049, D11), no la de las celdas:
+        # unas líneas de Gmsh pueden ser marcos 3D. Una malla de elementos 2D
+        # fuera del plano xy es un error: antes se descartaba su z y una placa
+        # inclinada tenía el área proyectada (revisión del plan del paso
+        # 6b-iii, B1).
+        where = f"{self.where}: " if self.where else ""
+        mesh_name = f"{where}la malla {os.path.basename(self.filepath)!r}"
+        node_dim = self._node_dimension(mesh, mesh_dim, physical, tag_to_name,
+                                        default_spec, group_specs, mesh_name)
+        points = np.asarray(mesh.points, dtype=float)
+        if node_dim is None:
+            # Sin elementos que construir: la dimensión de la malla, y el
+            # error que corresponde lo da el recorrido de las celdas
+            # (revisión del diff del paso 6b-iii-b, AD5).
+            node_dim = 3 if mesh_dim == 3 else 2
+        elif node_dim == 2 and points.shape[1] > 2 and len(points):
+            # Tolerancia de redondeo, relativa al tamaño de la malla.
+            extent = float(np.ptp(points, axis=0).max())
+            off = np.flatnonzero(np.abs(points[:, 2]) > 1e-9 * extent)
+            if off.size:
+                k = int(off[0])
+                raise InvalidParameterError(
+                    f"{mesh_name} no está en el plano xy: el nodo {k + 1} tiene z = "
+                    f"{points[k, 2]:.6g} ({off.size} nodo(s) fuera del plano) y sus elementos "
+                    f"son 2D, que viven en el plano xy. Si toda la malla está en un "
+                    f"plano z = constante, trasládela a z = 0.")
+        for i, pt in enumerate(points):
+            self.domain.add_node(i + 1, [float(c) for c in pt[:node_dim]])
         _log.info(f"  -> Nodos importados: {len(self.domain.nodes)} (malla {mesh_dim}D)")
 
         # Por receta (un grupo con receta propia, o la de la malla): cuántas
@@ -220,18 +269,11 @@ class GmshParser:
             cell_dim = _CELL_DIM[ref_cell]
             tags = physical[i] if physical is not None else None
             for j, connectivity in enumerate(block.data):
-                spec, group_name = default_spec, None
-                if tags is not None and int(tags[j]) in tag_to_name:
-                    group_name = tag_to_name[int(tags[j])]
-                    spec = group_specs.get(group_name, default_spec)
-                if cell_dim < mesh_dim:
-                    # Contorno, salvo que su grupo pida un elemento explícito.
-                    gspec = group_specs.get(group_name, {})
-                    if not (gspec.get('element') and gspec.get('explicit_element', True)):
-                        continue
-                name = spec.get('element') or cell_default
-                if name is None:
+                choice = _cell_choice(cell_dim, mesh_dim, None if tags is None else tags[j],
+                                      tag_to_name, default_spec, group_specs, cell_default)
+                if choice is None:
                     continue
+                spec, group_name, name = choice
                 recipe = group_name if group_name in group_specs else None
                 total[recipe] = total.get(recipe, 0) + 1
                 if recipe in failed:
@@ -263,6 +305,35 @@ class GmshParser:
             _log.info(f"  -> {self.n_reoriented} elemento(s) reorientado(s) (jacobiano negativo en la malla).")
         _log.info(f"  -> Elementos importados: {len(self.domain.elements)}")
         return self.domain
+
+    @staticmethod
+    def _node_dimension(mesh, mesh_dim, physical, tag_to_name, default_spec,
+                        group_specs, mesh_name: str) -> int | None:
+        """Dimensión de las coordenadas de los nodos: la ``SPATIAL_DIM`` de
+        los elementos que se construirán (las mismas recetas que el
+        recorrido de las celdas), o ``None`` si no se construirá ninguno (lo
+        dice después el recorrido). Elementos 2D y 3D en la misma malla son
+        un error: un nodo tiene una sola dimensión."""
+        from solidum.core.element import element_dimension
+        found: dict[int, set] = {}
+        for i, block in enumerate(mesh.cells):
+            if block.type not in _CELL_REFERENCE:
+                continue
+            ref_cell, _, cell_default = _CELL_REFERENCE[block.type]
+            tags = [None] if physical is None else np.unique(physical[i]).tolist()
+            for tag in tags:
+                choice = _cell_choice(_CELL_DIM[ref_cell], mesh_dim, tag, tag_to_name,
+                                      default_spec, group_specs, cell_default)
+                # Un nombre que no está registrado lo informa el recorrido.
+                if choice is not None and ElementRegistry.has(choice[2]):
+                    cls = ElementRegistry.get(choice[2])
+                    found.setdefault(element_dimension(cls), set()).add(choice[2])
+        if len(found) > 1:
+            raise InvalidParameterError(
+                f"{mesh_name} tendría elementos 2D ({', '.join(sorted(found[2]))}) y 3D "
+                f"({', '.join(sorted(found[3]))}): los nodos de un modelo tienen una sola "
+                f"dimensión.")
+        return next(iter(found)) if found else None
 
     def _element(self, spec, name, group_name, group_specs, cell_type, ref_cell, ref_coords,
                  connectivity, elem_id):

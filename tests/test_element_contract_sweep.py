@@ -1083,6 +1083,35 @@ class TestValidacionDefensiva(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
                          "constructor de un elemento sin cinemática compilada debe "
                          "comprobar su geometría (InvalidParameterError).")
 
+    def test_un_nodo_con_una_coordenada_de_mas_o_de_menos_se_rechaza_al_construir(self):
+        """Un nodo con una coordenada de más (no nula) o de menos que la
+        dimensión del elemento (``SPATIAL_DIM``) se rechaza al construirlo,
+        con la marca de entrada (ADR 0049, D11). Antes se recortaba o se
+        completaba con z = 0 en silencio: un nodo ``[1.5, 0, 5]`` de un marco
+        2D quedaba en ``[1.5, 0]`` (paso 6b-iii, e02)."""
+        from solidum.core.errors import InvalidParameterError
+
+        def cambiado(clase, cambio):
+            def construir(i, nodes, *args, **kwargs):
+                nodes[0].coordinates = cambio(list(nodes[0].coordinates))
+                return clase(i, nodes, *args, **kwargs)
+            return construir
+
+        cambios = {"una de más": lambda c: c + [0.37], "una de menos": lambda c: c[:-1]}
+        aceptados = []
+        for nombre in self.nombres_barrido():
+            for etiqueta, cambio in cambios.items():
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    try:
+                        self.construir(nombre, cambiado(ElementRegistry.get(nombre), cambio))
+                    except InvalidParameterError as exc:
+                        self.assertIn("coordenadas", str(exc), f"{nombre}, {etiqueta}")
+                        continue
+                aceptados.append(f"{nombre} ({etiqueta})")
+        self.assertEqual(aceptados, [], "Nodos con otra cantidad de coordenadas que la "
+                         "dimensión del elemento, aceptados al construir.")
+
 
 class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
     """El método de una carga de contorno (``compute_edge_traction``,
@@ -1094,7 +1123,7 @@ class TestCargasDeContorno(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
     de entrada, no una traza."""
 
     def _metodos(self, el):
-        from solidum.core.dof_names import element_dimension
+        from solidum.core.element import element_dimension
         from solidum.utils.yaml_loads import _ENTITIES, _FAMILIES
         for family, fam in _FAMILIES.items():
             for kind, method in fam["methods"].items():
@@ -1146,7 +1175,7 @@ class TestFuerzaDeCuerpo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
     razón lo rechaza con la marca de entrada."""
 
     def test_el_campo_de_cuerpo_que_declara_el_elemento_es_el_que_admite(self):
-        from solidum.core.dof_names import element_dimension
+        from solidum.core.element import element_dimension
         from solidum.core.errors import InvalidParameterError
         vistos = 0
         for nombre in self.nombres_barrido():
@@ -1179,3 +1208,66 @@ def test_todo_elemento_registrado_declara_su_numero_de_nodos():
     sin = [n for n in ElementRegistry.names()
            if not isinstance(ElementRegistry.get(n).N_NODES, int)]
     assert not sin, sin
+
+
+def test_todo_elemento_registrado_declara_su_dimension_espacial():
+    """``SPATIAL_DIM`` (2 ó 3) es la regla única de la dimensión (ADR 0049,
+    D11), también en los módulos de usuario, y concuerda con los datos que la
+    implican: un elemento no se mueve según un eje que su espacio no tiene
+    (sus traslaciones son de las primeras ``SPATIAL_DIM``) y el gradiente de
+    un térmico tiene sus componentes (``FLUX_DIM``). Antes la dimensión se
+    deducía de ``'uz' in DOF_NAMES``, que da 2 para ``Hex8Thermal``."""
+    from solidum.core.dof_names import ROTATIONS, TRANSLATIONS
+    from solidum.user import available_user_modules, load_user_module
+    for name in available_user_modules():
+        load_user_module(name)
+    mal = []
+    for n in ElementRegistry.names():
+        cls = ElementRegistry.get(n)
+        d = cls.SPATIAL_DIM
+        if d not in (2, 3):
+            mal.append(f"{n}: SPATIAL_DIM = {d!r}")
+            continue
+        fuera = [g for g in cls.DOF_NAMES if g in TRANSLATIONS and g not in TRANSLATIONS[:d]]
+        if fuera:
+            mal.append(f"{n}: SPATIAL_DIM = {d} y traslaciones {fuera}")
+        flux = getattr(cls, "FLUX_DIM", None)
+        if isinstance(flux, int) and flux != d:
+            mal.append(f"{n}: SPATIAL_DIM = {d} y FLUX_DIM = {flux}")
+        # Las demás coincidencias que dan por hecho los consumidores (revisión
+        # del diff del paso 6b-iii-b, AD4): el salto de una interfaz tiene las
+        # componentes del espacio; en 2D el único giro es rz; la celda de
+        # referencia no tiene más dimensiones que el espacio (una barra 3D es
+        # una línea); la linealización de un corrotacional vive en el mismo.
+        jump = getattr(cls, "JUMP_DIM", None)
+        if isinstance(jump, int) and jump != d:
+            mal.append(f"{n}: SPATIAL_DIM = {d} y JUMP_DIM = {jump}")
+        giros = [g for g in cls.DOF_NAMES if g in ROTATIONS]
+        if d == 2 and set(giros) - {"rz"}:
+            mal.append(f"{n}: SPATIAL_DIM = 2 y giros {giros}")
+        ref = getattr(cls, "REFERENCE_NODES", None)
+        if ref is not None and len(ref[0]) > d:
+            mal.append(f"{n}: SPATIAL_DIM = {d} y nodos de referencia de {len(ref[0])} "
+                       f"coordenadas")
+        lin = getattr(cls, "LINEARIZATION", None)
+        if lin is not None and ElementRegistry.get(lin).SPATIAL_DIM != d:
+            mal.append(f"{n}: SPATIAL_DIM = {d} y su linealización {lin}, "
+                       f"{ElementRegistry.get(lin).SPATIAL_DIM}")
+    assert not mal, mal
+
+
+def test_todo_grado_de_libertad_de_un_elemento_tiene_su_campo():
+    """La física de un modelo sale de los ``DOF_NAMES`` de sus elementos con
+    una sola tabla (``DOF_FIELDS``; ADR 0049, D13): un grado de libertad que
+    no está en ella sería un campo que ningún solver puede declarar, y todos
+    rechazarían el modelo (revisión del diff del paso 6b-iii-b, AD2)."""
+    from solidum.core.dof_names import DOF_FIELDS
+    from solidum.user import available_user_modules, load_user_module
+    for name in available_user_modules():
+        load_user_module(name)
+    sin = {n: sorted(set(ElementRegistry.get(n).DOF_NAMES) - set(DOF_FIELDS))
+           for n in ElementRegistry.names()}
+    sin = {n: g for n, g in sin.items() if g}
+    assert not sin, (f"Grados de libertad sin campo: {sin}. Declare su campo en DOF_FIELDS y "
+                     f"FIELD_NAMES (solidum/core/dof_names.py), y el solver que lo resuelve, en "
+                     f"su FIELDS.")

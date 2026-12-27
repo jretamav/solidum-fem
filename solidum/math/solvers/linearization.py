@@ -233,9 +233,9 @@ def stage_naming(current: str, names_by_result: dict):
 def _has_mechanical_elements(domain) -> bool:
     """El modelo tiene elementos del problema mecánico: la conducción
     estacionaria que resuelve ``LinearSolver`` no tiene material mecánico ni
-    base (B3)."""
-    from solidum.core.point_quantity import FLUX, point_quantity
-    return any(point_quantity(e).kind != FLUX for e in domain.elements.values())
+    base (B3). Con la regla única de los campos del modelo (ADR 0049, D13)."""
+    from solidum.core.dof_names import MECHANICAL_FIELD, model_fields
+    return MECHANICAL_FIELD in model_fields(domain.elements.values())
 
 
 def ensure_no_own_state_elements(domain, solver: str, kind: str | None = None) -> None:

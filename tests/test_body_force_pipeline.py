@@ -21,7 +21,7 @@ import solidum  # autodiscover
 from solidum.core.domain import Domain
 from solidum.core.node import Node
 from solidum.materials.elastic import Elastic1D
-from solidum.elements.truss import Truss2D
+from solidum.elements.truss import Truss2D, Truss3D
 from solidum.elements.frame import Frame2DEuler
 from solidum.elements.frame3d import Frame3D
 from solidum.entry import run
@@ -63,33 +63,33 @@ class TestAssembleBodyLoad(unittest.TestCase):
                                     [0.5 * A * L * b[0], 0.5 * A * L * b[1]],
                                     rtol=1e-12)
 
-    def test_padding_2d_a_3d_para_mezcla(self):
-        """Un dominio mixto (Truss2D + Truss2D con DOFs 'uz'? No tenemos truss 2D con
-        'uz'; uso un Frame3D para forzar el slicing). El parser debe pasar
-        b[:2] al elemento 2D y b[:3] al 3D sin reventar."""
+    def test_una_fuerza_de_cuerpo_con_otra_cantidad_de_componentes_es_un_error(self):
+        """b de 3 componentes (aun con z nula) sobre un elemento 2D, y de 1 ó
+        4: un dato inválido, sin recortarlo (ADR 0049, D11). Antes la z se
+        descartaba en silencio."""
+        from solidum.core.errors import InvalidParameterError
         dom = Domain()
         n1 = dom.add_node(1, [0.0, 0.0])
         n2 = dom.add_node(2, [1.0, 0.0])
-        mat = Elastic1D(E=210e9)
-        dom.add_element(Truss2D(1, [n1, n2], mat, A=1e-3))
+        dom.add_element(Truss2D(1, [n1, n2], Elastic1D(E=210e9), A=1e-3))
         dom.generate_equation_numbers(verbose=False)
         asm = Assembler(dom)
-        # b 3D: el padding debe ignorar z porque el elemento es 2D.
-        F = asm.assemble_body_load([0.0, -78.5e3, 999.0])
-        # El nodo 1 y 2 deben recibir solo los componentes 2D — sin DOF 'uz' no
-        # hay donde poner el componente z.
-        for nid in (1, 2):
-            node = dom.nodes[nid]
-            np.testing.assert_allclose(F[node.dofs['uy']],
-                                        0.5 * 1e-3 * 1.0 * (-78.5e3), rtol=1e-12)
+        for b in ([0.0, -78.5e3, 999.0], [0.0, -78.5e3, 0.0], [1.0], [1.0, 2.0, 3.0, 4.0]):
+            with self.assertRaisesRegex(InvalidParameterError,
+                                        f"tiene {len(b)} componentes .* son 2D: debe tener 2"):
+                asm.assemble_body_load(b)
 
-    def test_dimension_invalida_lanza(self):
-        dom = self._two_truss_2d()
-        asm = Assembler(dom)
-        with self.assertRaisesRegex(ValueError, "dimensión inesperada"):
-            asm.assemble_body_load([1.0])
-        with self.assertRaisesRegex(ValueError, "dimensión inesperada"):
-            asm.assemble_body_load([1.0, 2.0, 3.0, 4.0])
+    def test_una_fuerza_de_cuerpo_2d_sobre_un_elemento_3d_es_un_error(self):
+        """La dirección inversa: dos componentes sobre un elemento 3D no se
+        completan con z = 0 (ADR 0049, D11)."""
+        from solidum.core.errors import InvalidParameterError
+        dom = Domain()
+        n1 = dom.add_node(1, [0.0, 0.0, 0.0])
+        n2 = dom.add_node(2, [1.0, 0.0, 0.0])
+        dom.add_element(Truss3D(1, [n1, n2], Elastic1D(E=210e9), A=1e-3))
+        dom.generate_equation_numbers(verbose=False)
+        with self.assertRaisesRegex(InvalidParameterError, "tiene 2 componentes .* son 3D"):
+            Assembler(dom).assemble_body_load([0.0, -78.5e3])
 
 class TestBodyForceFromYaml(unittest.TestCase):
     def test_run_yaml_aplica_peso_propio(self):

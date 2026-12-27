@@ -555,6 +555,7 @@ class _HigherOrderSolid2D(_PlaneSolidLoads, Element):
     presupone si la geometría es cuadrilátera o triangular.
     """
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 3
     # Camino por lotes (ADR 0014): cada subclase declara BATCH_KINEMATICS
     # con el kernel de su función de forma; el espesor escala dV.

@@ -4,6 +4,7 @@
 """
 import numpy as np
 from typing import Annotated
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.core.parameters import Positive
 
 from solidum.core.element import check_lumping
@@ -79,6 +80,9 @@ class ModalSolver(LinearizedStateMixin):
         para no romper la firma cuando se cablee a la capa algebraica
         (ADR 0003).
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "modal"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

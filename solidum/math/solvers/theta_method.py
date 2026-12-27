@@ -23,7 +23,8 @@ from typing import Annotated, Callable
 
 import numpy as np
 
-from solidum.core.element import check_lumping
+from solidum.core.dof_names import THERMAL_FIELD
+from solidum.core.element import check_lumping, element_dimension
 from solidum.bc.constraints import reduce_matrix
 from solidum.core.point_quantity import FLUX, point_quantity
 from solidum.math.linalg import LUSolver, StiffnessProperties, select_solver
@@ -206,6 +207,9 @@ class ThetaMethodSolver(TransientTerminationMixin):
     es la conducción misma, ya contenida en ``K``. El parámetro no existe en
     este solver.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({THERMAL_FIELD})
 
     PIPELINE_KIND = "thermal_transient"
     #: Rigidez fija (ADR 0043): no aplica, el análisis es térmico (las leyes de
@@ -354,7 +358,7 @@ class ThetaMethodSolver(TransientTerminationMixin):
         q = point_quantity(elem)
         if q.kind != FLUX:
             return None
-        ndim = q.dim
+        ndim = element_dimension(elem)
         try:
             coords = elem.get_coordinate_matrix(ndim=ndim)
         except (AttributeError, TypeError, ValueError):  # captura: diagnóstico del Δt característico; sin él, no se informa

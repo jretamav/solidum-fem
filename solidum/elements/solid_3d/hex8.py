@@ -47,6 +47,7 @@ class Hex8(_SolidLoads3D, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     STRAIN_DIM = 6
     N_INTEGRATION_POINTS = 8  # default Gauss 2×2×2
     # Camino por lotes (ADR 0014): misma cinemática compilada que

@@ -15,6 +15,7 @@ class Interface3D6(InterfaceElement):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy", "uz"]
+    SPATIAL_DIM = 3
     JUMP_DIM = 3
     FACE_CELL = "tri"
     N_FACE_NODES = 3
@@ -32,6 +33,7 @@ class Interface3D8(InterfaceElement):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ["ux", "uy", "uz"]
+    SPATIAL_DIM = 3
     JUMP_DIM = 3
     FACE_CELL = "quad"
     N_FACE_NODES = 4

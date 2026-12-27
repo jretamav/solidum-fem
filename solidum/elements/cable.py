@@ -74,6 +74,7 @@ class Cable2DCorot(CorotAxialMixin, Element):
     SMALL_STRAIN_MEASURES = ("tension",)
     INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["cable"]
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
     N_NODES = 2
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1
@@ -252,8 +253,8 @@ class Cable3DCorot(CorotAxialMixin, Element):
     ----------
     element_id : int
     nodes : List[Node]
-        Exactamente 2 nodos extremos. Acepta nodos con 2 ó 3 coordenadas
-        (completa con z=0 si falta).
+        Exactamente 2 nodos extremos, con 3 coordenadas cada uno (la base
+        rechaza otra cantidad; ADR 0049, D11).
     material : Material
         Material 1D (STRAIN_DIM=1). Para cable genuino, unilateral
         (p. ej. CableMaterial1D).
@@ -268,6 +269,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
     SMALL_STRAIN_MEASURES = ("tension",)
     INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["cable"]
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     N_NODES = 2
     STRAIN_DIM = 1
     N_INTEGRATION_POINTS = 1
@@ -285,9 +287,7 @@ class Cable3DCorot(CorotAxialMixin, Element):
 
         c1 = self.nodes[0].coordinates
         c2 = self.nodes[1].coordinates
-        z1_0 = c1[2] if len(c1) > 2 else 0.0
-        z2_0 = c2[2] if len(c2) > 2 else 0.0
-        dx0, dy0, dz0 = c2[0] - c1[0], c2[1] - c1[1], z2_0 - z1_0
+        dx0, dy0, dz0 = c2[0] - c1[0], c2[1] - c1[1], c2[2] - c1[2]
         self._dX = (dx0, dy0, dz0)
         self._L_geo = segment_length(dx0, dy0, dz0)
         self.L0 = _unstressed_length(self._L_geo, L0)

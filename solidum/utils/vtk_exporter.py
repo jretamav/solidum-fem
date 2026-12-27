@@ -147,7 +147,7 @@ from typing import NamedTuple
 import numpy as np
 
 from solidum.core.dof_names import ROTATIONS as _ROTATIONAL_DOFS
-from solidum.core.dof_names import element_dimension
+from solidum.core.element import element_dimension
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONAL_DOFS
 from solidum.core.domain import Domain
@@ -272,13 +272,6 @@ def _is_thermal(elem) -> bool:
     return point_quantity(elem).kind == FLUX
 
 
-def _spatial_dim(elem) -> int:
-    q = point_quantity(elem)
-    if q.kind in (FLUX, JUMP):
-        return int(q.dim)
-    return element_dimension(elem)
-
-
 def cell_type_for(elem) -> str | None:
     """Celda VTK de un elemento, o ``None`` si no hay una soportada."""
     forced = getattr(elem, "VTK_CELL_TYPE", None)
@@ -287,7 +280,7 @@ def cell_type_for(elem) -> str | None:
     n = len(elem.nodes)
     if n == 2:
         return "line"
-    table = _CELL_3D if _spatial_dim(elem) == 3 else _CELL_2D
+    table = _CELL_3D if element_dimension(elem) == 3 else _CELL_2D
     return table.get(n)
 
 
@@ -1695,8 +1688,8 @@ def _element_points(elem, U: np.ndarray, trial: bool, names: list[str]) -> _Poin
     n_gp = st.num_ip
     if n_gp != Nf.shape[0]:
         return None
-    dim = pts.shape[1]
-    coords = np.asarray(elem.get_coordinate_matrix(ndim=dim), dtype=float)
+    dim = element_dimension(elem)
+    coords = np.asarray(elem.get_coordinate_matrix(), dtype=float)
     X = Nf @ coords
     trans = [d for d in _TRANSLATIONAL_DOFS[:dim]]
     u_nodes = np.array([[U[nd.dofs[d]] if d in nd.dofs else 0.0 for d in trans]

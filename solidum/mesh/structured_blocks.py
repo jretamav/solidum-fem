@@ -44,7 +44,9 @@ from solidum.core.domain import Domain
 from solidum.core.errors import try_build
 from solidum.logging import get_logger
 from solidum.mesh.boundary import free_boundary
-from solidum.mesh.structured import DIAGONALS, axis_lines, structured_mesh
+from solidum.core.element import element_dimension
+from solidum.mesh.structured import (DIAGONALS, axis_lines, mapping_dimension_problem,
+                                     structured_mesh)
 from solidum.registry import ElementRegistry
 from solidum.utils.expressions import (POSITION, ExpressionError, compile_expression,
                                        compile_predicate)
@@ -226,6 +228,13 @@ def build_structured_mesh(structured: dict, recipe: Callable, errors: list) -> D
         origin = block.get("origin") or [0.0] * dim
         if len(origin) != dim:
             errors.append(f"{ctx}.origin: se esperaban {dim} coordenadas.")
+            continue
+        # Un mapping da las coordenadas de los nodos: tantas como la dimensión
+        # del elemento (ADR 0049, D11; revisión del diff del paso 6b-iii-b, AD1).
+        mapping = block.get("mapping")
+        if isinstance(mapping, list) and len(mapping) != element_dimension(
+                ElementRegistry.get(element)):
+            errors.append(f"{ctx}.{mapping_dimension_problem(len(mapping), element)}")
             continue
         lines = []
         for a, axis in enumerate(axes):

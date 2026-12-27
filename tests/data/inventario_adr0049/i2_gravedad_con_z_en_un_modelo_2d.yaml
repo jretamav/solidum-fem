@@ -1,0 +1,38 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: gravity: tiene 3 componentes y los elementos [1, 2] (Quad4) son 2D: debe tener 2 (x, y).
+
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [0.0, 0.5]}
+  - {id: 5, coords: [1.0, 0.5]}
+  - {id: 6, coords: [2.0, 0.5]}
+
+materials:
+  - id: 1
+    type: Elastic2D
+    E: 200.0e9
+    nu: 0.3
+    hypothesis: plane_stress
+    density: 7850.0
+
+elements:
+  - {id: 1, type: Quad4, material: 1, thickness: 0.1, nodes: [1, 2, 5, 4]}
+  - {id: 2, type: Quad4, material: 1, thickness: 0.1, nodes: [2, 3, 6, 5]}
+
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 4, ux: 0.0, uy: 0.0}
+
+gravity: [0.0, 0.0, -9.81]     # "z es la vertical", como en los programas 3D
+
+solver:
+  type: LinearSolver
+
+output:
+  file_name: "placa_peso_error"
+  text_export:
+    export: true
+    nodes: all

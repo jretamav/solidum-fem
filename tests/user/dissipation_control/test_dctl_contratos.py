@@ -91,6 +91,13 @@ class TestDctlContratoDeclarativo(unittest.TestCase):
         barrido.check_follower_loads_declared(self, solvers_del_modulo())
         self.assertIs(DissipationArcLengthSolver.__dict__["FOLLOWER_LOADS"], False)
 
+    def test_declara_sus_campos_en_su_cuerpo(self):
+        """ADR 0049, D13: también los solvers de los módulos; el arco por
+        disipación resuelve el problema mecánico."""
+        from solidum.core.dof_names import MECHANICAL_FIELD
+        barrido.check_fields_declared(self, solvers_del_modulo())
+        self.assertEqual(DissipationArcLengthSolver.__dict__["FIELDS"], {MECHANICAL_FIELD})
+
     def test_primer_parametro_es_el_assembler(self):
         for nombre in solvers_del_modulo():
             with self.subTest(solver=nombre):

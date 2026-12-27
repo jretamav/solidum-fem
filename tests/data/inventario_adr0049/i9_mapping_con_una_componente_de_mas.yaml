@@ -1,0 +1,20 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: mesh.structured.blocks[0].mapping: tiene 3 componentes y el elemento 'Quad4' es 2D: debe tener 2 (x, y).
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
+mesh_element: Quad4
+mesh_thickness: 0.1
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}, mapping: ["x", "y", "5*x"]}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+boundary_conditions_by_group:
+  izq: {ux: 0.0, uy: 0.0}
+point_loads_by_group:
+  der: {uy: -0.01}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

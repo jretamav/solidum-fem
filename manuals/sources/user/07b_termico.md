@@ -157,6 +157,8 @@ solver:
 
 El resultado es un `SolveResult` como el de un análisis mecánico; el campo `U` contiene las temperaturas nodales, y `reactions_by_node` los flujos de calor en los nodos con temperatura impuesta.
 
+Un modelo térmico admite `LinearSolver` y `NonlinearSolver` (régimen estacionario; el segundo es el que necesitará la conducción no lineal) y `ThetaMethodSolver` (transitorio). Cualquier otro solver es un error al leer, con la lista de los que admite el modelo: el arco de longitud y los solvers dinámicos resuelven otra ecuación. Al revés, `ThetaMethodSolver` sobre un modelo con elementos del problema mecánico también es un error.
+
 ## Régimen transitorio: `ThetaMethodSolver`
 
 Integra $\mathbf C\dot{\mathbf T} + \mathbf K\mathbf T = \mathbf F(t)$ ponderando el estado dentro del paso con el parámetro $\theta$:

@@ -24,7 +24,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from solidum.core.dof_names import element_dimension
+from solidum.core.element import element_dimension
 from solidum.core.errors import try_build
 from solidum.utils.expressions import ExpressionError, load_field
 from solidum.utils.element_selection import element_ids

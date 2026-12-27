@@ -226,7 +226,7 @@ class TestSolucionManufacturada(unittest.TestCase):
             convergence_study("Frame2DEuler", sol, (2,), mapping=recta(LINEA_2D),
                               dirichlet=("xmin",), material=MAT, A=2.0, I=0.5)
         with self.assertRaisesRegex(ValueError, "ejes"):
-            convergence_study("Frame2DEuler", sol, (2,), mapping=recta(LINEA_3D[::-1]),
+            convergence_study("Frame2DEuler", sol, (2,), mapping=recta(LINEA_2D[::-1]),
                               dirichlet=("xmin",), material=MAT, **kw)
 
 

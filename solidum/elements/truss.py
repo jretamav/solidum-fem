@@ -131,6 +131,7 @@ class Truss2D(_TrussLine, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
     N_INTEGRATION_POINTS = 1
@@ -354,8 +355,8 @@ class Truss3D(_TrussLine, Element):
     ----------
     element_id : int
     nodes : List[Node]
-        Exactamente 2 nodos extremos. Acepta nodos con 2 ó 3 coordenadas
-        (completa con z=0 si la tercera falta).
+        Exactamente 2 nodos extremos, con 3 coordenadas cada uno (la base
+        rechaza otra cantidad; ADR 0049, D11).
     material : Material
         Material 1D (STRAIN_DIM=1).
     A : float
@@ -364,6 +365,7 @@ class Truss3D(_TrussLine, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
     N_INTEGRATION_POINTS = 1
@@ -377,11 +379,8 @@ class Truss3D(_TrussLine, Element):
 
         coords1 = self.nodes[0].coordinates
         coords2 = self.nodes[1].coordinates
-        # Soporte para nodos con 2 ó 3 coordenadas
-        x1, y1 = coords1[0], coords1[1]
-        z1 = coords1[2] if len(coords1) > 2 else 0.0
-        x2, y2 = coords2[0], coords2[1]
-        z2 = coords2[2] if len(coords2) > 2 else 0.0
+        x1, y1, z1 = coords1[0], coords1[1], coords1[2]
+        x2, y2, z2 = coords2[0], coords2[1], coords2[2]
 
         dx, dy, dz = x2 - x1, y2 - y1, z2 - z1
         self.L0 = segment_length(dx, dy, dz)
@@ -529,9 +528,7 @@ class Truss3DCorot(_CorotTrussLine, Truss3D):
                  A: Annotated[float, Positive]):
         super().__init__(element_id, nodes, material, A)
         c1, c2 = self.nodes[0].coordinates, self.nodes[1].coordinates
-        z1 = c1[2] if len(c1) > 2 else 0.0
-        z2 = c2[2] if len(c2) > 2 else 0.0
-        self._dX = (c2[0] - c1[0], c2[1] - c1[1], z2 - z1)
+        self._dX = (c2[0] - c1[0], c2[1] - c1[1], c2[2] - c1[2])
 
     def _axis_direction(self, u_e: np.ndarray) -> np.ndarray:
         _, cx, cy, cz, _ = self._current_geometry(u_e, self._kinematics_flag(False))

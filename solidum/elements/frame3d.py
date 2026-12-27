@@ -92,6 +92,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz']
+    SPATIAL_DIM = 3
     INTERNAL_FORCE_NAMES = COMPONENTS_OF_KIND["frame3d"]
     STRAIN_DIM = 1
     SEEDS_CHARACTERISTIC_LENGTH = True  # siembra h con _seed_characteristic_lengths
@@ -189,8 +190,7 @@ class Frame3D(LineElementMixin, FrameSectionMixin, Element):
         """Construye longitud, matriz λ (3×3) y T (12×12). Una sola vez."""
         c1 = nodes[0].coordinates
         c2 = nodes[1].coordinates
-        z1 = c1[2] if len(c1) > 2 else 0.0
-        z2 = c2[2] if len(c2) > 2 else 0.0
+        z1, z2 = c1[2], c2[2]
         dx = c2[0] - c1[0]
         dy = c2[1] - c1[1]
         dz = z2 - z1

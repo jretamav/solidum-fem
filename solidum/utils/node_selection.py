@@ -112,9 +112,18 @@ def nodes_by_point(domain, point, tol: float, where: str) -> tuple[list, list]:
     un punto, distinto del de una coordenada (un plano)."""
     import numpy as np
     p = np.asarray(point, dtype=float)
+    # El punto tiene tantas componentes como las coordenadas de los nodos
+    # (ADR 0049, D11): antes, uno 2D en un modelo 3D casaba con todos los
+    # nodos de una vertical, y uno 3D en un modelo 2D con ninguno.
+    dims = sorted({len(n.coordinates) for n in domain.nodes.values()})
+    if dims and len(p) not in dims:
+        d = dims[-1]
+        return [], [f"{where}: el punto {[float(v) for v in p]} tiene {len(p)} componentes y "
+                    f"los nodos del modelo tienen {d}: debe tener {d} "
+                    f"({'x, y, z' if d == 3 else 'x, y'})."]
     found = [n for n in domain.nodes.values()
-             if len(n.coordinates) >= len(p)
-             and np.linalg.norm(np.asarray(n.coordinates[:len(p)], dtype=float) - p) <= tol]
+             if len(n.coordinates) == len(p)
+             and np.linalg.norm(np.asarray(n.coordinates, dtype=float) - p) <= tol]
     if not found:
         return [], [f"{where}: ningún nodo a distancia ≤ {tol:g} de {[float(v) for v in p]}."]
     return found, []

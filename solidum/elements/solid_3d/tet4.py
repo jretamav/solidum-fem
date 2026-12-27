@@ -30,6 +30,7 @@ class Tet4(_SolidLoads3D, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     STRAIN_DIM = 6
     N_INTEGRATION_POINTS = 1
     BATCH_KINEMATICS = _batch_kin_tet4

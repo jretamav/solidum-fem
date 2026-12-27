@@ -28,7 +28,7 @@ from typing import ClassVar
 
 import numpy as np
 
-from solidum.core.element import Element
+from solidum.core.element import Element, element_dimension
 from solidum.core.errors import InvalidParameterError
 from solidum.core.interface_material import InterfaceMaterial
 from solidum.core.dof_names import TRANSLATIONS
@@ -111,7 +111,7 @@ class BondSlipInterface(LocalJumpElement):
             raise InvalidParameterError(
                 f"{name}(id={element_id}): integration debe ser uno de {INTEGRATIONS} "
                 f"(recibido {integration!r}).")
-        dim = sum(1 for d in bar.DOF_NAMES if d in TRANSLATIONS)
+        dim = element_dimension(bar)
         if not isinstance(law, InterfaceMaterial) or not law.accepts("line", dim):
             raise InvalidParameterError(
                 f"{name}(id={element_id}): la ley {type(law).__name__} no es un material "
@@ -123,6 +123,7 @@ class BondSlipInterface(LocalJumpElement):
             raise InvalidParameterError(f"{name}(id={element_id}): perimeter debe ser > 0.")
 
         self.DOF_NAMES = list(TRANSLATIONS[:dim])
+        self.SPATIAL_DIM = dim
         self.JUMP_DIM = dim
         xi, w = _RULES[(n_bar, integration)]
         self.N_INTEGRATION_POINTS = len(xi)
@@ -132,9 +133,7 @@ class BondSlipInterface(LocalJumpElement):
         self.n_bar = n_bar
         super().__init__(element_id, list(bar.nodes) + list(host.nodes), law)
 
-        X = np.array([np.pad(np.asarray(n.coordinates, float)[:dim],
-                             (0, max(0, dim - len(n.coordinates))))
-                      for n in bar.nodes[:2]])
+        X = np.array([np.asarray(n.coordinates, float) for n in bar.nodes[:2]])
         axis = X[1] - X[0]
         self.length = float(np.linalg.norm(axis))
         R = local_axes(axis / self.length)

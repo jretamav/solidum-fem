@@ -41,6 +41,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.bc.constraints import reduce_matrix
 from solidum.core.element import check_lumping
 from solidum.math.damping import resolve_rayleigh_config
@@ -98,6 +99,9 @@ class HarmonicSolver(LinearizedStateMixin):
         SuperLU, es la única ruta disponible para matrices complejas en
         esta versión inicial).
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "harmonic"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import numpy as np
 from typing import Annotated
+from solidum.core.dof_names import MECHANICAL_FIELD, THERMAL_FIELD
 from solidum.core.parameters import Positive
 
 from solidum.constants import (
@@ -181,6 +182,9 @@ class _IncrementalProblem:
 @SolverRegistry.register
 class NonlinearSolver(Solver):
     """Solucionador incremental-iterativo de Newton-Raphson con paso adaptativo."""
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD, THERMAL_FIELD})
 
     PIPELINE_KIND = "static"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

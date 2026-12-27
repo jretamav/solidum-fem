@@ -29,6 +29,9 @@ def _read(tmp_path, text: str):
     ("materials: []\nnodes: []\nmaterials: []\n", "materials", 3, 1),
     ("p:\n  q: {x: 1, x: 2}\n", "x", 2, 2),
     ("b: &B {x: 1, x: 2}\nc: {<<: *B}\n", "x", 1, 1),
+    # Dos fusiones en un bloque: PyYAML descartaba la primera sin avisar
+    # (paso 6b-iii-b).
+    ("a: &A {x: 1}\nb: &B {y: 2}\nc:\n  <<: *A\n  <<: *B\n", "<<", 5, 4),
 ])
 def test_una_clave_repetida_en_un_bloque_es_un_dato_invalido_con_las_dos_lineas(
         tmp_path, text, key, line, first):
@@ -38,6 +41,7 @@ def test_una_clave_repetida_en_un_bloque_es_un_dato_invalido_con_las_dos_lineas(
     assert f"m.yaml, línea {line}," in message
     assert f"la clave '{key}' está repetida en el mismo bloque (la primera, en la línea {first})" \
         in message
+    assert ("<<: [*a, *b]" in message) == (key == "<<")
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -48,6 +52,8 @@ def test_una_clave_repetida_en_un_bloque_es_un_dato_invalido_con_las_dos_lineas(
     # por tener el mismo texto que la de B); de ahí la mínima 6.0.5.
     ("b: &B {x: 1}\np:\n  q: &A {<<: *B, x: 2}\nc: {<<: *A, y: 3}\n", {"x": 2, "y": 3}),
     ("b: &B {x: 1}\na: &A {<<: *B, x: 2}\nc: {<<: *A, y: 3}\n", {"x": 2, "y": 3}),
+    # Varias fusiones, con una sola clave y la lista (la forma de YAML 1.1).
+    ("a: &A {x: 1}\nb: &B {y: 2}\nc: {<<: [*A, *B], z: 3}\n", {"x": 1, "y": 2, "z": 3}),
 ])
 def test_una_clave_que_trae_una_fusion_se_puede_redefinir(tmp_path, text, expected):
     assert _read(tmp_path, text)["c"] == expected

@@ -21,6 +21,7 @@ o un espesor cambiados dentro de un elemento existente) debe invocar
 """
 import numpy as np
 
+from solidum.core.dof_names import MECHANICAL_FIELD, THERMAL_FIELD
 from solidum.math.linalg import LUSolver, StiffnessProperties, select_solver
 from solidum.math.solvers._shared import (
     CholeskyNotPositiveDefiniteError,
@@ -49,6 +50,9 @@ from solidum.registry import SolverRegistry
 @SolverRegistry.register
 class LinearSolver(Solver):
     """Solucionador de sistemas algebraicos lineales en un solo paso."""
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD, THERMAL_FIELD})
 
     PIPELINE_KIND = "static"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

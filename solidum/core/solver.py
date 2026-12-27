@@ -161,9 +161,21 @@ class Solver:
         la lectura comprueba entonces, una vez por archivo, que el modelo la
         tenga (materiales con ``density``, elementos con
         ``compute_mass_matrix``), con la misma función que el ensamblaje.
+    ``FIELDS``
+        Los campos que el solver resuelve (``MECHANICAL_FIELD``,
+        ``THERMAL_FIELD`` de :mod:`solidum.core.dof_names`; ADR 0049, D13).
+        Un modelo con un campo que el solver no resuelve se rechaza al leer
+        y al calcular (:func:`solver_field_problem`). **Todo solver
+        registrado lo declara en su propio cuerpo** (lo exige
+        ``tests/test_solver_contract_sweep.py``) y una subclase no lo hereda,
+        como ``FOLLOWER_LOADS``: la que cambia el algoritmo (el arco de
+        longitud sobre el Newton) no resuelve en silencio los campos de su
+        padre. Sin declarar (un solver de guion), el de su
+        ``PIPELINE_KIND``: el térmico o el mecánico.
     """
 
     ASSEMBLES_MASS = False
+    FIELDS: frozenset[str] | None = None
 
     def model_problems(self, context: AnalysisContext) -> list[str]:
         """Los problemas de los datos de este solver frente al modelo y al
@@ -186,6 +198,52 @@ class Solver:
         return None
 
 
+def solver_fields(cls) -> frozenset[str]:
+    """Campos que resuelve la clase de solver ``cls``: el ``FIELDS`` de su
+    propio cuerpo (no el de su padre), o el de su tipo de análisis si no lo
+    declara (el térmico para uno térmico, el mecánico para los demás)."""
+    from solidum.core.dof_names import MECHANICAL_FIELD, THERMAL_FIELD
+    declared = cls.__dict__.get("FIELDS")
+    if declared is not None:
+        return frozenset(declared)
+    kind = analysis_kind(getattr(cls, "PIPELINE_KIND", "static"), cls.__name__)
+    return frozenset({THERMAL_FIELD if kind.thermal else MECHANICAL_FIELD})
+
+
+def _fields_text(fields, article: str) -> str:
+    """``el problema mecánico y el problema térmico`` (``article='el'``)."""
+    from solidum.core.dof_names import FIELD_NAMES
+    parts = [f"{article} {FIELD_NAMES.get(f, f'campo {f!r}')}" for f in sorted(fields)]
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " y " + parts[-1]
+
+
+def solver_field_problem(cls, domain) -> str | None:
+    """Un modelo con elementos de un campo que el solver ``cls`` no resuelve
+    (ADR 0049, D13): un solver del problema mecánico sobre un modelo con
+    elementos térmicos, o uno térmico sobre un modelo con elementos del
+    problema mecánico. Antes, un
+    ``ThetaMethodSolver`` sobre un marco daba «temperaturas» con código 0 y
+    un ``NewmarkSolver`` sobre una placa térmica, una traza al calcular.
+    Texto, con los solvers que admite el modelo (del registro), o ``None``.
+    Lo llaman la lectura del YAML (antes de construir los solvers) y la red
+    al calcular (:func:`raise_model_problems`), no ``model_problems``, que
+    cada solver redefine."""
+    from solidum.core.dof_names import element_fields, model_fields
+    from solidum.registry import SolverRegistry
+    elements = list(domain.elements.values())
+    model = model_fields(elements)
+    missing = model - solver_fields(cls)
+    if not missing:
+        return None
+    kinds = sorted({type(el).__name__ for el in elements if element_fields(el) & missing})
+    admitted = [n for n in SolverRegistry.names()
+                if model <= solver_fields(SolverRegistry.get(n))]
+    admits = (f"este modelo admite {', '.join(admitted)}." if admitted else
+              "ningún solver registrado resuelve todos sus campos.")
+    return (f"{cls.__name__} resuelve {_fields_text(solver_fields(cls), 'el')} y el modelo "
+            f"tiene elementos {_fields_text(missing, 'del')} ({', '.join(kinds)}): {admits}")
+
+
 def raise_model_problems(solver, domain, previous=None) -> None:
     """La red al calcular de :meth:`Solver.model_problems`: con el contexto
     del estado real (:meth:`AnalysisContext.of_model`), lanza los problemas
@@ -198,6 +256,9 @@ def raise_model_problems(solver, domain, previous=None) -> None:
     from solidum.core.errors import InvalidParameterError
     if not isinstance(solver, Solver):
         return
+    problem = solver_field_problem(type(solver), domain)
+    if problem is not None:
+        raise InvalidParameterError(problem)
     problems = solver.model_problems(AnalysisContext.of_model(domain, previous=previous))
     if problems:
         raise InvalidParameterError.from_problems(list(problems))

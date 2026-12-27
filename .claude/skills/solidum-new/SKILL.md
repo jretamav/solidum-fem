@@ -54,7 +54,7 @@ Si faltan `kind` o `Name`, dedúcelos de la petición o de la spec; pregunta só
    - **element**: grados de libertad por nodo · número de nodos · dimensión de la deformación · regla de integración · parámetros geométricos (`A`, `I`, `thickness`…).
    - **solver**: algoritmo (lineal, Newton, control de carga o de desplazamiento, longitud de arco, dinámico…) · parámetros con significado físico y sus valores por omisión (tolerancias, incrementos).
 
-   Los atributos declarativos los deduce la IA de esos datos, sin preguntarlos: `STRAIN_DIM`, `DOF_NAMES`, `N_INTEGRATION_POINTS`, `GEOMETRICALLY_NONLINEAR` (elementos: `True` sólo si la cinemática es corrotacional o de grandes desplazamientos; la red de seguridad del ADR 0019 lo usa y el barrido de contrato lo contrasta con la rigidez tras un giro rígido), `PRIMARY_STATE_VAR`, `STATE_SCHEMA` (`{nombre: forma}` de las variables internas, `{}` sin historia — obligatorio, ADR 0014). Un material cuya tangente no es la consistente (secante, elástica inicial) sobrescribe `has_consistent_tangent` → `False` (ADR 0045: el monitor de estabilidad no cuenta la inercia con ella); IMPL-EX ya lo hace por `uses_pseudo_time`. Todo elemento declara `SMALL_STRAIN_MEASURES` en su cuerpo (ADR 0045, barrido). Lo mismo con el carácter del elemento: si la formulación guarda historia fuera de los puntos de Gauss (un salto, una grieta, un contacto) es un **elemento con estado propio**, y si activa algo entre pasos toma **decisiones discretas** (ver Convenciones).
+   Los atributos declarativos los deduce la IA de esos datos, sin preguntarlos: `STRAIN_DIM`, `DOF_NAMES`, `SPATIAL_DIM` (elementos: 2 ó 3, la dimensión del espacio en que vive, junto a `DOF_NAMES`; ADR 0049, D11), `FIELDS` (solvers: los campos que resuelve, en su propio cuerpo; ADR 0049, D13), `N_INTEGRATION_POINTS`, `GEOMETRICALLY_NONLINEAR` (elementos: `True` sólo si la cinemática es corrotacional o de grandes desplazamientos; la red de seguridad del ADR 0019 lo usa y el barrido de contrato lo contrasta con la rigidez tras un giro rígido), `PRIMARY_STATE_VAR`, `STATE_SCHEMA` (`{nombre: forma}` de las variables internas, `{}` sin historia — obligatorio, ADR 0014). Un material cuya tangente no es la consistente (secante, elástica inicial) sobrescribe `has_consistent_tangent` → `False` (ADR 0045: el monitor de estabilidad no cuenta la inercia con ella); IMPL-EX ya lo hace por `uses_pseudo_time`. Todo elemento declara `SMALL_STRAIN_MEASURES` en su cuerpo (ADR 0045, barrido). Lo mismo con el carácter del elemento: si la formulación guarda historia fuera de los puntos de Gauss (un salto, una grieta, un contacto) es un **elemento con estado propio**, y si activa algo entre pasos toma **decisiones discretas** (ver Convenciones).
 2. **Genera el archivo** en su carpeta canónica (ver Templates; con `--user`, en `solidum/user/<modulo>/`) usando `snake_case(Name)` como nombre de archivo.
 3. **Genera el test esqueleto** en `tests/test_<snake>.py` (con `--user`, en `tests/user/<modulo>/test_<pref>_<snake>.py`) con un test mínimo de "se construye + compute_state/compute_element_state/solve devuelve shapes correctas".
 4. **Verifica**: ejecuta `pytest tests/test_<snake>.py -x` (con `--user`: `pytest tests/user/<modulo>/ tests/test_main_program_purity.py tests/test_user_module_public_imports.py -x`) y confirma que el esqueleto pasa.
@@ -170,6 +170,10 @@ from solidum.registry import ElementRegistry
 class {{Name}}(Element):
     """{{Descripción de una línea}}."""
     DOF_NAMES = {{['ux', 'uy', ...]}}
+    # Dimensión del espacio (ADR 0049, D11): coordenadas de cada nodo y componentes de
+    # los vectores que recibe. Obligatoria (la exige el barrido de elementos); la base
+    # rechaza al construir un nodo con otra cantidad de coordenadas.
+    SPATIAL_DIM = {{2|3}}
     STRAIN_DIM = {{1|3|6}}
     N_INTEGRATION_POINTS = {{int}}
     # Número de nodos (ADR 0049, paso 3b): la base lo deriva de REFERENCE_NODES; sin
@@ -257,6 +261,7 @@ from solidum.elements._line import LineElementMixin
 @ElementRegistry.register
 class {{Name}}(LineElementMixin, Element):
     DOF_NAMES = [...]
+    SPATIAL_DIM = {{2|3}}          # obligatorio (ADR 0049, D11)
     SMALL_STRAIN_MEASURES = ()     # obligatorio (ADR 0045); ("axial",) en una barra corrotacional
     LINE_FIELDS = (...)            # "u", "v", "w", "theta_x", ... (desplazamientos primero)
     LINE_STRAINS = (...)           # "eps", "twist", "kappa_y", "kappa_z", "gamma_y"
@@ -299,6 +304,7 @@ from solidum.registry import ElementRegistry
 class {{Name}}(InterfaceElement):
     """{{Descripción}}: cara A = (...), cara B = (...), con ... frente a ...."""
     DOF_NAMES = {{['ux', 'uy'] | ['ux', 'uy', 'uz']}}
+    SPATIAL_DIM = {{2|3}}              # obligatorio (ADR 0049, D11); igual a JUMP_DIM
     SMALL_STRAIN_MEASURES = ()         # obligatorio (ADR 0045)
     JUMP_DIM = {{2|3}}                 # componentes del salto (n, s) o (n, s1, s2)
     FACE_CELL = "{{line|line3|tri|quad}}"
@@ -320,6 +326,7 @@ import numpy as np
 import scipy.sparse.linalg as spla
 
 from solidum.constants import ZERO_TOL
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.core.solver import Solver
 from solidum.math.convergence import ConvergenceCriterion
 from solidum.math.solvers._shared import _log, domain_is_symmetric
@@ -345,6 +352,11 @@ class {{Name}}(Solver):
     #: entra por los términos de su problema, ``load_terms``); False si no
     #: (las guardas la rechazan con su texto).
     FOLLOWER_LOADS = {{True|False}}
+    #: Campos que resuelve (ADR 0049, D13), en el cuerpo de la clase (no se
+    #: hereda: lo exige el barrido): frozenset de MECHANICAL_FIELD y/o
+    #: THERMAL_FIELD (solidum.core.dof_names). Un modelo con elementos de otro
+    #: campo se rechaza al leer y al calcular.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     def __init__(self, assembler, convergence: Optional[ConvergenceCriterion] = None,
                  {{otros_params}}, linear_algebra: str = "auto"):

@@ -30,6 +30,7 @@ class Tri3(_PlaneSolidLoads, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 3
     N_INTEGRATION_POINTS = 1
     BATCH_KINEMATICS = _batch_kin_tri3

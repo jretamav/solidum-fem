@@ -80,6 +80,10 @@ def _check_base(registry, klass: Type) -> None:
         raise TypeError(  # clase C: contrato del componente que se registra (programación, no un dato)
             f"{registry._label()} {getattr(klass, '__name__', klass)!r}: debe derivar de "
             f"{base.__module__}.{base.__qualname__}.")
+    problem = registry._contract_problem(klass)
+    if problem is not None:
+        raise TypeError(  # clase C: contrato del componente que se registra (programación, no un dato)
+            f"{registry._label()} {getattr(klass, '__name__', klass)!r}: {problem}")
 
 
 def _store(items: Dict[str, Type], name: str, klass: Type, label: str) -> None:
@@ -138,6 +142,12 @@ class Registry:
     YAML_LABEL: ClassVar[str] = "objeto"
     SPEC_KIND: ClassVar[str | None] = None
     REQUIRED_BASE: ClassVar[type | None] = None
+
+    @classmethod
+    def _contract_problem(cls, klass) -> str | None:
+        """Lo que la clase ``klass`` incumple del contrato de este registro,
+        comprobado al registrarla, o ``None`` (por omisión, nada)."""
+        return None
     _families: ClassVar[list] = []
     _spec_kinds: ClassVar[dict] = {}
 
@@ -323,6 +333,16 @@ class SectionRegistry(Registry):
 class ElementRegistry(Registry):
     SPEC_KIND = "element"
     YAML_LABEL = "elemento"
+
+    @classmethod
+    def _contract_problem(cls, klass) -> str | None:
+        """Un elemento declara su dimensión espacial (``SPATIAL_DIM``, 2 ó 3;
+        ADR 0049, D11): sin ella, fallaría con una traza al construirlo
+        (revisión del diff del paso 6b-iii-b, AD11)."""
+        if getattr(klass, "SPATIAL_DIM", None) not in (2, 3):
+            return ("no declara SPATIAL_DIM (2 ó 3), la dimensión del espacio en que vive: "
+                    "declárela junto a DOF_NAMES.")
+        return None
 
 
 class SolverRegistry(Registry):

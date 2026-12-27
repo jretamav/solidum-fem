@@ -84,6 +84,7 @@ from solidum.core.dof_names import MECHANICAL as _MECHANICAL
 from solidum.core.dof_names import TRANSLATIONS as _TRANSLATIONS
 from solidum.core.dof_names import translation_dims
 from solidum.math.linalg.base import backward_error, backward_error_scaling  # noqa: F401 (reexportados, ADR 0045)
+from solidum.math.linalg.nullspace import centroid
 from solidum.math.solvers._shared import _log
 from solidum.math.solvers._shared import (  # noqa: F401 (reexportadas, ADR 0048 punto 8)
     fixed_stiffness_option,
@@ -379,7 +380,7 @@ def _rigid_motion(nodes, v: np.ndarray):
     dims = translation_dims(nodes)
     coords = np.array([np.pad(np.asarray(n.coordinates, dtype=float)[:3],
                               (0, 3 - min(3, len(n.coordinates)))) for n in nodes])
-    c = coords.mean(axis=0)
+    c = centroid(coords)
     rows, rhs = [], []
     for n, x in zip(nodes, coords):
         r = x - c

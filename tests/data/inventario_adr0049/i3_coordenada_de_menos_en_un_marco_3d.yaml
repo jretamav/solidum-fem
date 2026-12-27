@@ -1,0 +1,40 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: elements[1]: Frame3D(id=2): es un elemento 3D: cada uno de sus nodos lleva 3 coordenadas, y el nodo 3 tiene 2 ([4.0, 3.0]).
+nodes:
+  - {id: 1, coords: [0, 0, 0]}
+  - {id: 2, coords: [4, 0, 0]}
+  - {id: 3, coords: [4, 3]}
+materials:
+  - {id: 1, type: Elastic1D, E: 30.0e9}
+elements:
+  - {id: 1, type: Frame3D, material: 1, nodes: [1, 2], A: 0.12, Iy: 1.6e-3, Iz: 9.0e-4, J: 1.8e-3, nu: 0.2}
+  - {id: 2, type: Frame3D, material: 1, nodes: [2, 3], A: 0.12, Iy: 1.6e-3, Iz: 9.0e-4, J: 1.8e-3, nu: 0.2, ref_vector: [0.0, 0.0, 1.0]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, uz: 0.0, rx: 0.0, ry: 0.0, rz: 0.0}
+line_loads:
+  - {elements: {ids: [1]}, q: [1.5e3, 2.0e3, -10.0e3]}
+  - {elements: {ids: [2]}, q: [2.5e3, -1.0e3, "-8.0e3*(1 + 0.1*y)"]}
+solver:
+  type: LinearSolver
+output:
+  file_name: c3d
+  results:
+    diagrams: {stations: 11, at: [final]}
+  history:
+    columns:
+      - {name: R_ux, reaction: {node: 1, dof: ux}}
+      - {name: R_uy, reaction: {node: 1, dof: uy}}
+      - {name: R_uz, reaction: {node: 1, dof: uz}}
+      - {name: R_rx, reaction: {node: 1, dof: rx}}
+      - {name: R_ry, reaction: {node: 1, dof: ry}}
+      - {name: R_rz, reaction: {node: 1, dof: rz}}
+      - {name: punta_ux, displacement: {node: 3, dof: ux}}
+      - {name: punta_uy, displacement: {node: 3, dof: uy}}
+      - {name: punta_uz, displacement: {node: 3, dof: uz}}
+      - {name: N_e1_mitad, element: {id: 1, var: N, at: 0.5}}
+      - {name: Vy_e1_mitad, element: {id: 1, var: Vy, at: 0.5}}
+      - {name: Vz_e1_mitad, element: {id: 1, var: Vz, at: 0.5}}
+      - {name: T_e1_mitad, element: {id: 1, var: T, at: 0.5}}
+      - {name: My_e1_mitad, element: {id: 1, var: My, at: 0.5}}
+      - {name: Mz_e1_mitad, element: {id: 1, var: Mz, at: 0.5}}

@@ -33,6 +33,8 @@ materials:
 gravity: [0.0, -9.81]   # o [0.0, 0.0, -9.81] en 3D
 ```
 
+**Actualización (2026-12-27, ADR 0049, D11):** `gravity` y `body_force` tienen tantas componentes como la dimensión (`SPATIAL_DIM`) de los elementos que reciben la carga; otra cantidad es un error al leer y al ensamblar (`body_vector_problem`). Antes, el ensamblaje completaba un vector de 2 componentes con z = 0 en los elementos 3D y recortaba uno de 3 en los 2D: una placa 2D con `gravity: [0.0, 0.0, -9.81]` terminaba sin carga y con código 0.
+
 El parser sigue aceptando `body_force` directo (compatibilidad con el cableado actual y útil para fuerzas de cuerpo que no son peso propio: campo electromagnético, fuerzas centrífugas precomputadas, etc.). Si el usuario declara ambos `gravity` y `body_force` en el mismo archivo, se lanza error de validación — el solapamiento es ambigüedad, no flexibilidad.
 
 ### Ensamblaje

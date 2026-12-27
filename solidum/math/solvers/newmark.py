@@ -14,6 +14,7 @@ from typing import Annotated, Callable
 import numpy as np
 import scipy.sparse as sp
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.convergence import ConvergenceCriterion, roundoff_scale
 from solidum.math.damping import (
@@ -145,6 +146,9 @@ class NewmarkSolver(TransientTerminationMixin):
     escritor de resultados del YAML. Lo mismo en ``HHTSolver`` y en
     ``CentralDifferenceSolver`` lineal.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "transient"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una
@@ -498,6 +502,9 @@ class NewtonNewmarkSolver(NewmarkSolver):
 
     Ver ``docs/specs/NewtonNewmarkSolver.md``.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
@@ -824,6 +831,9 @@ class HHTSolver(NewmarkSolver):
 
     Ver ``docs/specs/HHTSolver.md``.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de
@@ -1075,6 +1085,9 @@ class NewtonHHTSolver(NewtonNewmarkSolver):
 
     Ver ``docs/specs/HHTSolver.md``.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una
     #: rigidez que no se actualiza con el estado; entonces rechaza las leyes de

@@ -46,6 +46,7 @@ class Quad4(_PlaneSolidLoads, Element):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
     STRAIN_DIM = 3
     N_INTEGRATION_POINTS = 4   # default Gauss 2×2; el constructor lo sobreescribe a nivel de instancia si se pasa otra cuadratura.
     # Camino por lotes (ADR 0014): misma cinemática compilada que

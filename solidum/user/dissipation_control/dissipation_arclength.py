@@ -41,6 +41,7 @@ from typing import Annotated
 
 import numpy as np
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.constants import SMALL_STRAIN_LIMIT_DEFAULT
 from solidum.constants import ARCLENGTH_MIN_DL_FACTOR, ZERO_TOL
 from solidum.logging import get_logger
@@ -202,6 +203,9 @@ class DissipationArcLengthSolver(ArcLengthSolver):
     Vale dentro del alcance de la spec: pequeñas deformaciones y descarga
     secante. Con no linealidad geométrica ``α_L ≠ 0`` sin disipación.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "static"
     #: Presión seguidora (ADR 0047, punto 6), declarada en el cuerpo de la

@@ -28,15 +28,25 @@ grupo con un grupo que el modelo no tiene y un archivo de entrada cortado,
 vacío o con basura deben dar código 2 (el cortado, nunca una traza). Las
 bases leen también una geometría de Gmsh y un CSV de referencia (B9).
 
+Paso 6b-iii-b (revisión del plan, B5): el solver de la raíz se sustituye
+también por cada solver registrado (O3; un solver de otra física, código 2
+por la regla de los campos, D13), y a cada lista de números o expresiones de
+la posición de las bases se le añade una componente (O2, diferencial: código
+2 o una salida distinta; :func:`test_una_componente_de_mas_en_una_lista_de_numeros_no_se_acepta_en_silencio`).
+Límite de O2 (*medido* sobre el código anterior a D11): si la salida repite
+el dato de entrada (el VTK escribe la z de un nodo), la salida cambia aunque
+el análisis lo haya ignorado; marcó las coordenadas en 3 de las 19 bases que
+las tienen. Las coordenadas las vigila además el contrato de elementos.
+
 Cada mutación tiene un tiempo máximo (``faulthandler``): un cuelgue termina el
 proceso con la traza de dónde estaba. Cada modelo base se corre antes una vez
 sin límite (compila Numba).
 
-Tiempo medido (2026-12-26, paso 6b-iii, estación de la FES, ``-n auto``): el
-archivo completo, 441 pruebas (``output`` y ``stages`` partidos por su clave
-de segundo nivel, :data:`SPLIT`; el nodo raíz de cada base, una prueba),
-tarda unos 62 s de reloj (la base de la salida dibuja sus figuras en cada
-mutación).
+Tiempo medido (2026-12-27, paso 6b-iii-b, estación de la FES, ``-n auto``):
+el archivo completo, 471 pruebas (``output`` y ``stages`` partidos por su
+clave de segundo nivel, :data:`SPLIT`; el nodo raíz de cada base, una
+prueba), tarda unos 59 s de reloj (la base de la salida dibuja sus figuras en
+cada mutación); O2, 5,6 s.
 """
 from __future__ import annotations
 
@@ -306,6 +316,46 @@ output:
       y: P
       reference:
         - {{file: {REFERENCIA.as_posix()}, x: u, y: P, label: referencia}}
+"""
+
+#: Mallas por bloques con ``mapping`` (revisión del diff del paso 6b-iii-b, AD1
+#: y AD7): un bloque 2D con una transformación y un bloque de líneas de barras
+#: 3D, para que el barrido mute las expresiones y las coordenadas generadas.
+BASES["p6_bloques_mapping"] = """
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
+mesh_element: Quad4
+mesh_thickness: 0.1
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1},
+         mapping: ["x", "y + 0.1*x"]}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+boundary_conditions_by_group:
+  izq: {ux: 0.0, uy: 0.0}
+point_loads_by_group:
+  der: {uy: -0.01}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}
+"""
+BASES["p6_bloques_lineas_3d"] = """
+materials:
+  - {id: 1, type: Elastic1D, E: 1000.0}
+mesh:
+  structured:
+    blocks:
+      - {name: barra, element: Truss3D, material: 1, A: 1.0, x: {length: 2, n: 1},
+         mapping: ["x", "0.5*x", 0.0]}
+boundary_conditions_by_coord:
+  izq: {coord: x, val: 0.0, ux: 0.0, uy: 0.0, uz: 0.0}
+  punta: {coord: x, val: 2.0, uy: 0.0, uz: 0.0}
+point_loads_by_coord:
+  der: {coord: x, val: 2.0, ux: 1.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}
 """
 
 #: Etiqueta del nodo raíz en las mutaciones (``raíz.-nodes``) y en los ids de
@@ -648,19 +698,34 @@ def mutations(data: dict, subtree: tuple | None = None):
     # cada solver registrado, con sus parámetros mínimos (la misma tabla del
     # contrato de construcción, ``tests/_solvers_minimos.py``).
     if (subtree is None or subtree[0] == "stages") and isinstance(data.get("stages"), list):
-        from _solvers_minimos import PARAMS, PARAMS_MODULOS
-        tabla = {n: (None, b) for n, b in PARAMS.items()}
-        for modulo, bloques in PARAMS_MODULOS.items():
-            tabla.update({n: (modulo, b) for n, b in bloques.items()})
         for i, stage in enumerate(data["stages"]):
             if not isinstance(stage, dict) or (subtree is not None and subtree != ("stages", i)):
                 continue
-            for nombre, (modulo, bloque) in tabla.items():
-                cfg = yaml.safe_load(bloque.replace("TIP", str(_tip(data))))
-                mutated = _put(data, ("stages", i, "solver"), cfg)
-                if modulo is not None:
-                    mutated["user_modules"] = list(mutated.get("user_modules") or []) + [modulo]
+            for nombre, mutated in _solver_swaps(data, ("stages", i, "solver")):
                 yield f"stages.{i}.solver:={nombre}", mutated
+    # El de la raíz también (O3, paso 6b-iii-b; revisión del plan del paso
+    # 6b-iii, B5): un solver de otra física sobre el modelo daba traza o
+    # código 0; con la regla de los campos (D13), código 2.
+    if ((subtree is None or subtree == ("solver",)) and isinstance(data.get("solver"), dict)
+            and "stages" not in data):
+        for nombre, mutated in _solver_swaps(data, ("solver",)):
+            yield f"solver:={nombre}", mutated
+
+
+def _solver_swaps(data, route):
+    """``(nombre, datos)`` con el bloque del solver en ``route`` sustituido
+    por el de cada solver registrado, con sus parámetros mínimos y el módulo
+    de usuario que lo trae declarado."""
+    from _solvers_minimos import PARAMS, PARAMS_MODULOS
+    tabla = {n: (None, b) for n, b in PARAMS.items()}
+    for modulo, bloques in PARAMS_MODULOS.items():
+        tabla.update({n: (modulo, b) for n, b in bloques.items()})
+    for nombre, (modulo, bloque) in tabla.items():
+        cfg = yaml.safe_load(bloque.replace("TIP", str(_tip(data))))
+        mutated = _put(data, route, cfg)
+        if modulo is not None:
+            mutated["user_modules"] = list(mutated.get("user_modules") or []) + [modulo]
+        yield nombre, mutated
 
 
 def _tip(data) -> int:
@@ -1184,3 +1249,104 @@ def test_un_archivo_de_entrada_cortado_vacio_o_con_basura_no_termina_con_traza(t
                     failures.append(f"{label} -> código {code}")
     assert count > 0
     assert not failures, f"{len(failures)} de {count}:\n" + "\n".join(failures)
+
+
+# ---------------------------------------------------------------------------
+# O2: una componente de más en una lista de números (paso 6b-iii-b; revisión
+# del plan del paso 6b-iii, B5)
+# ---------------------------------------------------------------------------
+#: La componente que se añade: no nula y no entera (un id que no es un id, una
+#: coordenada que no es cero).
+EXTRA_COMPONENT = 0.37
+
+
+#: Listas de longitud libre en las que un elemento más puede, legítimamente, no
+#: cambiar la salida: los instantes de ``results.frequency.at``, cada uno
+#: escrito en el primer paso con factor (o tiempo) ≥ él (manual de usuario,
+#: «Salida»), así que 0.37 cae en un paso que ya se escribía. Es la ruta, no la
+#: clave: el ``at`` de una columna de la historia es un punto del espacio.
+FREE_LENGTH_ROUTES = (("output", "results", "frequency", "at"),)
+
+
+def _is_number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _is_position_expression(x) -> bool:
+    """Un texto que es una expresión de la posición (``"5*x"``, ``"y"``)."""
+    from solidum.utils.expressions import POSITION, ExpressionError, compile_expression
+    if not isinstance(x, str):
+        return False
+    try:
+        compile_expression(x, POSITION)
+    except ExpressionError:
+        return False
+    return True
+
+
+def _numeric_lists(data):
+    """``(ruta, lista)`` de cada lista no vacía de números o expresiones de la
+    posición (``body_force: [0.0, "-1*(1+y)"]``, ``mapping: ["x", "y"]``;
+    revisión del diff del paso 6b-iii-b, AD7) del árbol, salvo el interior del
+    solver de una etapa (:func:`_pending`) y las de :data:`FREE_LENGTH_ROUTES`."""
+    for route, v in _nodes(data):
+        if (route and isinstance(v, list) and v and not _pending(route)
+                and tuple(route) not in FREE_LENGTH_ROUTES
+                and all(_is_number(x) or _is_position_expression(x) for x in v)):
+            yield route, v
+
+
+def _output_fingerprint(folder: Path) -> str:
+    """Huella de todo lo que el análisis escribió en ``folder`` (nombres y
+    contenidos), salvo el YAML."""
+    import hashlib
+    h = hashlib.sha1()
+    for path in sorted(folder.rglob("*")):
+        if path.is_file() and path.name != "m.yaml":
+            h.update(path.relative_to(folder).as_posix().encode("utf-8"))
+            h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("model", [
+    pytest.param(m, marks=() if _available(m) else (
+        pytest.mark.skip(reason=f"{m}: archivo o dependencia no disponible"),)) for m in BASES])
+def test_una_componente_de_mas_en_una_lista_de_numeros_no_se_acepta_en_silencio(
+        model, tmp_path):
+    """Oráculo diferencial O2, independiente de la corrección (sin una tabla
+    de los vectores espaciales): a cada lista de números de la base se le
+    añade una componente no nula. El resultado debe ser un dato inválido
+    (código 2) o una salida distinta de la de la base; código 0 o 3 con la
+    misma salida es una componente descartada en silencio, como las
+    coordenadas y la gravedad hasta el paso 6b-iii-b (D11). Nunca código 1."""
+    base = _load(BASES[model])
+    runs = iter(range(10 ** 6))
+
+    def run(data):
+        folder = tmp_path / f"r{next(runs)}"
+        folder.mkdir()
+        code, exc = _run(_dump(data), folder)
+        return code, exc, _output_fingerprint(folder)
+
+    code, exc, reference = run(base)                 # calienta Numba
+    assert exc is None and code == 0, (model, code, exc)
+    assert run(base)[2] == reference, f"{model}: la salida de la base no es reproducible"
+    failures, count = [], 0
+    for route, values in _numeric_lists(base):
+        count += 1
+        label = ".".join(map(str, route)) + f".+{EXTRA_COMPONENT}"
+        faulthandler.dump_traceback_later(LIMIT_S, exit=True, file=sys.__stderr__)
+        try:
+            code, exc, fingerprint = run(_put(base, route, values + [EXTRA_COMPONENT]))
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+        if exc is not None:
+            failures.append(f"{model}: {label} -> {type(exc).__name__}: "
+                            f"{str(exc).splitlines()[0][:200] if str(exc) else ''}")
+        elif code not in (0, 2, 3):
+            failures.append(f"{model}: {label} -> código {code}")
+        elif code != 2 and fingerprint == reference:
+            failures.append(f"{model}: {label} -> código {code} y la misma salida que la base: "
+                            f"una componente de más aceptada en silencio")
+    assert not failures, f"{len(failures)} de {count} listas:\n" + "\n".join(failures)

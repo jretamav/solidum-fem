@@ -379,10 +379,8 @@ class InterfaceElement(LocalJumpElement):
 
     def _face_coordinates(self, X=None):
         """Coordenadas ``(X_A, X_B)`` de las dos caras, la B en el orden de A."""
-        d = self.JUMP_DIM
         if X is None:
-            X = np.array([np.pad(np.asarray(n.coordinates, float)[:d],
-                                 (0, max(0, d - len(n.coordinates)))) for n in self.nodes])
+            X = np.array([np.asarray(n.coordinates, float) for n in self.nodes])
         return X[list(self.A_NODES)], X[list(self.B_NODES)]
 
     def local_axes(self, XA, xi) -> tuple[np.ndarray, float]:

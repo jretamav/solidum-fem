@@ -482,3 +482,30 @@ class TestRBMFrame2DEulerCorot(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_los_modos_rigidos_de_nodos_lejanos_del_origen_son_finitos():
+    """Todos los nodos en z = 1e308: el centro de los modos de giro se
+    calcula sin sumar las coordenadas (``centroid``), que desbordaba a
+    infinito y daba una traza en la SVD de la comprobación de mecanismos
+    (barrido del paso 6b-iii-b del ADR 0049, base con ``mapping``)."""
+    import numpy as np
+    from solidum.core.domain import Domain
+    from solidum.elements.truss import Truss3D
+    from solidum.materials.elastic import Elastic1D
+    from solidum.math.linalg.nullspace import centroid, rigid_body_basis
+    coords = np.array([[0.0, 0.0, 1.0e308], [2.0, 1.0, 1.0e308]])
+    np.testing.assert_array_equal(centroid(coords), [1.0, 0.5, 1.0e308])
+    dom = Domain()
+    n1 = dom.add_node(1, [0.0, 0.0, 1.0e308])
+    n2 = dom.add_node(2, [2.0, 1.0, 1.0e308])
+    dom.add_element(Truss3D(1, [n1, n2], Elastic1D(E=1000.0), A=1.0))
+    dom.generate_equation_numbers(verbose=False)
+    assert np.all(np.isfinite(rigid_body_basis(dom).B))
+    for dof in ("ux", "uy", "uz"):
+        n1.fix_dof(dof)
+    n2.fix_dof("uy")
+    n2.fix_dof("uz")
+    from solidum.math.assembly import Assembler
+    from solidum.math.solvers.model_checks import unrestrained_rigid_motions
+    assert unrestrained_rigid_motions(Assembler(dom)) == []

@@ -8,7 +8,7 @@ import scipy.sparse as sp
 
 from solidum.bc.constraints import ConstraintSet, reduce_matrix
 from solidum.constants import BATCH_ASSEMBLY_DEFAULT, BATCH_PARALLEL_DEFAULT
-from solidum.core.dof_names import element_dimension
+from solidum.core.element import element_dimension
 from solidum.core.domain import Domain
 from solidum.core.element import Element
 from solidum.core.errors import InadmissibleIterateError, InvalidParameterError
@@ -1844,23 +1844,16 @@ class Assembler:
             idx = node.dofs[dof_name]
             self.F_global[idx] += value
 
-    @staticmethod
-    def _promote_to_3d(v, name: str) -> np.ndarray:
-        """Acepta vector 2D ó 3D y promueve a R³ con padding cero si es 2D."""
+    def _body_vector(self, v, name: str) -> np.ndarray:
+        """El vector constante ``v`` de una carga de cuerpo, con tantas
+        componentes como la dimensión de los elementos que la reciben
+        (:func:`body_vector_problem`; ADR 0049, D11): sin recortarlo ni
+        completarlo."""
         arr = np.asarray(v, dtype=float).ravel()
-        if arr.size == 2:
-            return np.array([arr[0], arr[1], 0.0])
-        if arr.size == 3:
-            return arr
-        raise InvalidParameterError(
-            f"{name}: dimensión inesperada ({arr.size}). Esperado 2 ó 3 componentes."
-        )
-
-    @staticmethod
-    def _vector_for_element(element, v3: np.ndarray) -> np.ndarray:
-        """Componentes 2D ó 3D de un vector de R³ según la dimensión del
-        elemento (``'uz' in DOF_NAMES`` ⇒ 3D)."""
-        return v3 if element_dimension(element) == 3 else v3[:2]
+        problem = body_vector_problem(self.domain, arr.size, name)
+        if problem is not None:
+            raise InvalidParameterError(problem)
+        return arr
 
     def _iterate_body_force(self, load_for_element: Callable,
                             samples_for_element: Callable | None = None) -> LoadVector:
@@ -2003,11 +1996,12 @@ class Assembler:
         :meth:`assemble_self_weight` que usa `material.density` por elemento
         (ADR 0008).
 
-        Promoción 2D↔3D: se acepta `b` con 2 ó 3 componentes; cada elemento
-        recibe el slice apropiado según su dimensionalidad
-        (`'uz' in DOF_NAMES` ⇒ 3D, en otro caso 2D). La omisión silenciosa
-        de elementos sin `compute_body_load` es deliberada — el método es
-        opcional, no parte del contrato base de `Element`.
+        Dimensión: `b` constante tiene tantas componentes como la dimensión
+        de los elementos que la reciben (`SPATIAL_DIM`; ADR 0049, D11); con
+        otra cantidad, `InvalidParameterError` (:func:`body_vector_problem`),
+        sin recortarlo ni completarlo. La omisión silenciosa de elementos sin
+        `compute_body_load` es deliberada — el método es opcional, no parte
+        del contrato base de `Element`.
 
         Un campo `b(x)` (ADR 0022) pasa sin cambios a cada elemento, que lo
         evalúa en sus puntos de Gauss con la posición en su dimensión y
@@ -2025,6 +2019,8 @@ class Assembler:
         np.ndarray, shape (ndof,)
             Vector global de fuerzas nodales consistentes con `∫NᵀbA dx`.
         """
+        if not callable(b):
+            b = self._body_vector(b, "assemble_body_load")
         return self._iterate_body_force(*body_force_functions(b))
 
     def self_weight_problem(self) -> str | None:
@@ -2068,11 +2064,11 @@ class Assembler:
           al vector global; emite `WARNING` informativo.
         - `density > 0`: aporte normal `ρ·g·integral consistente`.
 
-        Promoción 2D↔3D: idéntica a `assemble_body_load`.
+        Dimensión: la misma regla que `assemble_body_load`.
 
         Parameters
         ----------
-        g : np.ndarray or list, shape (2,) or (3,)
+        g : np.ndarray or list, shape (2,) en 2D, (3,) en 3D
             Vector aceleración gravitatoria en ejes globales (m/s² o las
             unidades correspondientes del problema). Típicamente
             `[0, -9.81]` en 2D ó `[0, 0, -9.81]` en 3D.
@@ -2088,7 +2084,7 @@ class Assembler:
             Si algún material del modelo no declara `density` y se invoca
             este cálculo.
         """
-        g3 = self._promote_to_3d(g, "assemble_self_weight")
+        g = self._body_vector(g, "assemble_self_weight")
         problem = self.self_weight_problem()
         if problem is not None:
             raise InvalidParameterError(problem)
@@ -2106,8 +2102,8 @@ class Assembler:
                         f"sin masa física; revísalo si esperabas peso propio aquí."
                     )
         return self._iterate_body_force(
-            lambda element: element.compute_self_weight(self._vector_for_element(element, g3)),
-            lambda element: element.self_weight_samples(self._vector_for_element(element, g3)))
+            lambda element: element.compute_self_weight(g),
+            lambda element: element.self_weight_samples(g))
 
 
 # ---------------------------------------------------------------------------
@@ -2122,14 +2118,42 @@ class Assembler:
 
 def body_force_functions(b) -> tuple:
     """``(carga del elemento, muestras del elemento)`` de una fuerza de cuerpo
-    ``b``: un campo ``b(x)`` pasa tal cual a cada elemento; un vector
-    constante de 2 ó 3 componentes, con las de la dimensión del elemento."""
-    if callable(b):
-        return (lambda element: element.compute_body_load(b),
-                lambda element: element.body_load_samples(b))
-    b3 = Assembler._promote_to_3d(b, "assemble_body_load")
-    return (lambda element: element.compute_body_load(Assembler._vector_for_element(element, b3)),
-            lambda element: element.body_load_samples(Assembler._vector_for_element(element, b3)))
+    ``b``, que pasa tal cual a cada elemento: un campo ``b(x)`` o un vector
+    constante con las componentes de la dimensión de los elementos (lo
+    comprueba :func:`body_vector_problem`, al leer y al ensamblar)."""
+    if not callable(b):
+        b = np.asarray(b, dtype=float).ravel()
+    return (lambda element: element.compute_body_load(b),
+            lambda element: element.body_load_samples(b))
+
+
+#: Nombres de los ejes de cada dimensión, para los textos.
+_AXES = {2: "x, y", 3: "x, y, z"}
+
+
+def body_vector_problem(domain, n: int, name: str) -> str | None:
+    """Una carga de cuerpo (``gravity``, ``body_force``) de ``n``
+    componentes frente a los elementos de ``domain`` que la reciben (los que
+    declaran ``compute_body_load``): cada uno espera tantas como su dimensión
+    (``SPATIAL_DIM``; ADR 0049, D11). Antes, un vector de 3 componentes se
+    recortaba en los elementos 2D (``gravity: [0, 0, -9.81]`` daba una carga
+    nula) y uno de 2 se completaba con z = 0 en los 3D. Texto o ``None``; lo
+    usan la lectura del YAML, también para un campo b(x), y el ensamblaje."""
+    other: dict[int, list] = {}
+    for element in domain.elements.values():
+        if getattr(element, "compute_body_load", None) is None:
+            continue
+        d = element_dimension(element)
+        if d != n:
+            other.setdefault(d, []).append(element)
+    if not other:
+        return None
+    d = min(other)
+    elements = other[d]
+    kinds = ", ".join(sorted({type(el).__name__ for el in elements}))
+    return (f"{name}: tiene {n} componentes y los elementos "
+            f"{[el.id for el in elements][:10]} ({kinds}) son {d}D: debe tener {d} "
+            f"({_AXES.get(d, d)}).")
 
 
 def element_body_loads(domain, load_for_element: Callable,

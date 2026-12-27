@@ -171,6 +171,7 @@ class TestVtkExporterPipeline(unittest.TestCase):
                 pass
             stub = _Stub()
             stub.DOF_NAMES = getattr(cls, "DOF_NAMES", ["ux", "uy"])
+            stub.SPATIAL_DIM = cls.SPATIAL_DIM
             if hasattr(cls, "FLUX_DIM"):
                 stub.FLUX_DIM = cls.FLUX_DIM
             if name in esperado:

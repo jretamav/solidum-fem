@@ -230,6 +230,22 @@ def missing_output_linearization(element) -> list[str]:
     return missing
 
 
+def element_dimension(element) -> int:
+    """Dimensión espacial de un elemento (o de una clase de elemento): su
+    ``SPATIAL_DIM``, 2 ó 3. Una sola regla para las coordenadas de sus
+    nodos, las cargas de cuerpo, de línea y de contorno, y la salida (ADR
+    0049, D11; antes se deducía de ``'uz' in DOF_NAMES``, que da 2 para un
+    elemento térmico 3D). Una clase registrada que no la declara es un
+    contrato roto, no un dato del modelo."""
+    d = getattr(element, "SPATIAL_DIM", None)
+    if d not in (2, 3):
+        cls = element if isinstance(element, type) else type(element)
+        raise TypeError(  # clase C: contrato del elemento (SPATIAL_DIM sin declarar)
+            f"{cls.__name__} no declara SPATIAL_DIM (2 ó 3), la dimensión del espacio en que "
+            f"vive: declárela junto a DOF_NAMES.")
+    return d
+
+
 class ElementInversionError(InadmissibleIterateError):
     """Un elemento de cinemática no lineal se invirtió: ``det F ≤ 0`` en un
     punto de integración (spec ``Quad4TL`` §13, ADR 0046 punto 4).
@@ -263,6 +279,16 @@ class Element(ABC):
     ---------------------------------
     DOF_NAMES : ClassVar[List[str]]
         Lista canónica de DOFs por nodo (ej. Quad4: ['ux', 'uy']).
+    SPATIAL_DIM : ClassVar[int]
+        Dimensión del espacio en que vive el elemento (2 ó 3): cuántas
+        coordenadas tiene cada uno de sus nodos y cuántas componentes los
+        vectores espaciales que recibe (gravedad, fuerza de cuerpo,
+        tracciones, cargas de línea). Es la regla única de la dimensión
+        (:func:`element_dimension`; ADR 0049, D11): un nodo con otra cantidad
+        de coordenadas se rechaza al construir el elemento, sin recortarlas
+        ni completarlas. Se declara junto a ``DOF_NAMES`` (los térmicos,
+        junto a ``FLUX_DIM``) y lo vigila el barrido de contrato de
+        elementos.
     STRAIN_DIM : ClassVar[int]
         Dimensión de strain que el elemento requiere del material:
             1  → 1D (Truss, Frame; epsilon escalar)
@@ -610,6 +636,7 @@ class Element(ABC):
     """
 
     DOF_NAMES: ClassVar[List[str]]
+    SPATIAL_DIM: ClassVar[int | None] = None
     STRAIN_DIM: ClassVar[int]
     N_INTEGRATION_POINTS: ClassVar[int] = 1
     PRESERVES_SYMMETRY: ClassVar[bool] = True
@@ -717,6 +744,7 @@ class Element(ABC):
         self.nodes = nodes
         self.material = material
 
+        self._validate_node_dimension()
         self._validate_material_compatibility()
         self._register_dofs()
         self._init_state()
@@ -725,6 +753,23 @@ class Element(ABC):
     # ------------------------------------------------------------------
     # Inicialización compartida
     # ------------------------------------------------------------------
+
+    def _validate_node_dimension(self) -> None:
+        """Cada nodo tiene tantas coordenadas como la dimensión del elemento
+        (``SPATIAL_DIM``; ADR 0049, D11): en 2D no se admite una tercera,
+        ni siquiera nula, y en 3D no se completan dos con z = 0. Antes se
+        recortaban o completaban en silencio (un nodo ``[1.5, 0, 5]`` de un
+        marco 2D quedaba en ``[1.5, 0]``)."""
+        d = element_dimension(self)
+        wrong = [node for node in self.nodes if len(node.coordinates) != d]
+        if not wrong:
+            return
+        shown = "; ".join(f"el nodo {node.id} tiene {len(node.coordinates)} "
+                          f"({[float(c) for c in node.coordinates]})" for node in wrong[:3])
+        more = f" y {len(wrong) - 3} nodo(s) más" if len(wrong) > 3 else ""
+        raise InvalidParameterError(
+            f"es un elemento {d}D: cada uno de sus nodos lleva {d} coordenadas, y {shown}"
+            f"{more}.")
 
     def _validate_material_compatibility(self) -> None:
         """Atrapa al construir el mismatch material/elemento (1D vs 2D, etc).
@@ -795,8 +840,8 @@ class Element(ABC):
         factor = factor * self._crack_band_localization()
         points = np.asarray(getattr(self, "points"), dtype=np.float64)
         weights = np.asarray(getattr(self, "weights"), dtype=np.float64)
-        dim = points.shape[1]
-        coords = np.ascontiguousarray(self.get_coordinate_matrix(ndim=dim))
+        dim = points.shape[1]                 # la de la medida Ω_e (exponente 1/d)
+        coords = np.ascontiguousarray(self.get_coordinate_matrix())
         kin = type(self).BATCH_KINEMATICS
         B = np.zeros((self.STRAIN_DIM, len(self.nodes) * len(self.DOF_NAMES)))
         measure = 0.0
@@ -1830,11 +1875,20 @@ class Element(ABC):
                 state.restore_trial(snapshot)
         return K_e
 
-    def get_coordinate_matrix(self, ndim: int = 2) -> np.ndarray:
-        """Coordenadas de los nodos en una matriz NumPy (n_nodos × ndim)."""
+    def get_coordinate_matrix(self, ndim: int | None = None) -> np.ndarray:
+        """Coordenadas de los nodos en una matriz NumPy (n_nodos × ndim).
+        Por omisión ``ndim`` es la dimensión del elemento (``SPATIAL_DIM``);
+        una mayor completa con ceros (el VTK escribe tres), una menor es un
+        error de contrato: recortaría en silencio una coordenada (revisión del
+        diff del paso 6b-iii-b del ADR 0049, AD4)."""
+        ndim = element_dimension(self) if ndim is None else ndim
         coords = np.zeros((len(self.nodes), ndim))
         for i, node in enumerate(self.nodes):
-            for j in range(min(ndim, len(node.coordinates))):
+            if len(node.coordinates) > ndim:
+                raise ValueError(  # clase C: contrato (una llamada que recortaría coordenadas)
+                    f"get_coordinate_matrix(ndim={ndim}): el nodo {node.id} tiene "
+                    f"{len(node.coordinates)} coordenadas; no se recortan.")
+            for j in range(len(node.coordinates)):
                 coords[i, j] = node.coordinates[j]
         return coords
 

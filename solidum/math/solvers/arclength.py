@@ -94,6 +94,7 @@ from typing import Annotated
 
 import numpy as np
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.constants import (
     ARCLENGTH_DEFAULT_INITIAL_DLAMBDA,
     ARCLENGTH_MIN_DL_FACTOR,
@@ -493,6 +494,9 @@ class ArcLengthSolver(Solver):
         Longitud de arco del primer paso (Δl₁) usada en la corrida; es la
         referencia de ``dl_max_factor`` y del umbral de aborto.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "static"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

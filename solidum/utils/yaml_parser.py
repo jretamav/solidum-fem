@@ -6,8 +6,8 @@ import os
 import numpy as np
 from dataclasses import dataclass
 from solidum.core.dof_names import MECHANICAL as _MECHANICAL_DOFS
+from solidum.core.dof_names import MECHANICAL_FIELD, element_fields
 from solidum.core.dof_names import TEMPERATURE as _TEMPERATURE_DOF
-from solidum.core.dof_names import element_dimension
 from collections.abc import Hashable
 from solidum.core.domain import Domain, coordinates_problem
 from solidum.core.errors import (FailedReference, InvalidParameterError, ModelInputError,
@@ -20,7 +20,7 @@ from solidum.core.parameters import (Positive, ScalarSpec, accepted_arguments,
                                      required_argument)
 from solidum.autodiscover import initialize as _ensure_registries_initialized
 from solidum.logging import get_logger
-from solidum.math.assembly import _constraint_cycles
+from solidum.math.assembly import _constraint_cycles, body_vector_problem
 from solidum.math.solvers._shared import stage_place
 from solidum.user import available_user_modules, load_user_module
 from solidum.utils.node_selection import (COORD_KEYS, COORD_LOCS, dof_targets, nodes_by_coord,
@@ -80,13 +80,20 @@ class _SolidumLoader(yaml.SafeLoader):
         que trae una fusión se pueden redefinir (YAML 1.1). La primera llamada
         no siempre es la de su propia construcción: un mapa con ancla que otro
         fusiona se aplana en su sitio al fusionarlo, antes de construirse
-        (revisión del diff del paso 6b-iii-a, AB3)."""
+        (revisión del diff del paso 6b-iii-a, AB3). Dos fusiones ``<<`` en el
+        mismo mapa también son una clave repetida: PyYAML descarta la primera
+        sin avisar; varias se fusionan con una sola, ``<<: [*a, *b]`` (paso
+        6b-iii-b)."""
         checked = self.__dict__.setdefault('_checked_maps', set())
         if id(node) not in checked:
             checked.add(id(node))
             seen = {}
+            merge = None
             for key_node, _ in node.value:
                 if key_node.tag == 'tag:yaml.org,2002:merge':
+                    if merge is not None:
+                        raise _DuplicateKeyError(key_node.value, merge, key_node.start_mark)
+                    merge = key_node.start_mark
                     continue
                 key = self.construct_object(key_node, deep=True)
                 # La clave como está escrita: ``true`` y ``1``, no ``True`` y
@@ -175,7 +182,8 @@ def read_yaml_file(path) -> object:
             f"'{exc.key}' está repetida en el mismo bloque (la primera"
             f"{'' if exc.first_key == exc.key else f', {exc.first_key!r}'}, en la línea "
             f"{exc.first_mark.line + 1}). Solidum no admite claves repetidas: "
-            f"se tomaría sólo una de las dos sin avisar."]) from None
+            f"se tomaría sólo una de las dos sin avisar."
+            f"{' Para fusionar varios bloques, una sola clave con la lista: <<: [*a, *b].' if exc.key == '<<' else ''}"]) from None
     except yaml.YAMLError as exc:
         mark = getattr(exc, 'problem_mark', None)
         where = f"{name}, línea {mark.line + 1}, columna {mark.column + 1}" if mark else name
@@ -207,7 +215,7 @@ def total_lagrangian_variant(name: str) -> str | None:
       parte del modelo en desplazamientos pequeños, y la opción lo rechaza
       (spec ``Quad4TL`` Q14; mensaje en :func:`missing_total_lagrangian`)."""
     cls = ElementRegistry.get(name)
-    if cls.GEOMETRICALLY_NONLINEAR or not set(cls.DOF_NAMES) & _MECHANICAL_DOFS:
+    if cls.GEOMETRICALLY_NONLINEAR or MECHANICAL_FIELD not in element_fields(cls):
         return name
     found = [n for n in ElementRegistry.names()
              if (k := ElementRegistry.get(n)).BATCH_FORMULATION == TOTAL_LAGRANGIAN
@@ -632,8 +640,8 @@ class YamlParser:
     #: barrera por método. No cambia el ensamblador ni el dominio (contrato de
     #: construcción de los solvers, punto 6).
     MODEL_PHASES = (
-        ("solvers y plan de etapas", ("_check_solvers", "_check_stage_sequence",
-                                      "_check_model_data")),
+        ("solvers y plan de etapas", ("_check_solver_fields", "_check_solvers",
+                                      "_check_stage_sequence", "_check_model_data")),
         ("cargas de las etapas siguientes", ("_check_stage_loads",)),
         ("salida", ("_check_output",)),
     )
@@ -678,6 +686,21 @@ class YamlParser:
             out.append(Analysis(place=stage_place(i, stage['name']), config=stage['solver'],
                                 parser=sp, plan=plan))
         return out
+
+    def _check_solver_fields(self, assembler) -> None:
+        """El solver de cada análisis (el de la raíz o el de cada etapa)
+        resuelve los campos del modelo (ADR 0049, D13), antes que nada del
+        solver: un solver de otra física no se construye ni se comprueba
+        con datos que no son los suyos. Con la función de la red al calcular
+        (:func:`~solidum.core.solver.solver_field_problem`)."""
+        from solidum.core.solver import solver_field_problem
+        errors = []
+        for analysis in self._analyses():
+            problem = solver_field_problem(analysis.plan.cls, self.domain)
+            if problem is not None:
+                errors.append(f"{analysis.place}: {problem}")
+        if errors:
+            raise YamlValidationError(errors)
 
     def _check_solvers(self, assembler) -> None:
         """Construye el solver de cada análisis con sus datos, sólo para
@@ -2809,20 +2832,12 @@ class YamlParser:
                                              context=f'{prefix}body_force')
             except ExpressionError as exc:
                 raise YamlValidationError([str(exc)]) from None
-            # Un campo b(x) llega sin recortar a cada elemento, que espera
-            # tantas componentes como su dimensión (``assemble_body_load``): se
-            # comprueba al leer, sin evaluarlo.
-            other = [el for el in self.domain.elements.values()
-                     if getattr(el, 'compute_body_load', None) is not None
-                     and element_dimension(el) != len(bf)]
-            if other:
-                kinds = ", ".join(sorted({type(el).__name__ for el in other}))
-                raise YamlValidationError([
-                    f"{prefix}body_force: la expresión tiene {len(bf)} componentes y los "
-                    f"elementos {[el.id for el in other][:10]} ({kinds}) son de "
-                    f"{5 - len(bf)} dimensiones; un campo b(x) debe tener tantas componentes "
-                    f"como la dimensión de los elementos (un vector constante de 3 "
-                    f"componentes sí se recorta en los elementos 2D)."])
+            # Un campo b(x) llega a cada elemento, que espera tantas
+            # componentes como su dimensión: se comprueba al leer, sin
+            # evaluarlo, con la regla del vector constante (ADR 0049, D11).
+            problem = body_vector_problem(self.domain, len(bf), f"{prefix}body_force")
+            if problem is not None:
+                raise YamlValidationError([problem])
             # Elementos que no admiten un campo b(x): lo declara su clase y
             # se decide sin evaluarlo, también en el nivel raíz (revisión del
             # diff del paso 5b-ii, Y1).
@@ -2837,8 +2852,18 @@ class YamlParser:
                     f"campo b(x) {reason}."
                     for (name, reason), ids in unsupported.items()])
         else:
-            self.body_force = self._coerce_vector(bf, 'body_force') if bf is not None else None
-        self.gravity = self._coerce_vector(gv, 'gravity') if gv is not None else None
+            self.body_force = (self._coerce_vector(bf, f'{prefix}body_force')
+                               if bf is not None else None)
+        self.gravity = self._coerce_vector(gv, f'{prefix}gravity') if gv is not None else None
+        # Un vector constante, con tantas componentes como la dimensión de los
+        # elementos que lo reciben (ADR 0049, D11): antes se recortaba o se
+        # completaba al ensamblar, y una placa 2D con gravity: [0, 0, -9.81]
+        # terminaba sin carga.
+        for name, value in (('body_force', self.body_force), ('gravity', self.gravity)):
+            if value is not None and not callable(value):
+                problem = body_vector_problem(self.domain, len(value), f"{prefix}{name}")
+                if problem is not None:
+                    raise YamlValidationError([problem])
 
     @staticmethod
     def _coerce_vector(value, name: str) -> np.ndarray:

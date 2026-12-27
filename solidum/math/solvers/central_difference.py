@@ -61,6 +61,7 @@ from typing import Annotated, Callable
 import numpy as np
 import scipy.sparse as sp
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.constants import LUMPED_MASS_OFF_DIAGONAL_RTOL
 from solidum.core.errors import InadmissibleIterateError
 from solidum.bc.constraints import reduce_matrix
@@ -168,6 +169,9 @@ class CentralDifferenceSolver(TransientTerminationMixin):
       bloque-diagonal por nodo e invertir bloques 6×6 cada paso no está
       implementado.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "transient"
     #: Opción booleana que vuelve no lineal al solver (ADR 0048 punto 8): con

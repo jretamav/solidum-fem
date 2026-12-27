@@ -37,6 +37,8 @@ import os
 import sys
 import unittest
 
+import pytest
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import solidum  # noqa: F401  — dispara el autodiscover que puebla el registro
@@ -236,6 +238,45 @@ class TestPresionSeguidora(unittest.TestCase):
         self.assertIsNone(follower_mode(solver))
 
 
+def check_fields_declared(testcase, names, registry=None):
+    """``FIELDS`` (ADR 0049, D13) declarado **en el cuerpo** de cada solver
+    de ``names``, con campos conocidos: una subclase no hereda los de su
+    padre. La usan este barrido y el de los módulos de usuario."""
+    from solidum.core.dof_names import FIELD_NAMES
+    from solidum.registry import SolverRegistry as _Registry
+    registry = registry or _Registry
+    for nombre in names:
+        cls = registry.get(nombre)
+        with testcase.subTest(solver=nombre):
+            testcase.assertIn("FIELDS", cls.__dict__,
+                              f"{nombre} no declara FIELDS en su propio cuerpo")
+            fields = cls.__dict__["FIELDS"]
+            testcase.assertIsInstance(fields, frozenset)
+            testcase.assertTrue(fields and fields <= set(FIELD_NAMES),
+                                f"{nombre}: {fields}; los campos están en FIELD_NAMES "
+                                f"(solidum/core/dof_names.py)")
+
+
+class TestCamposQueResuelve(unittest.TestCase):
+    """``FIELDS`` (ADR 0049, D13): todo solver declara en su cuerpo qué
+    campos resuelve; uno que no lo declare resuelve el de su tipo de
+    análisis, no los de su padre."""
+
+    def test_todo_solver_declara_sus_campos_en_su_cuerpo(self):
+        check_fields_declared(self, nombres_programa_principal(SolverRegistry))
+
+    def test_una_subclase_sin_declaracion_no_hereda_los_campos_de_su_padre(self):
+        from solidum.core.dof_names import MECHANICAL_FIELD, THERMAL_FIELD
+        from solidum.core.solver import solver_fields
+        from solidum.math.solvers import LinearSolver
+
+        class Variante(LinearSolver):
+            pass
+
+        self.assertEqual(solver_fields(LinearSolver), {MECHANICAL_FIELD, THERMAL_FIELD})
+        self.assertEqual(solver_fields(Variante), {MECHANICAL_FIELD})
+
+
 class TestContratoDeSolve(unittest.TestCase):
     """`solve` es el método que todos los entrypoints invocan."""
 
@@ -379,6 +420,81 @@ class TestCoberturaDeLaTabla(unittest.TestCase):
             sobrantes,
             f"PARAMETROS_ESPERADOS nombra familias que `entry.py` ya no "
             f"reconoce: {sorted(sobrantes)}")
+
+
+# ---------------------------------------------------------------------------
+# Campos declarados frente a lo que hace cada solver (ADR 0049, D13; revisión
+# del plan del paso 6b-iii, B5)
+# ---------------------------------------------------------------------------
+#: Un modelo de cada campo: un voladizo de marcos con masa y carga en la punta
+#: (nodo 4, el ``TIP`` de los parámetros mínimos) y la pared térmica de la
+#: base del barrido del paso 4.
+BASES_POR_CAMPO = {
+    "mechanical": """
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [3.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 2.0e11, density: 7850.0}
+elements:
+  - {id: 1, type: Frame2DEuler, material: 1, nodes: [1, 2], A: 1.0e-2, I: 8.33e-6}
+  - {id: 2, type: Frame2DEuler, material: 1, nodes: [2, 3], A: 1.0e-2, I: 8.33e-6}
+  - {id: 3, type: Frame2DEuler, material: 1, nodes: [3, 4], A: 1.0e-2, I: 8.33e-6}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads:
+  - {node_id: 4, uy: -1000.0}
+output: {file_name: m, log_level: ERROR}
+""",
+    "thermal": os.path.join(os.path.dirname(__file__), "data", "barrido_paso4",
+                            "theta_termico.yaml"),
+}
+
+
+def _campos_params():
+    """``(nombre, campo)`` de cada solver de la tabla mínima, también los de
+    los módulos de usuario (revisión del diff del paso 6b-iii-b, AD10)."""
+    from _solvers_minimos import PARAMS, PARAMS_MODULOS
+    nombres = list(PARAMS) + [n for bloques in PARAMS_MODULOS.values() for n in bloques]
+    return [(nombre, campo) for nombre in nombres for campo in BASES_POR_CAMPO]
+
+
+
+@pytest.mark.parametrize("nombre,campo", _campos_params())
+def test_cada_solver_resuelve_los_campos_que_declara_y_rechaza_los_demas(
+        nombre, campo, tmp_path, capsys):
+    """Declarado frente a hecho: con el campo en su ``FIELDS``, el solver
+    resuelve el modelo de ese campo (código 0); sin él, la lectura lo rechaza
+    (código 2) con el texto de :func:`solver_field_problem`. Antes, cinco
+    solvers del problema mecánico daban traza sobre el modelo térmico y
+    otros cinco, código 0; ``ThetaMethodSolver`` sobre un marco, código 0."""
+    import yaml
+    from _solvers_minimos import PARAMS, PARAMS_MODULOS
+    from solidum.__main__ import main
+    from solidum.core.solver import solver_fields
+    base = BASES_POR_CAMPO[campo]
+    texto = open(base, encoding="utf-8").read() if base.endswith(".yaml") else base
+    data = yaml.safe_load(texto)
+    modulo = next((m for m, bloques in PARAMS_MODULOS.items() if nombre in bloques), None)
+    bloque = PARAMS[nombre] if modulo is None else PARAMS_MODULOS[modulo][nombre]
+    data["solver"] = yaml.safe_load(bloque.replace("TIP", "4"))
+    if modulo is not None:
+        data["user_modules"] = [modulo]
+    path = tmp_path / "m.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    code = main([str(path)])
+    salida = capsys.readouterr()
+    from solidum.user import load_user_module
+    if modulo is not None:
+        load_user_module(modulo)
+    cls = SolverRegistry.get(data["solver"]["type"])
+    if campo in solver_fields(cls):
+        assert code == 0, salida.out + salida.err
+    else:
+        assert code == 2, salida.out + salida.err
+        assert f"{cls.__name__} resuelve el problema" in salida.out + salida.err
 
 
 if __name__ == '__main__':

@@ -241,6 +241,7 @@ class Truss2D3(_QuadraticTruss):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy']
+    SPATIAL_DIM = 2
 
 
 @ElementRegistry.register
@@ -251,5 +252,6 @@ class Truss3D3(_QuadraticTruss):
     # Sin rango de pequeñas deformaciones que vigilar (ADR 0045).
     SMALL_STRAIN_MEASURES = ()
     DOF_NAMES = ['ux', 'uy', 'uz']
+    SPATIAL_DIM = 3
     # Sin sección orientada no hay ejes transversales (spec Truss3D §12).
     LINE_LOAD_LOCAL_AXES = False

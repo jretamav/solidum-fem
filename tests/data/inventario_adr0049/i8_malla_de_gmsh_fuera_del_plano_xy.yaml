@@ -1,0 +1,17 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# archivos: tests/data/gmsh/placa_inclinada.msh
+# texto: mesh: la malla 'placa_inclinada.msh' no está en el plano xy: el nodo 3 tiene z = 0.866 (2 nodo(s) fuera del plano) y sus elementos son 2D, que viven en el plano xy. Si toda la malla está en un plano z = constante, trasládela a z = 0.
+mesh: placa_inclinada.msh
+mesh_element: Tri3
+mesh_material: 1
+mesh_thickness: 0.1
+materials:
+  - {id: 1, type: Elastic2D, E: 30.0e9, nu: 0.2}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, ux: 0.0, uy: 0.0}
+point_loads_by_node:
+  - {node_id: 3, uy: -1000.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

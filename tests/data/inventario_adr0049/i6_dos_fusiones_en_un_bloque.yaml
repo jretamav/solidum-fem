@@ -1,0 +1,23 @@
+# Caso del inventario de errores de entrada (ADR 0049, paso 6b-iii-b; lo corre tests/test_input_error_inventory.py sin esta cabecera).
+# código: 2
+# texto: i6_dos_fusiones_en_un_bloque.yaml, línea 12, columna 5: la clave '<<' está repetida en el mismo bloque (la primera, en la línea 11). Solidum no admite claves repetidas: se tomaría sólo una de las dos sin avisar. Para fusionar varios bloques, una sola clave con la lista: <<: [*a, *b].
+elastico: &elastico {E: 30.0e9, nu: 0.2, hypothesis: plane_stress}
+pesado: &pesado {density: 2400.0}
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [1.0, 1.0]}
+  - {id: 4, coords: [0.0, 1.0]}
+materials:
+  - id: 1
+    type: Elastic2D
+    <<: *elastico
+    <<: *pesado
+elements:
+  - {id: 1, type: Quad4, material: 1, thickness: 0.1, nodes: [1, 2, 3, 4]}
+boundary_conditions_by_node:
+  - {node_id: 1, ux: 0.0, uy: 0.0}
+  - {node_id: 2, uy: 0.0}
+gravity: [0.0, -9.81]
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

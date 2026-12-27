@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from solidum.core.element import POINT_OUTPUT_OUT_OF_PLANE_KEYS, ElementInversionError
+from solidum.core.element import (POINT_OUTPUT_OUT_OF_PLANE_KEYS, ElementInversionError,
+                                  element_dimension)
 from solidum.elements.solid_2d._shared import compute_integrands
 from solidum.elements.solid_3d._shared import _compute_integrands_3d
 from solidum.math.finite_strain import (
@@ -108,7 +109,7 @@ class TotalLagrangianSolid:
         espacial, coordenadas de referencia contiguas, cuadratura y factor del
         diferencial de volumen (el espesor en 2D)."""
         cls = type(self)
-        d = len(cls.DOF_NAMES)
+        d = element_dimension(cls)
         coords = np.ascontiguousarray(self.get_coordinate_matrix(ndim=d))
         pts, wts = self.batch_quadrature()
         scale_attr = cls.BATCH_SCALE

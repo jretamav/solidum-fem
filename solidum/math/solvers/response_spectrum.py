@@ -41,6 +41,7 @@ from typing import Annotated, Callable
 
 import numpy as np
 
+from solidum.core.dof_names import MECHANICAL_FIELD
 from solidum.core.element import check_lumping
 from solidum.bc.constraints import reduce_matrix
 from solidum.math.modal_response import (
@@ -270,6 +271,9 @@ class ResponseSpectrumSolver(LinearizedStateMixin):
     lumping : str, default "consistent"
         Pasado al ModalSolver interno.
     """
+    # Campos que resuelve (ADR 0049, D13); cada solver registrado lo
+    # declara en su propio cuerpo.
+    FIELDS = frozenset({MECHANICAL_FIELD})
 
     PIPELINE_KIND = "spectrum"
     #: Rigidez fija (ADR 0043, «Consecuencias»): ``True`` si el análisis usa una

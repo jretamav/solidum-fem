@@ -37,6 +37,7 @@ FUENTE = textwrap.dedent('''\
     @ElementRegistry.register
     class InterfazJuguete2D(InterfaceElement):
         DOF_NAMES = ["ux", "uy"]
+        SPATIAL_DIM = 2
         JUMP_DIM = 2
         FACE_CELL = "line"
         N_FACE_NODES = 2

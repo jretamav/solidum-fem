@@ -546,9 +546,12 @@ def test_the_writer_evaluates_the_load_once_per_instant(tmp_path, monkeypatch):
 #: omisión (revisión del diff del paso 2b, H5).
 from _solvers_minimos import PARAMS  # noqa: E402  (una sola tabla, revisión del plan del paso 4 del ADR 0049, K4)
 
-#: Textos con que un análisis rechaza la presión seguidora (E3, E4, E5).
+#: Textos con que un análisis rechaza la presión seguidora (E3, E4, E5); el
+#: último, un solver de otro campo (``ThetaMethodSolver`` sobre este modelo
+#: mecánico), que la regla de los campos rechaza antes (ADR 0049, D13).
 REFUSALS = ("todavía no la admite", "linealizar esa carga", "la carga nueva tiene presión "
-            "seguidora")
+            "seguidora", "resuelve el problema térmico y el modelo tiene elementos del "
+            "problema mecánico")
 
 
 def test_every_solver_has_sweep_parameters():
