@@ -301,7 +301,7 @@ Bajo. La longitud característica reutiliza la pieza del ADR 0028; el pseudo-tie
 **Estado**: implementado (ADR 0035, 11 de noviembre de 2026).
 
 - **Lector de Gmsh** para todas las celdas de los sólidos 2D y 3D, de primer y segundo orden, con el orden de los nodos deducido de las coordenadas de referencia y la orientación corregida.
-- **Mallado desde la geometría** en el YAML: el `.geo` con sus parámetros (tamaño de elemento), el orden y la forma de los elementos; Solidum llama a Gmsh y lee la malla. Un estudio de malla es cambiar un dato del YAML.
+- **Mallado desde la geometría** en el YAML: el `.geo` con sus parámetros (tamaño de elemento), el orden y la forma de los elementos; Solidum llama a Gmsh y lee la malla. Un estudio de malla es cambiar un dato del YAML. Desde el 26 de diciembre de 2026 cada mallado corre en un proceso propio y sin la configuración personal de Gmsh (ADR 0035, punto 8): el lector del `.geo` de Gmsh guarda estado entre lecturas del mismo proceso.
 - **Barras incrustadas** desde un grupo físico de líneas con `element`.
 - **Salida de resultados en el paquete** (ADR 0036): `python -m solidum modelo.yaml` escribe la historia de la respuesta en CSV y los VTK en los instantes elegidos.
 - **Figuras de los resultados** (ADR 0039): `output.plots` y `python -m solidum.post` dibujan la malla, las deformadas y las curvas con los archivos de la salida.

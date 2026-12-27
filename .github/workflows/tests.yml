@@ -62,7 +62,9 @@ jobs:
   # el zip del repositorio (git archive da el mismo contenido que el zip de
   # GitHub), con el pip del Python recién instalado. Después, el comando
   # `solidum` resuelve un ejemplo en una carpeta fuera del repositorio, para
-  # que Solidum se importe de lo instalado y no del código fuente.
+  # que Solidum se importe de lo instalado y no del código fuente. Con Gmsh,
+  # un modelo malla un .geo: el guion que malla en un proceso propio
+  # (ADR 0035, punto 8) tiene que viajar en el paquete instalado.
   install-windows:
     runs-on: windows-latest
     defaults:
@@ -84,7 +86,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "./solidum-fem.zip[plot]"
+          python -m pip install "./solidum-fem.zip[plot,mesh]"
 
       - name: Run an example with the installed commands
         working-directory: ${{ runner.temp }}
@@ -98,6 +100,23 @@ jobs:
           solidum modelo_marco.yaml
           ls
           test -n "$(ls viga_voladizo_marco* 2>/dev/null)"
+          cp "$GITHUB_WORKSPACE/tests/data/gmsh/placa.geo" .
+          cat > placa_geo.yaml <<'EOF'
+          mesh: {geometry: placa.geo, parameters: {h: 0.5}}
+          mesh_material: 1
+          mesh_thickness: 0.1
+          materials:
+            - {id: 1, type: Elastic2D, E: 200.0, nu: 0.3, hypothesis: plane_stress}
+          boundary_conditions_by_group:
+            Izquierda: {ux: 0.0, uy: 0.0}
+          point_loads_by_group:
+            Derecha: {ux: 1.0}
+          solver: {type: LinearSolver}
+          output: {file_name: placa_geo}
+          EOF
+          solidum placa_geo.yaml
+          test -f placa.msh
+          test -f placa_geo_final.vtu
 
   # ------------------------------------------------------------------ Linux
   # Camino base (SciPy puro) en la versión del proyecto.
@@ -128,7 +147,9 @@ jobs:
 
   # Backends algebraicos opcionales (ADR 0017, ADR 0018) en Linux. Con
   # Pardiso instalado el despachador lo usa por defecto, de modo que la suite
-  # completa pasa por él.
+  # completa pasa por él. También Gmsh: el mallado en un proceso propio
+  # (ADR 0035, punto 8) tiene ramas por sistema; la biblioteca de Gmsh pide
+  # en Linux las de OpenGL y X11 que el sistema no trae.
   test-linux-optional-backends:
     runs-on: ubuntu-latest
     steps:
@@ -142,16 +163,21 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
+      - name: Install the system libraries that Gmsh needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglu1-mesa libgl1 libxcursor1 libxft2 libxinerama1
+
       - name: Install package with optional backends
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev,fast,iterative]
+          pip install -e .[dev,fast,iterative,mesh]
 
       # Si la instalación fallara en silencio, los tests de estos backends
       # se saltarían (skipUnless) y el job saldría verde sin probar nada.
       - name: Verify optional backends are active
         run: |
-          python -c "from solidum.math.linalg.dispatcher import _HAS_PARDISO; from solidum.math.linalg.iterative import HAS_PYAMG; assert _HAS_PARDISO and HAS_PYAMG, ('pardiso', _HAS_PARDISO, 'pyamg', HAS_PYAMG)"
+          python -c "from solidum.math.linalg.dispatcher import _HAS_PARDISO; from solidum.math.linalg.iterative import HAS_PYAMG; assert _HAS_PARDISO and HAS_PYAMG, ('pardiso', _HAS_PARDISO, 'pyamg', HAS_PYAMG); import gmsh; gmsh.initialize(); gmsh.finalize(); print('gmsh', gmsh.__version__)"
 
       - name: Run test suite
         run: pytest -q --tb=short

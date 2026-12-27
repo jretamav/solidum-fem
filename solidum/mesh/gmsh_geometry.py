@@ -11,11 +11,20 @@ Parámetros del ``.geo``: el archivo los declara con su valor por omisión,
 el valor ya definido).
 
 Gmsh es una dependencia opcional (``pip install gmsh`` o el grupo ``mesh`` de
-Solidum): sólo se importa al mallar.
+Solidum): sólo se usa al mallar, en un proceso propio por mallado
+(:mod:`solidum.mesh._gmsh_worker`, ADR 0035, punto 8).
 """
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
+import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -104,23 +113,61 @@ def options_from_block(block: dict, base_dir: Path) -> GeometryMeshOptions:
         serendipity=bool(block.get("serendipity", True)))
 
 
-def _gmsh_detail(exc: Exception) -> str:
+def _gmsh_detail(text: str) -> str:
     """El texto de Gmsh sin la ruta completa del archivo que la antecede
     (``'C:\\...\\g.geo', line 0: syntax error (un)`` → ``line 0: syntax
     error (un)``)."""
-    text = str(exc)
     match = re.match(r"^'[^']*',\s*(.*)$", text)
     return (match.group(1) if match else text).rstrip(".") + "."
 
 
+#: Guion que malla en un proceso propio (ADR 0035, punto 8).
+_WORKER = Path(__file__).with_name("_gmsh_worker.py")
+
+
+def _run_worker(request: dict, folder: Path, geometry_name: str) -> dict:
+    """La respuesta de :mod:`solidum.mesh._gmsh_worker` a ``request``, con
+    el pedido y la respuesta en ``folder``.
+
+    ``-P``: el proceso no antepone la carpeta del guion a sus rutas de
+    importación (allí hay módulos de Solidum, no bibliotecas)."""
+    asked, answered = folder / "pedido.json", folder / "respuesta.json"
+    asked.write_text(json.dumps(request), encoding="utf-8")
+    process = subprocess.run(
+        [sys.executable, "-P", str(_WORKER), str(asked), str(answered)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        # Sin ventana de consola si quien llama no la tiene (Jupyter, pythonw).
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if answered.is_file():
+        return json.loads(answered.read_text(encoding="utf-8"))
+    if process.returncode == 0:
+        # Sin respuesta y con código 0 sólo termina el proceso un .geo que
+        # cierra Gmsh (`Exit;`, propio de un .geo para usar por lotes).
+        raise InvalidParameterError(
+            f"mesh.geometry: {geometry_name} cierra Gmsh antes de que Solidum lo malle "
+            f"(un 'Exit;' en el .geo); quítelo.")
+    lines = [s for s in process.stderr.splitlines() if s.strip()]
+    last = f": {lines[-1].strip()}" if lines else ""
+    raise RuntimeError(  # clase C: Gmsh se cerró sin responder; no se sabe si por el dato o por un fallo propio
+        f"mesh: Gmsh terminó de forma anormal al mallar {geometry_name} "
+        f"(código de salida {process.returncode}){last}")
+
+
 def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
-    """Malla ``opts.geometry`` con Gmsh y escribe ``opts.output``; devuelve su ruta."""
+    """Malla ``opts.geometry`` con Gmsh y escribe ``opts.output``; devuelve su ruta.
+
+    Gmsh corre en un proceso propio, uno por mallado (ADR 0035, punto 8):
+    una lectura fallida de Gmsh no afecta a las siguientes de la misma
+    sesión de Python."""
     try:
-        import gmsh
-    except ImportError as exc:
+        spec = importlib.util.find_spec("gmsh")
+    except ValueError:  # captura: 'gmsh' en sys.modules sin especificación (un sustituto); se busca el módulo en las rutas de importación
+        spec = importlib.machinery.PathFinder.find_spec("gmsh")
+    if spec is None or spec.origin is None:
         raise InvalidParameterError(missing_dependency_text(
             "Mallar desde un .geo", "Gmsh", "mesh",
-            "genere el .msh aparte y declárelo con 'mesh: archivo.msh'")) from exc
+            "genere el .msh aparte y declárelo con 'mesh: archivo.msh'"))
     if not opts.geometry.is_file():
         raise InvalidParameterError(f"mesh.geometry: no existe {opts.geometry}.")
     texto = opts.geometry.read_text(encoding="utf-8", errors="replace")
@@ -128,45 +175,34 @@ def mesh_from_geometry(opts: GeometryMeshOptions) -> Path:
     if ausentes:
         raise InvalidParameterError(f"mesh.parameters: {ausentes} no aparecen en {opts.geometry.name} "
                          "(¿errata? el .geo debe declararlos con DefineConstant).")
-    gmsh.initialize()
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
-        gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
-        for name, value in opts.parameters.items():
-            gmsh.parser.setNumber(name, [value])
-        try:
-            gmsh.merge(str(opts.geometry))
-            gmsh.model.geo.synchronize()
-        except Exception as exc:  # captura: biblioteca externa, Gmsh señala un .geo que no puede leer con Exception
+    # Sin traza si un antivirus retiene la malla temporal al borrarla.
+    with tempfile.TemporaryDirectory(prefix="solidum_gmsh_", ignore_cleanup_errors=True) as tmp:
+        made = Path(tmp) / "malla.msh"
+        answer = _run_worker({
+            "gmsh": spec.origin, "pid": os.getpid(), "geometry": str(opts.geometry),
+            "output": str(made), "parameters": opts.parameters, "order": opts.order,
+            "element_shape": opts.element_shape, "serendipity": opts.serendipity},
+            Path(tmp), opts.geometry.name)
+        error = answer.get("error")
+        if error == "read":
             raise InvalidParameterError(
-                f"mesh.geometry: Gmsh no puede leer {opts.geometry.name}: {_gmsh_detail(exc)}"
-            ) from None
-        if opts.element_shape == "quad":
-            gmsh.option.setNumber("Mesh.RecombineAll", 1)
-            gmsh.option.setNumber("Mesh.Algorithm", 8)          # Frontal-Delaunay para cuadriláteros
-            gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 1)
-        dim = max((d for d, _ in gmsh.model.getEntities()), default=0)
-        if dim < 2:
+                f"mesh.geometry: Gmsh no puede leer {opts.geometry.name}: {_gmsh_detail(answer['detail'])}")
+        if error == "empty":
             raise InvalidParameterError(f"mesh.geometry: {opts.geometry.name} no define superficies ni volúmenes.")
-        try:
-            gmsh.model.mesh.generate(dim)
-            if opts.order == 2:
-                gmsh.option.setNumber("Mesh.SecondOrderIncomplete", 1 if opts.serendipity else 0)
-                gmsh.model.mesh.setOrder(2)
-        except Exception as exc:  # captura: biblioteca externa, Gmsh señala una geometría que no puede mallar con Exception
+        if error == "mesh":
             # La causa puede ser la geometría o un parámetro (un tamaño de
             # elemento negativo): el texto nombra el bloque y los parámetros
             # (revisión del diff del paso 6b-iii-a, AB6d).
             given = ", ".join(f"{k}: {v:g}" for k, v in opts.parameters.items())
             given = f" con mesh.parameters {{{given}}}" if given else ""
             raise InvalidParameterError(
-                f"mesh: Gmsh no puede mallar {opts.geometry.name}{given}: {_gmsh_detail(exc)}"
-            ) from None
+                f"mesh: Gmsh no puede mallar {opts.geometry.name}{given}: {_gmsh_detail(answer['detail'])}")
+        if error is not None or "version" not in answer or not made.is_file():
+            raise RuntimeError(  # clase C: el guion y quien lo lanza no coinciden en el protocolo
+                f"mesh: respuesta inesperada del proceso de Gmsh al mallar {opts.geometry.name}: {answer!r}")
+        # La carpeta se crea sólo con la malla hecha, como antes (D12).
         ensure_folder(opts.output.parent)
-        gmsh.write(str(opts.output))
-        used = {k: float(gmsh.parser.getNumber(k)[0]) for k in opts.parameters}
-        _log.info(f"Malla generada con Gmsh {gmsh.__version__} desde {opts.geometry.name} "
-                  f"(orden {opts.order}, {opts.element_shape}, parámetros {used}) -> {opts.output}")
-    finally:
-        gmsh.finalize()
+        shutil.copyfile(made, opts.output)
+    _log.info(f"Malla generada con Gmsh {answer['version']} desde {opts.geometry.name} "
+              f"(orden {opts.order}, {opts.element_shape}, parámetros {answer['used']}) -> {opts.output}")
     return opts.output

@@ -89,7 +89,7 @@ mesh:
   output: viga_h2.5.msh     # opcional; por omisión, el nombre del .geo con .msh
 ```
 
-`mesh: viga.geo` (sólo la ruta) malla con los valores por omisión. Cada parámetro se declara en el `.geo` con su valor por omisión, `DefineConstant[ h = 10 ];`, y se usa como cualquier variable de Gmsh (`Point(1) = {0, 0, 0, h};`). Un parámetro del YAML que no aparece en el `.geo` es un error. Un estudio de malla consiste en repetir el análisis cambiando `parameters`, y el paso a elementos cuadráticos, en `order: 2`. Los hexaedros 3D los define el propio `.geo` (mallas transfinitas con `Recombine`). Requiere Gmsh (`pip install gmsh`); sin él, se genera el `.msh` aparte y se declara con `mesh: archivo.msh`.
+`mesh: viga.geo` (sólo la ruta) malla con los valores por omisión. Cada parámetro se declara en el `.geo` con su valor por omisión, `DefineConstant[ h = 10 ];`, y se usa como cualquier variable de Gmsh (`Point(1) = {0, 0, 0, h};`). Un parámetro del YAML que no aparece en el `.geo` es un error. Un estudio de malla consiste en repetir el análisis cambiando `parameters`, y el paso a elementos cuadráticos, en `order: 2`. Los hexaedros 3D los define el propio `.geo` (mallas transfinitas con `Recombine`). Requiere Gmsh (`pip install gmsh`); sin él, se genera el `.msh` aparte y se declara con `mesh: archivo.msh`. Solidum no lee la configuración personal de Gmsh (`gmshrc`, `gmsh-options`, la que guarda su interfaz gráfica): la malla depende sólo del `.geo` y del YAML.
 
 ### Mapeo Avanzado: `mesh_physical_groups`
 
