@@ -418,3 +418,52 @@ def test_mapping_desde_el_yaml(tmp_path):
     interior = [nd for nd in model.domain.nodes.values()
                 if nd.id in model.domain.physical_groups["xmax"]]
     np.testing.assert_allclose([np.hypot(*nd.coordinates) for nd in interior], 2.0)
+
+
+# ----------------------------------------------------------------------
+# D15: la comprobación de los ejes al leer coincide con la red del generador
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("element, axes, mapping, exclude", [
+    ("Quad4", ("x", "y"), ["x", "y*(1 + z)"], None),
+    ("Quad4", ("x", "y"), None, "x > 1 and z > 1"),
+    ("Quad4", ("x", "y"), ["x", "y"], "near(y, 0.5)"),
+    ("Truss2D", ("x",), ["x", "0.5*x*(1 + y)"], None),
+    ("Truss3D", ("x",), None, "z > 1 or y > 0.5"),
+    ("Truss3D", ("x",), ["x", "0", "z"], None),
+    ("Hex8", ("x", "y", "z"), ["x", "y", "z*(1 + x)"], "z > 5"),
+])
+def test_la_comprobacion_de_los_ejes_al_leer_coincide_con_la_red_del_generador(
+        element, axes, mapping, exclude):
+    """El lector comprueba, antes de mallar, con cuántas coordenadas se
+    evalúa cada expresión de un bloque: las de la caja en ``mapping`` y las
+    físicas del elemento en ``exclude`` (ADR 0049, D15). El generador lo
+    sabe por cómo evalúa; si cambiara, la comprobación daría un falso error
+    o dejaría pasar uno: los dos deben coincidir (revisión del diff del
+    paso 6b-iii-c, AE4)."""
+    from solidum.mesh.structured_blocks import _block_predicate, _mapping, build_structured_mesh
+    from solidum.registry import ElementRegistry
+    mat = Elastic3D(E=1.0, nu=0.25) if element == "Hex8" else MAT2
+    if element.startswith("Truss"):
+        from solidum.materials.elastic import Elastic1D
+        mat = Elastic1D(E=1.0)
+    kwargs = {"material": mat} | ({"A": 1.0} if element.startswith("Truss") else {})
+    block = {a: {"length": 2.0, "n": 2} for a in axes}
+    block |= ({"mapping": mapping} if mapping else {}) | ({"exclude": exclude} if exclude else {})
+    errors: list = []
+    build_structured_mesh(block, lambda props, ctx: (element, kwargs), errors)
+    lines = [axis_lines([(2.0, 2)]) for _ in axes]
+    try:
+        structured_mesh(element, lines=lines, mapping=_mapping(mapping),
+                        exclude=_block_predicate(exclude, lines, mapping) if exclude else None,
+                        **kwargs)
+        red = []
+    except ExpressionError as exc:
+        red = [str(exc)]
+    assert ElementRegistry.has(element)
+    # La comprobación al leer da el error de la red con el lugar exacto del
+    # dato; si la red no falla, la comprobación tampoco.
+    lugar = [f"mesh.structured.exclude: {r}" if exclude and repr(exclude) in r else
+             f"mesh.structured.mapping[{[repr(e) in r for e in mapping].index(True)}]: {r}"
+             for r in red]
+    assert errors == lugar

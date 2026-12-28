@@ -1,0 +1,18 @@
+# Caso del inventario de errores de entrada (ADR 0049, D15, paso 6b-iii-c; lo corre tests/test_input_error_inventory.py sin esta cabecera). loc: z_min en un marco 2D.
+# código: 2
+# texto: boundary_conditions_by_coord['base']: 'loc: z_min' usa z, que no existe en 2D (ejes x, y).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+materials:
+  - {id: 1, type: Elastic1D, E: 200.0e9}
+elements:
+  - {id: 1, type: Frame2DEuler, material: 1, nodes: [1, 2], A: 0.01, I: 8.333e-6}
+  - {id: 2, type: Frame2DEuler, material: 1, nodes: [2, 3], A: 0.01, I: 8.333e-6}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}
+boundary_conditions_by_coord:
+  base: {loc: z_min, ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads_by_node:
+  - {node_id: 3, uy: -10000.0}

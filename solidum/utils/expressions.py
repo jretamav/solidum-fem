@@ -25,6 +25,13 @@ excluyen de una malla estructurada, ADR 0037) admiten además las
 comparaciones ``< <= > >=``, ``and``, ``or`` y ``not``, con la misma lista
 blanca; la igualdad exacta entre reales no se admite: para eso está la
 función ``near(a, b[, tol])`` que el llamador puede añadir.
+
+**Ejes del punto** (ADR 0049, D15): una expresión o una condición de la
+posición se evalúa en un punto con las coordenadas que tiene (2 en un modelo
+2D, 3 en uno 3D; 1 en el eje de un bloque de líneas), con
+:class:`PointExpression`. Una variable que el punto no tiene (``z`` o ``nz``
+en 2D) es un error de la entrada, no un 0: antes valía 0 en silencio, y una
+carga con ``z`` en un modelo 2D quedaba constante.
 """
 from __future__ import annotations
 
@@ -142,12 +149,14 @@ def _compile(text, variables, functions: dict, logical: bool):
 
 
 def _where(variables, args) -> str:
-    """El punto de una evaluación: ``x = (…)`` y, con la normal, ``n = (…)``."""
+    """El punto de una evaluación: ``x = (…)`` y, con la normal, ``n = (…)``,
+    con las coordenadas que tiene el punto (2 en 2D: ADR 0049, D15)."""
     values = [float(a) for a in args]
-    if tuple(variables[:3]) == POSITION and len(values) >= 3:
-        text = f"x = {tuple(values[:3])}"
-        if len(values) >= 6:
-            text += f", n = {tuple(values[3:6])}"
+    d = sum(1 for v in variables if v in POSITION)
+    if d > 1 and tuple(variables[:d]) == POSITION[:d]:
+        text = f"x = {tuple(values[:d])}"
+        if tuple(variables[d:2 * d]) == NORMAL[:d]:
+            text += f", n = {tuple(values[d:2 * d])}"
         return text
     return ", ".join(f"{v} = {a}" for v, a in zip(variables, values))
 
@@ -183,6 +192,11 @@ def _evaluated(fn, text: str, variables, *, finite: bool):
 def compile_expression(text: str, variables=POSITION) -> Callable[..., float]:
     """Función ``f(*variables) -> float`` de la expresión ``text``.
 
+    **Interna** (ADR 0049, D15): fuera de este módulo, una expresión de la
+    posición se valida y se evalúa con :class:`PointExpression`, la única
+    puerta que evalúa con las coordenadas que tiene el punto (una prueba lo
+    vigila); llamar a ésta con ``f(*pad3(x))`` volvería a dar z = 0 en 2D.
+
     Lanza :class:`ExpressionError` si la expresión no es sintácticamente
     válida o usa algo que no está en la lista blanca; la función compilada
     la lanza si no se puede evaluar en un punto o su valor no es finito."""
@@ -194,7 +208,9 @@ def compile_predicate(text: str, variables=POSITION,
                       functions: dict | None = None) -> Callable[..., bool]:
     """Función ``f(*variables) -> bool`` de la condición ``text``.
 
-    Como :func:`compile_expression`, más las comparaciones ``< <= > >=``,
+    **Interna**, como :func:`compile_expression`; fuera de este módulo,
+    :class:`PointExpression` con ``predicate=True``. Como
+    :func:`compile_expression`, más las comparaciones ``< <= > >=``,
     ``and``, ``or`` y ``not``. ``functions`` añade funciones a la lista
     blanca (p. ej. ``near``)."""
     fn = _evaluated(_compile(text, variables, {**FUNCTIONS, **(functions or {})}, logical=True),
@@ -202,17 +218,127 @@ def compile_predicate(text: str, variables=POSITION,
     return lambda *args: bool(fn(*args))
 
 
-def _padded(v, n: int = 3) -> tuple:
-    """Las 2 ó 3 componentes de un punto o de una normal, completadas con 0."""
-    v = np.asarray(v, dtype=np.float64).reshape(-1)
-    return tuple(float(v[k]) if k < v.size else 0.0 for k in range(n))
+def missing_axis_text(name: str, d: int, *, block: bool = False) -> str:
+    """Texto de una variable que un punto de ``d`` coordenadas no tiene
+    (ADR 0049, D15): «usa z, que no existe en 2D (ejes x, y)». Uno solo para
+    las expresiones, las condiciones y los selectores por coordenada.
+    ``block``: el punto es de la caja de un bloque de una malla por bloques
+    (sus ejes son los del bloque, no los del modelo: un bloque 2D puede ser
+    de un elemento 3D, como una lámina)."""
+    if name in NORMAL:
+        return f"usa {name}, que no existe en {d}D (la normal tiene {', '.join(NORMAL[:d])})"
+    axes = "eje x" if d == 1 else f"ejes {', '.join(POSITION[:d])}"
+    if block:
+        what = "un bloque de líneas" if d == 1 else f"un bloque {d}D"
+        return f"usa {name}, que no existe en {what} ({axes})"
+    return f"usa {name}, que no existe en {d}D ({axes})"
+
+
+#: Tolerancia relativa por omisión de ``near``: una fracción de la escala
+#: del dominio de la condición (la diagonal de la caja que envuelve la malla,
+#: o la del bloque en un ``exclude``).
+NEAR_REL_TOL = 1e-6
+
+
+def near_function(scale: float) -> Callable:
+    """La función ``near(a, b[, tol])`` de las condiciones: ``|a − b| ≤ tol``;
+    sin ``tol``, ``NEAR_REL_TOL · scale``. Una sola regla para los grupos y
+    el ``exclude`` de una malla por bloques y el ``where`` de los selectores
+    de elementos."""
+    default = NEAR_REL_TOL * float(scale)
+
+    def near(a, b, tol=None):
+        return abs(a - b) <= (default if tol is None else tol)
+    return near
+
+
+def bounding_diagonal(points) -> float:
+    """Diagonal de la caja que envuelve ``points`` (de 1, 2 ó 3 coordenadas):
+    la escala de ``near``. Las coordenadas que un punto no tiene cuentan como
+    0 sólo para esta medida, nunca para evaluar una expresión."""
+    pts = [np.asarray(c, dtype=np.float64).reshape(-1) for c in points]
+    if not pts:
+        return 0.0
+    box = np.zeros((len(pts), max(p.size for p in pts)))
+    for k, c in enumerate(pts):
+        box[k, :c.size] = c
+    return float(np.linalg.norm(box.max(axis=0) - box.min(axis=0)))
+
+
+class PointExpression:
+    """Expresión (o condición, con ``predicate``) de la posición y, con
+    ``normal``, de la normal exterior, evaluada en un punto con **sus**
+    coordenadas: ``f(x)`` o ``f(x, n)``, con ``x`` de 1, 2 ó 3 componentes.
+
+    Una variable que el punto no tiene (``z`` en 2D; ``y`` o ``z`` en el eje
+    de un bloque de líneas; ``nz`` en 2D) es :class:`ExpressionError`, con
+    el texto de :func:`missing_axis_text` (ADR 0049, D15): antes se
+    completaba con 0 en silencio. :meth:`problem` da ese texto sin evaluar.
+
+    Lanza :class:`ExpressionError` al construirla si la expresión no es
+    válida con las variables de 3D, y al evaluarla, como
+    :func:`compile_expression`. ``functions`` añade funciones a la lista
+    blanca de una condición (p. ej. ``near``). ``block``: el punto es de la
+    caja de un bloque (el ``mapping``), para el texto del error.
+
+    Es la única puerta para validar y evaluar una expresión de la posición
+    fuera de este módulo (revisión del diff del paso 6b-iii-c, AE2)."""
+
+    __slots__ = ("text", "normal", "block", "_predicate", "_functions", "_needs", "_by_dim")
+
+    def __init__(self, text: str, *, normal: bool = False, predicate: bool = False,
+                 functions: dict | None = None, block: bool = False):
+        self.text, self.normal, self.block, self._predicate = text, normal, block, predicate
+        self._functions = functions
+        full = self._compiled(3)  # valida con todas las variables
+        used = {n.id for n in ast.walk(ast.parse(text.strip(), mode="eval"))
+                if isinstance(n, ast.Name)}
+        self._needs = [v for v in POSITION + (NORMAL if normal else ()) if v in used]
+        self._by_dim = {3: full}
+
+    def _compiled(self, d: int):
+        names = POSITION[:d] + (NORMAL[:d] if self.normal else ())
+        if self._predicate:
+            return compile_predicate(self.text, names, self._functions)
+        return compile_expression(self.text, names)
+
+    def problem(self, d: int) -> str | None:
+        """El texto si la expresión usa una variable que un punto de ``d``
+        coordenadas no tiene; ``None`` si no."""
+        for name in self._needs:
+            axes = NORMAL if name in NORMAL else POSITION
+            if axes.index(name) >= d:
+                return (f"la expresión {self.text!r} "
+                        f"{missing_axis_text(name, d, block=self.block)}.")
+        return None
+
+    def __call__(self, x, n=None):
+        x = np.asarray(x, dtype=np.float64).reshape(-1)
+        d = x.size
+        fn = self._by_dim.get(d)
+        if fn is None:
+            problem = self.problem(d)
+            if problem is not None:
+                raise ExpressionError(problem)
+            fn = self._by_dim[d] = self._compiled(d)
+        args = [float(v) for v in x]
+        if self.normal:
+            m = np.asarray(n, dtype=np.float64).reshape(-1)
+            if m.size != d:
+                raise TypeError(f"la expresión {self.text!r}: el punto tiene {d} coordenadas y "  # clase C: quien llama pasa una normal de otra dimensión
+                                f"la normal {m.size}.")
+            args += [float(v) for v in m]
+        return fn(*args)
 
 
 def load_field(values, n_components: int, *, normal: bool, context: str):
     """Valor de una carga del YAML: el número o el vector de números tal cual,
     o, si alguna componente es una expresión, el campo equivalente:
     ``f(x)`` (``normal=False``) o ``f(x, n)`` (``normal=True``), que devuelve
-    un escalar (``n_components == 1``) o un vector.
+    un escalar (``n_components == 1``) o un vector. ``x`` y ``n`` llevan las
+    coordenadas del elemento que la evalúa (2 en 2D, 3 en 3D): una
+    expresión con una variable que no tienen es un error al evaluarla
+    (:class:`PointExpression`).
 
     ``context`` encabeza los mensajes de error (``"tractions[3]"``...)."""
     scalar = n_components == 1
@@ -234,12 +360,11 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
                     from None
             arr[k] = x
         return float(arr[0]) if scalar else arr
-    names = POSITION + NORMAL if normal else POSITION
     parts = []
     for v in items:
         if isinstance(v, str):
             try:
-                parts.append((compile_expression(v, names), v))
+                parts.append(PointExpression(v, normal=normal))
             except ExpressionError as exc:
                 raise ExpressionError(f"{context}: {exc}") from None
         elif isinstance(v, (bool, np.bool_)):
@@ -250,14 +375,15 @@ def load_field(values, n_components: int, *, normal: bool, context: str):
             except (TypeError, ValueError):
                 raise ExpressionError(f"{context}: {v!r} no es un número ni una expresión.") \
                     from None
-            parts.append((lambda *_, c=c: c, None))
+            parts.append(lambda *_, c=c: c)
 
     def evaluate(x, n=None):
-        args = _padded(x) + (_padded(n) if normal else ())
+        # Cada expresión, con las coordenadas que tiene el punto: una
+        # variable que no tiene es un error (ADR 0049, D15).
         out = np.empty(len(parts))
-        for k, (f, _text) in enumerate(parts):
+        for k, f in enumerate(parts):
             try:
-                out[k] = f(*args)
+                out[k] = f(x, n) if normal else f(x)
             except ExpressionError as exc:
                 raise ExpressionError(f"{context}: {exc}") from None
         return float(out[0]) if scalar else out

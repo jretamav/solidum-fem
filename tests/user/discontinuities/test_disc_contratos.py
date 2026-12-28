@@ -87,6 +87,18 @@ class TestDiscValidacionDefensiva(ArnesDisc, barrido.TestValidacionDefensiva):
     pass
 
 
+class TestDiscCargasDeContorno(ArnesDisc, barrido.TestCargasDeContorno):
+    pass
+
+
+class TestDiscFuerzaDeCuerpo(ArnesDisc, barrido.TestFuerzaDeCuerpo):
+    pass
+
+
+class TestDiscCampoDeCarga(ArnesDisc, barrido.TestCampoDeCargaConLasCoordenadasDelElemento):
+    pass
+
+
 class TestDiscCaminoPorElemento(unittest.TestCase):
 
     def test_no_va_por_el_camino_por_lotes(self):

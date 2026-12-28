@@ -1,0 +1,33 @@
+# Caso del inventario de errores de entrada (ADR 0049, D15, paso 6b-iii-c; lo corre tests/test_input_error_inventory.py sin esta cabecera). Fuente térmica con z en una pared 2D (base: tests/data/barrido_paso4/theta_termico.yaml).
+# código: 2
+# texto: thermal_loads.body_source[0]: la expresión '1000.0*(1 + z)' usa z, que no existe en 2D (ejes x, y).
+nodes:
+  - {id: 1, coords: [0.0, 0.0]}
+  - {id: 2, coords: [1.0, 0.0]}
+  - {id: 3, coords: [2.0, 0.0]}
+  - {id: 4, coords: [0.0, 0.5]}
+  - {id: 5, coords: [1.0, 0.5]}
+  - {id: 6, coords: [2.0, 0.5]}
+thermal_materials:
+  - {id: 1, type: ThermalConduction, k: 45.0, c: 460.0, density: 7850.0}
+elements:
+  - {id: 1, type: Quad4Thermal, nodes: [1, 2, 5, 4], material: 1, thickness: 0.3}
+  - {id: 2, type: Quad4Thermal, nodes: [2, 3, 6, 5], material: 1, thickness: 0.3}
+boundary_conditions:
+  - {node_id: 1, T: 100.0}
+  - {node_id: 4, T: 100.0}
+thermal_loads:
+  body_source:
+    - {Q: "1000.0*(1 + z)"}
+  boundary_flux:
+    - {element: 2, edge: 1, q: 50.0}
+solver:
+  type: ThetaMethodSolver
+  dt: 2000.0
+  n_steps: 4
+  T_initial: 100.0
+  theta: 0.5
+  lumping: lumped
+  output_every: 1
+  linear_algebra: auto
+output: {file_name: m, log_level: ERROR}

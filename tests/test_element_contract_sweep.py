@@ -1191,7 +1191,72 @@ class TestFuerzaDeCuerpo(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
             else:
                 with self.assertRaises(InvalidParameterError, msg=nombre):
                     el.compute_body_load(campo)
-        self.assertGreater(vistos, 0)
+        if not vistos:
+            # Un registro sin elementos con fuerza de cuerpo (el de un módulo
+            # de usuario) no tiene nada que comprobar aquí; el del programa
+            # principal los tiene (revisión del diff del paso 6b-iii-c, AE3).
+            self.skipTest("ningún elemento del registro declara compute_body_load")
+
+
+class TestCampoDeCargaConLasCoordenadasDelElemento(ARNES_PROGRAMA_PRINCIPAL, unittest.TestCase):
+    """Un campo de carga (``b(x)``, ``q(x)`` de línea, ``Q(x)``, ``t(x, n)``,
+    ``q̄(x, n)``) recibe el punto, y la normal, con las coordenadas del
+    elemento, su ``SPATIAL_DIM`` (ADR 0049, D15): una expresión del YAML con
+    una variable que el punto no tiene (``z`` en 2D) es un error al
+    evaluarla, y un elemento que completara el punto con ceros la dejaría
+    valer 0 en silencio."""
+
+    def test_un_campo_de_carga_recibe_el_punto_con_las_coordenadas_del_elemento(self):
+        from solidum.core.element import element_dimension
+        from solidum.utils.yaml_loads import _ENTITIES, _FAMILIES
+        tamanos: list = []
+
+        def campo(k):
+            def f(x, n=None):
+                tamanos.append((np.size(x), None if n is None else np.size(n)))
+                return np.zeros(k) if k > 1 else 0.0
+            return f
+
+        # Sin un umbral fijo (revisión del diff del paso 6b-iii-c, AE3): todo
+        # elemento que declara una carga de campo debe evaluar el campo, y
+        # con su dimensión; así la batería vale también para un módulo de
+        # usuario con un solo elemento.
+        declaran, sin_evaluar, mal = 0, [], []
+        for nombre in self.nombres_barrido():
+            el = self.construir(nombre)
+            d = element_dimension(el)
+            tamanos.clear()
+            llamadas = 0
+            if (getattr(el, "compute_body_load", None) is not None
+                    and type(el).BODY_FORCE_FIELD_UNSUPPORTED is None):
+                el.compute_body_load(campo(d))
+                llamadas += 1
+            if getattr(el, "LINE_LOADS", False):
+                el.line_load_samples(campo(d))
+                llamadas += 1
+            if callable(getattr(el, "compute_body_source", None)):
+                el.compute_body_source(campo(1))
+                llamadas += 1
+            for family, fam in _FAMILIES.items():
+                for kind, method in fam["methods"].items():
+                    if hasattr(el, method):
+                        for k in range(len(getattr(el, _ENTITIES[kind], None) or ())):
+                            getattr(el, method)(k, campo(1 if family == "thermal" else d))
+                            llamadas += 1
+            if not llamadas:
+                continue
+            declaran += 1
+            if not tamanos:
+                sin_evaluar.append(nombre)
+            otros = sorted({t for t in tamanos if t[0] != d or t[1] not in (None, d)}, key=str)
+            if otros:
+                mal.append(f"{nombre} ({d}D): (punto, normal) = {otros}")
+        if not declaran:
+            self.skipTest("ningún elemento del registro declara una carga de campo")
+        self.assertEqual(sin_evaluar, [], "Elementos que declaran una carga de campo y no "
+                         "evaluaron el campo.")
+        self.assertEqual(mal, [], "Campos de carga evaluados con otra cantidad de coordenadas "
+                         "que la dimensión del elemento.")
 
 
 if __name__ == '__main__':

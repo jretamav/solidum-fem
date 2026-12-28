@@ -517,9 +517,10 @@ def _validate_zone(sel, ctx: str) -> list[str]:
     if len(found) != 1 or set(sel) - set(_ELEMENT_SELECTORS):
         errors.append(f"{ctx}: declare exactamente uno de {list(_ELEMENT_SELECTORS)}.")
     if "where" in sel:
-        from solidum.utils.expressions import POSITION, ExpressionError, compile_predicate
+        from solidum.utils.expressions import ExpressionError, PointExpression
         try:
-            compile_predicate(sel["where"], POSITION, {"near": lambda a, b, tol=None: True})
+            PointExpression(sel["where"], predicate=True,
+                            functions={"near": lambda a, b, tol=None: True})
         except ExpressionError as exc:
             errors.append(f"{ctx}.where: {exc}")
     return errors
@@ -574,9 +575,10 @@ def _validate_element_column(sel, ctx: str) -> list[str]:
     if "reduce" in sel and sel["reduce"] not in ("mean", "min", "max"):
         errors.append(f"{ctx}.reduce: se admite 'mean', 'min' o 'max'.")
     if "where" in sel:
-        from solidum.utils.expressions import POSITION, ExpressionError, compile_predicate
+        from solidum.utils.expressions import ExpressionError, PointExpression
         try:
-            compile_predicate(sel["where"], POSITION, {"near": lambda a, b, tol=None: True})
+            PointExpression(sel["where"], predicate=True,
+                            functions={"near": lambda a, b, tol=None: True})
         except ExpressionError as exc:
             errors.append(f"{ctx}.where: {exc}")
     return errors

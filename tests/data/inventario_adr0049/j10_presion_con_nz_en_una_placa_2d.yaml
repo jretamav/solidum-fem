@@ -1,0 +1,19 @@
+# Caso del inventario de errores de entrada (ADR 0049, D15, paso 6b-iii-c; lo corre tests/test_input_error_inventory.py sin esta cabecera). Presión con nz en una placa 2D.
+# código: 2
+# texto: tractions_by_group['placa.ymax']: la expresión '0.01*(1 + nz)' usa nz, que no existe en 2D (la normal tiene nx, ny).
+materials:
+  - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
+mesh_element: Quad4
+mesh_thickness: 0.1
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}
+mesh:
+  structured:
+    blocks:
+      - {name: placa, material: 1, x: {length: 2, n: 2}, y: {length: 1, n: 1}}
+    groups:
+      izq: "near(x, 0)"
+boundary_conditions_by_group:
+  izq: {ux: 0.0, uy: 0.0}
+tractions_by_group:
+  placa.ymax: {pressure: "0.01*(1 + nz)"}

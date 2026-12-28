@@ -148,7 +148,7 @@ Los tramos se eligen para que haya una línea de la malla en cada borde de la ra
 | `origin` | Coordenadas del primer vértice; por omisión, el origen. |
 | `exclude` | Condición sobre el centro de cada celda: si se cumple, la celda no se malla (entallas, ranuras, huecos). |
 | `diagonal` | Sólo triángulos: `right` (por omisión, de abajo a la izquierda a arriba a la derecha), `left`, `alternate` (una y otra en tablero de ajedrez) o `crossed` (cuatro triángulos por celda alrededor de su centro). |
-| `mapping` | Transformación del bloque: una expresión de `x`, `y`, `z` por coordenada, p. ej. `["(1 + x)*cos(pi/2*y)", "(1 + x)*sin(pi/2*y)"]` para un cuarto de corona. Tantas expresiones como la dimensión del elemento (dos en 2D, tres en 3D, también para un bloque de líneas de barras o marcos 3D); otra cantidad es un error. Sin `mapping`, un bloque de líneas de un elemento 3D queda sobre el eje x. |
+| `mapping` | Transformación del bloque: una expresión de las coordenadas del bloque por coordenada (`x` en un bloque de líneas; `x`, `y` en uno 2D; `x`, `y`, `z` en uno 3D: un eje que el bloque no tiene es un error), p. ej. `["(1 + x)*cos(pi/2*y)", "(1 + x)*sin(pi/2*y)"]` para un cuarto de corona. Tantas expresiones como la dimensión del elemento (dos en 2D, tres en 3D, también para un bloque de líneas de barras o marcos 3D); otra cantidad es un error. Sin `mapping`, un bloque de líneas de un elemento 3D queda sobre el eje x. |
 | `name` | Nombre del bloque, para sus grupos de lado. |
 | `element`, `material`, `thickness`, `quadrature`, ... | Receta del elemento, como en `mesh_physical_groups`; por omisión, `mesh_element`, `mesh_material`, `mesh_thickness` y `mesh_quadrature`. |
 
@@ -169,7 +169,7 @@ mesh:
 - los lados de cada bloque: `xmin`, `xmax`, `ymin`, `ymax` (`zmin`, `zmax` en 3D) con un solo bloque sin nombre, `alma.xmin`... con nombre, `block1.xmin`... si hay varios bloques sin nombre;
 - los de `groups`: los nodos cuya posición cumple la condición y los bordes (caras en 3D) del contorno con todos sus nodos en el grupo; con ellos se aplica, p. ej., una presión sobre parte de un lado.
 
-Las condiciones de `exclude` y `groups` son expresiones como las de las cargas (sección *Valores variables*) más las comparaciones `<`, `<=`, `>`, `>=` y `and`, `or`, `not`. La igualdad exacta entre reales no se admite: `near(a, b)` es verdadera si `|a − b|` no pasa de 10⁻⁶ veces la diagonal de la caja que envuelve la malla, y `near(a, b, tol)` usa la tolerancia dada. Un grupo sin nodos es un error.
+Las condiciones de `exclude` y `groups` son expresiones como las de las cargas (sección *Valores variables*) más las comparaciones `<`, `<=`, `>`, `>=` y `and`, `or`, `not`. La igualdad exacta entre reales no se admite: `near(a, b)` es verdadera si `|a − b|` no pasa de 10⁻⁶ veces la diagonal de la caja que envuelve la malla, y `near(a, b, tol)` usa la tolerancia dada. Un grupo sin nodos es un error. Una condición se evalúa con las coordenadas que tiene el punto: en un modelo 2D no hay `z`, y una condición que la usa es un error.
 
 ### Calidad de la malla
 
@@ -403,7 +403,7 @@ boundary_conditions_by_coord:
   rodillos: {coord: 'y', val: 10.0, uy: 0.0, tol: 1.0e-4}
 ```
 
-Las claves predefinidas `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max` usan los extremos detectados automáticamente del dominio; `coord` admite `'x'`, `'y'` o `'z'`. Los selectores funcionan igual con nodos 2D y 3D. Un selector que no casa con **ningún** nodo es un error del archivo (no se ignora en silencio): sale al leer, con los demás errores, y `python -m solidum` termina con el código 2. La forma de diccionario admite como clave un extremo (`x_min: {...}`, que es `loc`) o cualquier otro nombre, con `coord` y `val` dentro (`rodillos: {coord: y, val: 10.0, ...}`); una entrada no puede llevar a la vez `loc` y el par `coord`/`val`.
+Las claves predefinidas `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max` usan los extremos detectados automáticamente del dominio; `coord` admite `'x'`, `'y'` o `'z'`. Los selectores funcionan igual con nodos 2D y 3D, pero en un modelo 2D no hay eje z: `z_min`, `z_max` y `coord: z` son un error al leer. Un selector que no casa con **ningún** nodo es un error del archivo (no se ignora en silencio): sale al leer, con los demás errores, y `python -m solidum` termina con el código 2. La forma de diccionario admite como clave un extremo (`x_min: {...}`, que es `loc`) o cualquier otro nombre, con `coord` y `val` dentro (`rodillos: {coord: y, val: 10.0, ...}`); una entrada no puede llevar a la vez `loc` y el par `coord`/`val`.
 
 ### Por grupo físico: `boundary_conditions_by_group`
 
@@ -701,7 +701,7 @@ Detalles:
 
 ## Valores Variables: Expresiones
 
-Cualquier valor de `body_force`, `tractions`, `tractions_by_group`, `line_loads` y de las cargas térmicas (`body_source`, `boundary_flux`, `boundary_flux_by_group`) puede ser, en vez de un número, una expresión entre comillas de la posición `x`, `y`, `z`; en las cargas de contorno, también de la normal exterior `nx`, `ny`, `nz`:
+Cualquier valor de `body_force`, `tractions`, `tractions_by_group`, `line_loads` y de las cargas térmicas (`body_source`, `boundary_flux`, `boundary_flux_by_group`) puede ser, en vez de un número, una expresión entre comillas de la posición `x`, `y`, `z`; en las cargas de contorno, también de la normal exterior `nx`, `ny`, `nz`. En un modelo 2D sólo existen `x`, `y` (y `nx`, `ny`): una expresión con `z` o `nz` es un error, no una z que vale 0:
 
 ```yaml
 body_force: [0.0, "-78.5e3*(1 + 0.1*y)"]          # campo b(x)

@@ -1,8 +1,11 @@
 # Base del barrido de mutaciones (ADR 0049, pasos 5a y 5b): apoyos y cargas de cada
 # forma dentro de las etapas. Placa de 2 x 1 con 4 x 2 Quad4 (nodos 1-15).
 #   1. 'carga': apoyos por coordenada y por grupo, cargas por coordenada, por
-#      grupo, tracción y fuerza de cuerpo. NonlinearSolver.
-#   2. 'impuesto': desplazamiento impuesto por nodo y carga por nodo.
+#      grupo, tracción y fuerza de cuerpo (una expresión de x). NonlinearSolver.
+#   2. 'impuesto': desplazamiento impuesto por nodo, carga por nodo y fuerza de
+#      cuerpo como expresión de y (las de la segunda etapa se evalúan al leer).
+# Las expresiones de las dos etapas son para el oráculo del eje inexistente
+# (ADR 0049, D15; revisión del diff del paso 6b-iii-c, AE1).
 materials:
   - {id: 1, type: Elastic2D, E: 1000.0, nu: 0.25}
 mesh_element: Quad4
@@ -30,7 +33,7 @@ stages:
         arriba: {uy: -0.001}
       tractions_by_group:
         der: {t: [0.01, 0.0]}
-      body_force: [0.0, -0.01]
+      body_force: [0.0, "-0.01*(1 + 0.1*x)"]
     solver: {type: NonlinearSolver, num_steps: 2}
   - name: impuesto
     boundary_conditions_by_node:
@@ -42,6 +45,7 @@ stages:
         - {node_id: 13, uy: -0.001}
       point_loads:
         - {node_id: 12, uy: -0.001}
+      body_force: [0.0, "-0.001*(1 + y)"]
     solver: {type: NonlinearSolver, num_steps: 2}
 output:
   file_name: m

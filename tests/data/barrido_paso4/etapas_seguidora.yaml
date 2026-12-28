@@ -5,7 +5,8 @@
 #   1. 'lineal': LinearSolver; la presión actúa sobre la geometría inicial
 #      (se linealiza en la base virgen).
 #   2. 'presion': NonlinearSolver; la presión sigue a la cara (aviso A1: la
-#      etapa anterior es lineal).
+#      etapa anterior es lineal); su valor, una expresión de la posición
+#      inicial (para el oráculo del eje inexistente, ADR 0049, D15).
 #   3. 'arco': ArcLengthSolver con más presión ('follower: true' explícito).
 #   4. 'indirecto': IndirectDisplacementSolver con presión y carga en la
 #      punta; controla la flecha de la punta (nodo 9, en x = 10, y = 0).
@@ -27,7 +28,7 @@ stages:
   - name: presion
     loads:
       tractions_by_group:
-        ymax: {pressure: 0.05}
+        ymax: {pressure: "0.05*(1 + 0.01*x)"}
     solver: {type: NonlinearSolver, num_steps: 2}
   - name: arco
     loads:

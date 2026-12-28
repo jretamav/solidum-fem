@@ -21,7 +21,10 @@ from solidum.utils.node_selection import missing_group_problem
 
 
 def pad3(c) -> list:
-    """Coordenadas con tres componentes (las que faltan, cero)."""
+    """Coordenadas con tres componentes (las que faltan, cero), para
+    representar (los archivos de salida, las figuras); nunca para evaluar
+    una expresión del usuario, que usa las coordenadas que el punto tiene
+    (``PointExpression``; ADR 0049, D15)."""
     c = [float(v) for v in c]
     return c + [0.0] * (3 - len(c))
 
@@ -88,18 +91,17 @@ def select_elements(dom, sel: dict, ctx: str) -> tuple[list, list]:
 
 
 def _where(dom, condition: str, ctx: str) -> tuple[list, list]:
-    from solidum.utils.expressions import POSITION, ExpressionError, compile_predicate
-    pts = np.array([pad3(nd.coordinates) for nd in dom.nodes.values()])
-    scale = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
-
-    def near(a, b, tol=None):
-        return abs(a - b) <= (1e-6 * scale if tol is None else tol)
+    from solidum.utils.expressions import (ExpressionError, PointExpression, bounding_diagonal,
+                                           near_function)
+    near = near_function(bounding_diagonal(nd.coordinates for nd in dom.nodes.values()))
     # Una condición mal escrita o que no se puede evaluar es un problema de
     # la entrada, devuelto como los demás (revisión del diff del paso 5a, V5).
+    # El centro de cada elemento, con las coordenadas de sus nodos: z en un
+    # modelo 2D es un error (ADR 0049, D15).
     try:
-        pred = compile_predicate(condition, POSITION, {"near": near})
+        pred = PointExpression(condition, predicate=True, functions={"near": near})
         ids = [eid for eid, el in dom.elements.items()
-               if pred(*np.mean([pad3(nd.coordinates) for nd in el.nodes], axis=0))]
+               if pred(np.mean([nd.coordinates for nd in el.nodes], axis=0))]
     except ExpressionError as exc:
         return [], [f"{ctx}.where: {exc}"]
     if not ids:

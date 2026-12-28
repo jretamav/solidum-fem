@@ -1,0 +1,18 @@
+# Caso del inventario de errores de entrada (ADR 0049, D15, paso 6b-iii-c; lo corre tests/test_input_error_inventory.py sin esta cabecera). Mapping de un bloque de líneas (sólo eje x) que usa y.
+# código: 2
+# texto: mesh.structured.blocks[0].mapping[1]: la expresión '0.5*x*(1 + y)' usa y, que no existe en un bloque de líneas (eje x).
+materials:
+  - {id: 1, type: Elastic1D, E: 200.0e9}
+mesh:
+  structured:
+    blocks:
+      - {name: barra, element: Frame2DEuler, material: 1, A: 0.01, I: 8.333e-6, x: {length: 2, n: 2}, mapping: ["x", "0.5*x*(1 + y)"]}
+    groups:
+      izq: "near(x, 0)"
+      der: "near(x, 2)"
+boundary_conditions_by_group:
+  izq: {ux: 0.0, uy: 0.0, rz: 0.0}
+point_loads_by_group:
+  der: {ux: 1000.0}
+solver: {type: LinearSolver}
+output: {file_name: m, log_level: ERROR}

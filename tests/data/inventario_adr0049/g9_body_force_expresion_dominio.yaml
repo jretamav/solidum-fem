@@ -1,6 +1,6 @@
 # Caso del inventario de errores de entrada (ADR 0049; lo corre tests/test_input_error_inventory.py sin esta cabecera).
 # código: 2
-# texto: body_force: la expresión 'log(x - 1.0)' no se puede evaluar en x = (0.21132486540518708, 0.21132486540518708, 0.0):
+# texto: body_force: la expresión 'log(x - 1.0)' no se puede evaluar en x = (0.21132486540518708, 0.21132486540518708):
 # Sin la explicación que añade Python tras los dos puntos: su redacción cambia de una versión de Python a otra.
 mesh_element: Quad4
 mesh_material: 1

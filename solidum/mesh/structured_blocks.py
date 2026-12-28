@@ -48,8 +48,8 @@ from solidum.core.element import element_dimension
 from solidum.mesh.structured import (DIAGONALS, axis_lines, mapping_dimension_problem,
                                      structured_mesh)
 from solidum.registry import ElementRegistry
-from solidum.utils.expressions import (POSITION, ExpressionError, compile_expression,
-                                       compile_predicate)
+from solidum.utils.expressions import (ExpressionError, PointExpression, bounding_diagonal,
+                                       near_function)
 
 _log = get_logger("mesh")
 
@@ -60,7 +60,8 @@ BLOCK_KEYS = ("name", "x", "y", "z", "origin", "mapping", "exclude", "diagonal")
 _AXES = ("x", "y", "z")
 _SEGMENT_KEYS = ("length", "n", "ratio")
 _DIM = {"line": 1, "quad": 2, "tri": 2, "hex": 3, "tet": 3}
-# Tolerancia relativa de fusión de nodos y de ``near`` (por la escala).
+# Tolerancia relativa de fusión de nodos (por el menor tramo). La de ``near``
+# es la de las condiciones (``expressions.NEAR_REL_TOL``).
 _REL_TOL = 1e-6
 
 
@@ -155,12 +156,13 @@ def validate_structured_block(structured) -> list[str]:
                 for j, comp in enumerate(mapping):
                     if not _is_number(comp):
                         try:
-                            compile_expression(comp, POSITION)
+                            PointExpression(comp, block=True)
                         except ExpressionError as exc:
                             errors.append(f"{ctx}.mapping[{j}]: {exc}")
         if "exclude" in block:
             try:
-                compile_predicate(block["exclude"], POSITION, {"near": _near_validation})
+                PointExpression(block["exclude"], predicate=True,
+                                functions={"near": _near_validation})
             except ExpressionError as exc:
                 errors.append(f"{ctx}.exclude: {exc}")
         diagonal = block.get("diagonal")
@@ -173,7 +175,7 @@ def validate_structured_block(structured) -> list[str]:
     else:
         for name, cond in groups.items():
             try:
-                compile_predicate(cond, POSITION, {"near": _near_validation})
+                PointExpression(cond, predicate=True, functions={"near": _near_validation})
             except ExpressionError as exc:
                 errors.append(f"mesh.structured.groups[{name!r}]: {exc}")
     if merge_tol is not None and (not _is_number(merge_tol) or not merge_tol > 0):
@@ -182,16 +184,14 @@ def validate_structured_block(structured) -> list[str]:
     return errors
 
 
-def _padded(c) -> tuple:
-    return tuple(float(c[k]) if k < len(c) else 0.0 for k in range(3))
-
-
 def _mapping(exprs) -> Callable | None:
+    """``mapping`` de la caja del bloque (sus coordenadas, ``X``) a la
+    geometría física."""
     if exprs is None:
         return None
-    parts = [(lambda *_, c=float(e): c) if _is_number(e) else compile_expression(e, POSITION)
+    parts = [(lambda X, c=float(e): c) if _is_number(e) else PointExpression(e, block=True)
              for e in exprs]
-    return lambda X: np.array([f(*_padded(X)) for f in parts])
+    return lambda X: np.array([f(X) for f in parts])
 
 
 def build_structured_mesh(structured: dict, recipe: Callable, errors: list) -> Domain | None:
@@ -232,9 +232,24 @@ def build_structured_mesh(structured: dict, recipe: Callable, errors: list) -> D
         # Un mapping da las coordenadas de los nodos: tantas como la dimensión
         # del elemento (ADR 0049, D11; revisión del diff del paso 6b-iii-b, AD1).
         mapping = block.get("mapping")
-        if isinstance(mapping, list) and len(mapping) != element_dimension(
-                ElementRegistry.get(element)):
+        sdim = element_dimension(ElementRegistry.get(element))
+        if isinstance(mapping, list) and len(mapping) != sdim:
             errors.append(f"{ctx}.{mapping_dimension_problem(len(mapping), element)}")
+            continue
+        # Las variables de cada expresión son las coordenadas donde se
+        # evalúa: las de la caja del bloque en el mapping (``dim``) y las
+        # físicas del elemento en exclude (``sdim``); un eje que no tienen es
+        # un error, no un 0 (ADR 0049, D15).
+        axis_problems = [f"{ctx}.mapping[{j}]: {p}" for j, e in enumerate(mapping or [])
+                         if not _is_number(e)
+                         and (p := PointExpression(e, block=True).problem(dim))]
+        if "exclude" in block:
+            p = PointExpression(block["exclude"], predicate=True,
+                                functions={"near": _near_validation}).problem(sdim)
+            if p:
+                axis_problems.append(f"{ctx}.exclude: {p}")
+        if axis_problems:
+            errors.extend(axis_problems)
             continue
         lines = []
         for a, axis in enumerate(axes):
@@ -294,21 +309,12 @@ def _block_predicate(text: str, lines, mapping_exprs) -> Callable:
     lo = [ln[0] for ln in lines]
     hi = [ln[-1] for ln in lines]
     scale = float(np.linalg.norm(np.subtract(hi, lo)))
-    near = _make_near(_REL_TOL * scale)
-    pred = compile_predicate(text, POSITION, {"near": near})
-    return lambda x: pred(*_padded(x))
-
-
-def _make_near(default_tol: float) -> Callable:
-    def near(a, b, tol=None):
-        return abs(a - b) <= (default_tol if tol is None else tol)
-    return near
+    return PointExpression(text, predicate=True, functions={"near": near_function(scale)})
 
 
 def _predicate_groups(dom: Domain, groups: dict, errors: list) -> None:
-    coords = {i: _padded(nd.coordinates) for i, nd in dom.nodes.items()}
-    pts = np.array(list(coords.values()))
-    near = _make_near(_REL_TOL * float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))))
+    coords = {i: nd.coordinates for i, nd in dom.nodes.items()}
+    near = near_function(bounding_diagonal(coords.values()))
     # Bordes o caras del contorno libre: los de un solo elemento.
     first = next(iter(dom.elements.values()), None)
     dim = len(first.nodes[0].coordinates) if first is not None else 0
@@ -318,9 +324,11 @@ def _predicate_groups(dom: Domain, groups: dict, errors: list) -> None:
             errors.append(f"mesh.structured.groups[{name!r}]: el nombre ya es el de un lado de "
                           "un bloque.")
             continue
-        pred = compile_predicate(cond, POSITION, {"near": near})
+        # Cada nodo, con sus coordenadas: z en un modelo 2D es un error
+        # (ADR 0049, D15).
+        pred = PointExpression(cond, predicate=True, functions={"near": near})
         try:
-            inside = {i for i, c in coords.items() if pred(*c)}
+            inside = {i for i, c in coords.items() if pred(c)}
         except ExpressionError as exc:
             errors.append(f"mesh.structured.groups[{name!r}]: {exc}")
             continue

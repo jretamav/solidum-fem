@@ -124,7 +124,7 @@ thermal_loads:
     Cara_fria: {q: "50*(1 + x)"}           # variable a lo largo del borde
 ```
 
-`q` y `Q` admiten expresiones de la posición `x`, `y`, `z` (y, en el flujo, de la normal exterior `nx`, `ny`, `nz`); la sintaxis está en el capítulo del archivo YAML, «Valores Variables: Expresiones».
+`q` y `Q` admiten expresiones de la posición `x`, `y`, `z` (y, en el flujo, de la normal exterior `nx`, `ny`, `nz`; en 2D, sin `z` ni `nz`); la sintaxis está en el capítulo del archivo YAML, «Valores Variables: Expresiones».
 
 Los índices de borde y cara son los mismos que en los elementos mecánicos: `edge: 0` conecta los nodos locales 0-1, `edge: 1` los 1-2, etc.
 

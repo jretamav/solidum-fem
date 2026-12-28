@@ -1274,11 +1274,11 @@ def _is_number(x) -> bool:
 
 def _is_position_expression(x) -> bool:
     """Un texto que es una expresión de la posición (``"5*x"``, ``"y"``)."""
-    from solidum.utils.expressions import POSITION, ExpressionError, compile_expression
+    from solidum.utils.expressions import ExpressionError, PointExpression
     if not isinstance(x, str):
         return False
     try:
-        compile_expression(x, POSITION)
+        PointExpression(x)
     except ExpressionError:
         return False
     return True
@@ -1350,3 +1350,101 @@ def test_una_componente_de_mas_en_una_lista_de_numeros_no_se_acepta_en_silencio(
             failures.append(f"{model}: {label} -> código {code} y la misma salida que la base: "
                             f"una componente de más aceptada en silencio")
     assert not failures, f"{len(failures)} de {count} listas:\n" + "\n".join(failures)
+
+
+# ---------------------------------------------------------------------------
+# O6: un eje que el modelo no tiene (ADR 0049, D15; revisión del diff del paso
+# 6b-iii-c, AE1)
+# ---------------------------------------------------------------------------
+#: ``near`` para clasificar un texto como condición, sin evaluarla.
+_NEAR_ANY = {"near": lambda a, b, tol=None: True}
+#: Claves cuyo texto no es una expresión de la posición aunque lo parezca:
+#: selectores, nombres de grupos y de magnitudes (más :data:`FREE_TEXT_KEYS`).
+NOT_EXPRESSION_KEYS = ("coord", "loc", "type", "group_name", "element", "group", "interface",
+                       "var", "component", "reduce", "end", "which", "dof")
+
+
+def _expression_kind(text: str) -> str | None:
+    """``"posición"``, ``"normal"`` o ``"condición"``: qué es ``text`` en el
+    lenguaje de las expresiones del YAML; ``None`` si no es ninguna."""
+    from solidum.utils.expressions import ExpressionError, PointExpression
+    for kind, kwargs in (("posición", {}), ("normal", {"normal": True}),
+                         ("condición", {"predicate": True, "functions": _NEAR_ANY})):
+        try:
+            PointExpression(text, **kwargs)
+            return kind
+        except ExpressionError:
+            pass
+    return None
+
+
+def _missing_axis_mutations(data):
+    """``(etiqueta, árbol)`` de cada mutación que hace usar z (o nz) a una
+    expresión, una condición o un selector por coordenada, **sin cambiar su
+    valor si z valiera 0**: ``(e) + 0*z``, ``(e) + 0*nz``, ``(c) and z <
+    1e300``, ``loc`` y ``coord`` al eje z, y la clave de un extremo en la
+    forma de mapa de un ``*_by_coord`` (``x_min:`` → ``z_min:``)."""
+    from solidum.utils.node_selection import COORD_LOCS
+    for route, v in _nodes(data):
+        if not route or _pending(route):
+            continue
+        label = ".".join(map(str, route))
+        last = next((k for k in reversed(route) if isinstance(k, str)), "")
+        if isinstance(v, str):
+            if last == "loc" and v in COORD_LOCS and v[0] != "z":
+                yield f"{label}=z{v[1:]}", _put(data, route, "z" + v[1:])
+            elif last == "coord" and v in ("x", "y"):
+                yield f"{label}=z", _put(data, route, "z")
+            elif last not in NOT_EXPRESSION_KEYS and last not in FREE_TEXT_KEYS:
+                kind = _expression_kind(v)
+                if kind == "posición":
+                    yield f"{label}+0*z", _put(data, route, f"({v}) + 0*z")
+                elif kind == "normal":
+                    yield f"{label}+0*nz", _put(data, route, f"({v}) + 0*nz")
+                elif kind == "condición":
+                    yield f"{label} and z", _put(data, route, f"({v}) and z < 1e300")
+        elif isinstance(v, dict) and str(last).endswith("_by_coord"):
+            for key in v:
+                if key in COORD_LOCS and key[0] != "z":
+                    new = {("z" + k[1:] if k == key else k): val for k, val in v.items()}
+                    yield f"{label}.{key}->z{key[1:]}", _put(data, route, new)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("model", [
+    pytest.param(m, marks=() if _available(m) else (
+        pytest.mark.skip(reason=f"{m}: archivo o dependencia no disponible"),)) for m in BASES])
+def test_un_eje_que_un_modelo_2d_no_tiene_es_un_dato_invalido(model, tmp_path, monkeypatch):
+    """Oráculo O6, derivado de las bases (ADR 0049, D15): en un modelo 2D,
+    cada expresión de la posición, condición o selector por coordenada se
+    cambia por uno que usa z sin cambiar su valor si z valiera 0
+    (:func:`_missing_axis_mutations`). Antes de D15 la corrida terminaba
+    como la base (código 0); debe ser un dato inválido, código 2. Vale
+    también para una sección N+1 que evalúe una expresión de la posición.
+    Las bases que no son 2D se omiten."""
+    from solidum.core.element import element_dimension
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "base.yaml"
+    path.write_text(BASES[model], encoding="utf-8")
+    dims = {element_dimension(e) for e in YamlParser(str(path)).parse().elements.values()}
+    if dims != {2}:
+        pytest.skip(f"{model}: no es un modelo 2D (dimensiones {sorted(dims)})")
+    failures, count = [], 0
+    for label, mutated in _missing_axis_mutations(_load(BASES[model])):
+        count += 1
+        folder = tmp_path / f"r{count}"
+        folder.mkdir()
+        faulthandler.dump_traceback_later(LIMIT_S, exit=True, file=sys.__stderr__)
+        try:
+            code, exc = _run(_dump(mutated), folder)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+        if exc is not None:
+            failures.append(f"{model}: {label} -> {type(exc).__name__}: "
+                            f"{str(exc).splitlines()[0][:200] if str(exc) else ''}")
+        elif code != 2:
+            failures.append(f"{model}: {label} -> código {code}: el eje z de un modelo 2D "
+                            "aceptado")
+    if not count:
+        pytest.skip(f"{model}: sin expresiones ni selectores por coordenada")
+    assert not failures, f"{len(failures)} de {count}:\n" + "\n".join(failures)

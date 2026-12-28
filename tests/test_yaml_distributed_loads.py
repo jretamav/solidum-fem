@@ -27,7 +27,8 @@ import solidum
 from solidum.core.node import Node
 from solidum.elements.solid_3d.hex8 import Hex8
 from solidum.materials.elastic_3d import Elastic3D
-from solidum.utils.expressions import ExpressionError, compile_expression, load_field
+from solidum.utils.expressions import (ExpressionError, PointExpression, compile_expression,
+                                       load_field)
 from solidum.utils.yaml_parser import YamlParser, YamlValidationError
 
 KIRSCH = (pathlib.Path(__file__).resolve().parents[1] / "examples" / "placa_agujero_kirsch"
@@ -109,6 +110,81 @@ class TestExpresiones:
         Q = load_field("log(x)", 1, normal=False, context="thermal_loads.body_source[0]")
         with pytest.raises(ExpressionError, match=r"body_source\[0\].*log\(x\)"):
             Q([-1.0, 0.0])
+
+    def test_una_variable_que_el_punto_no_tiene_es_un_error_y_no_un_cero(self):
+        # ADR 0049, D15: la expresión se evalúa con las coordenadas que tiene
+        # el punto; antes, z (y nz) valían 0 en 2D y la carga era constante.
+        b = load_field("2 + z", 1, normal=False, context="body_force")
+        assert b([1.0, 2.0, 3.0]) == 5.0
+        with pytest.raises(ExpressionError, match=r"^body_force: la expresión '2 \+ z' usa z, "
+                                                  r"que no existe en 2D \(ejes x, y\)\.$"):
+            b([1.0, 2.0])
+        t = load_field("3*nz + x", 1, normal=True, context="t")
+        assert t([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]) == 4.0
+        with pytest.raises(ExpressionError, match=r"usa nz, que no existe en 2D \(la normal "
+                                                  r"tiene nx, ny\)"):
+            t([1.0, 0.0], [0.0, 1.0])
+        # La caja de un bloque (el mapping) tiene los ejes del bloque: x en
+        # uno de líneas; x, y en uno 2D, aunque su elemento sea 3D.
+        with pytest.raises(ExpressionError, match=r"usa y, que no existe en un bloque de líneas "
+                                                  r"\(eje x\)\.$"):
+            PointExpression("x + y", block=True)([1.0])
+        assert PointExpression("x + y", block=True)([1.0, 2.5]) == 3.5
+        assert (PointExpression("z", block=True).problem(2)
+                == "la expresión 'z' usa z, que no existe en un bloque 2D (ejes x, y).")
+
+    def test_la_regla_se_aplica_por_la_dimension_y_no_al_evaluar(self):
+        # La z de una condición que no llega a evaluarse por el cortocircuito
+        # también es un error (revisión del diff del paso 6b-iii-c, AE7): la
+        # regla mira las variables que usa la expresión, no las que evalúa.
+        with pytest.raises(ExpressionError, match="usa z, que no existe en 2D"):
+            PointExpression("x > 100 and z > 1", predicate=True)([0.0, 0.0])
+        with pytest.raises(ExpressionError, match="usa z, que no existe en 2D"):
+            load_field("0*z + 1", 1, normal=False, context="b")([0.0, 0.0])
+
+    def test_fuera_de_su_modulo_solo_point_expression_evalua_una_expresion(self):
+        # Una sola puerta (revisión del diff del paso 6b-iii-c, AE2): las
+        # funciones que compilan con las variables por posición (f(x, y, z))
+        # son internas; evaluarlas con un punto completado con ceros volvería
+        # a dar z = 0 en 2D. Ningún archivo de solidum/ fuera de expressions.py
+        # las nombra.
+        import ast
+        from pathlib import Path
+        raiz = Path(__file__).resolve().parents[1] / "solidum"
+        internas = {"compile_expression", "compile_predicate"}
+        usos = []
+        for ruta in sorted(raiz.rglob("*.py")):
+            if ruta.name == "expressions.py" and ruta.parent.name == "utils":
+                continue
+            for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
+                nombre = (nodo.id if isinstance(nodo, ast.Name)
+                          else nodo.attr if isinstance(nodo, ast.Attribute)
+                          else nodo.name if isinstance(nodo, ast.alias) else None)
+                if nombre in internas:
+                    usos.append(f"{ruta.relative_to(raiz.parent)}:{nodo.lineno}: {nombre}"
+                                if hasattr(nodo, "lineno") else f"{ruta}: {nombre}")
+        assert usos == []
+
+    def test_una_condicion_con_las_coordenadas_del_punto(self):
+        near = {"near": lambda a, b, tol=None: abs(a - b) < 1e-9}
+        g = PointExpression("near(x, 1) and y > 0", predicate=True, functions=near)
+        assert g([1.0, 2.0]) is True and g([1.0, 2.0, -7.0]) is True
+        assert g([0.0, 2.0]) is False
+        h = PointExpression("z < 1", predicate=True)
+        assert h([0.0, 0.0, 0.5]) is True
+        with pytest.raises(ExpressionError, match=r"'z < 1' usa z, que no existe en 2D"):
+            h([0.0, 0.0])
+        # Sin evaluar, el mismo texto.
+        assert h.problem(2) == "la expresión 'z < 1' usa z, que no existe en 2D (ejes x, y)."
+        assert h.problem(3) is None
+
+    def test_el_punto_de_un_error_de_evaluacion_en_2d_no_lleva_z(self):
+        Q = load_field("log(x)", 1, normal=False, context="Q")
+        with pytest.raises(ExpressionError, match=r"en x = \(-1\.0, 0\.5\):"):
+            Q([-1.0, 0.5])
+        T = load_field("log(x)", 1, normal=True, context="q")
+        with pytest.raises(ExpressionError, match=r"en x = \(-1\.0, 0\.5\), n = \(0\.0, 1\.0\):"):
+            T([-1.0, 0.5], [0.0, 1.0])
 
 
 # ----------------------------------------------------------------------

@@ -63,34 +63,36 @@ def nodes_by_id(domain, node_id, where: str) -> tuple[list, list]:
 
 def nodes_by_coord(domain, spec: dict, where: str) -> tuple[list, list]:
     """Nodos que casan con una entrada por coordenada (``loc`` o
-    ``coord``/``val``, con ``tol``). Válido en 2D y 3D: la coordenada que un
-    nodo 2D no tiene vale 0."""
+    ``coord``/``val``, con ``tol``). Un eje que los nodos no tienen (``z``
+    en un modelo 2D) es un problema, no una coordenada que vale 0 (ADR 0049,
+    D15: antes, ``loc: z_min`` en 2D seleccionaba todos los nodos)."""
+    from solidum.utils.expressions import missing_axis_text
     generated = domain.generated_nodes
     nodes = [n for n in domain.nodes.values() if n.dofs and n.id not in generated]
-
-    def comp(n, ax):
-        c = n.coordinates
-        return float(c[ax]) if ax < len(c) else 0.0
 
     tol = float(spec.get('tol', DEFAULT_TOL))
     loc, coord = spec.get('loc'), spec.get('coord')
     if loc is not None:
         if loc not in COORD_LOCS:
             return [], [f"{where}: 'loc={loc}' no válido; use uno de {list(COORD_LOCS)}."]
-        ax = _AXES[loc[0]]
-        vals = [comp(n, ax) for n in nodes]
-        if not vals:
-            return [], [f"{where}: ningún nodo casa con {spec}: el modelo no tiene nodos con "
-                        f"grados de libertad."]
-        target = min(vals) if loc.endswith('min') else max(vals)
+        axis, declared = loc[0], f"'loc: {loc}'"
     elif coord is not None and 'val' in spec:
         if coord not in _AXES:
             return [], [f"{where}: 'coord={coord}' no válido; use x, y o z."]
-        ax = _AXES[coord]
-        target = float(spec['val'])
+        axis, declared = coord, f"'coord: {coord}'"
     else:
         return [], [f"{where}: cada entrada necesita 'loc' o el par 'coord'/'val'."]
-    matched = [n for n in nodes if abs(comp(n, ax) - target) < tol]
+    ax = _AXES[axis]
+    if not nodes:
+        return [], [f"{where}: ningún nodo casa con {spec}: el modelo no tiene nodos con "
+                    f"grados de libertad."]
+    d = min(len(n.coordinates) for n in nodes)
+    if ax >= d:
+        return [], [f"{where}: {declared} {missing_axis_text(axis, d)}."]
+    vals = [float(n.coordinates[ax]) for n in nodes]
+    target = (min(vals) if loc.endswith('min') else max(vals)) if loc is not None \
+        else float(spec['val'])
+    matched = [n for n, v in zip(nodes, vals) if abs(v - target) < tol]
     if not matched:
         return [], [f"{where}: ningún nodo casa con {spec}."]
     return matched, []
